@@ -121,6 +121,10 @@ export interface PetBridgeApi {
     getPetScale(): Promise<number>
     /** 宠物缩放：应用档位（设置窗保存时调用；主进程改窗口尺寸并持久化） */
     setPetScale(scale: number): Promise<PetScaleApplyResult>
+    /** 宠物跟随窗口开关：查询（true = 跟随窗口/讲台；false = 留在原地） */
+    getPetFollowWindow(): Promise<boolean>
+    /** 宠物跟随窗口开关：应用（设置窗保存时调用；主进程持久化并即时生效） */
+    setPetFollowWindow(enabled: boolean): Promise<{ ok: boolean }>
     /** 宠物缩放：订阅档位变化（宠物窗据此更新 CSS 变量）；返回取消订阅函数 */
     onPetScaleChanged(cb: (scale: number) => void): () => void
   }

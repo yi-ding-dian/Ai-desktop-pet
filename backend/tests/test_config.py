@@ -118,6 +118,13 @@ def test_pet_scale_defaults_and_allowed_steps() -> None:
             AppConfig.model_validate({"pet": {"scale": value}})
 
 
+def test_pet_follow_window_default_and_toggle() -> None:
+    """宠物跟随窗口：默认 true；可关闭（2026-12-24）。"""
+    assert AppConfig().pet.follow_window is True
+    assert AppConfig.model_validate({"pet": {"follow_window": False}}).pet.follow_window is False
+    assert "follow_window = true" in DEFAULT_CONFIG_TEMPLATE
+
+
 def test_file_and_context_limits_defaults_and_bounds() -> None:
     """文件分析限额：默认 20k 字 / 100k tokens；边界与越界校验。"""
     cfg = AppConfig()

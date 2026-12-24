@@ -173,6 +173,16 @@ const api: PetBridgeApi = {
       return ipcRenderer.invoke(IPC.PET_SET_SCALE, scale)
     },
 
+    /** 宠物跟随窗口开关：查询（true = 跟随窗口/讲台；false = 留在原地） */
+    getPetFollowWindow(): Promise<boolean> {
+      return ipcRenderer.invoke(IPC.PET_GET_FOLLOW)
+    },
+
+    /** 宠物跟随窗口开关：应用（设置窗保存时调用；主进程持久化并即时生效） */
+    setPetFollowWindow(enabled: boolean): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke(IPC.PET_SET_FOLLOW, enabled === true)
+    },
+
     /** 宠物缩放：订阅档位变化（宠物窗更新 CSS 变量） */
     onPetScaleChanged(cb: (scale: number) => void): () => void {
       const listener = (_event: Electron.IpcRendererEvent, scale: number): void => cb(scale)

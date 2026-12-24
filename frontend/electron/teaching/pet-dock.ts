@@ -6,6 +6,7 @@ import type { BrowserWindow } from 'electron'
 import { runRelocateAnimation } from '../ball-animation'
 import { petWindowSize, type Rect, type Size } from '../window'
 import { getPetScale } from '../pet-scale'
+import { getPetFollowWindow } from '../pet-follow'
 import { podiumPetSize, podiumPoint } from './geometry'
 
 export class PodiumDock {
@@ -23,8 +24,14 @@ export class PodiumDock {
     return petWindowSize(getPetScale())
   }
 
-  /** 开课时记录宠物原位（退出时回位） */
+  /** 是否已有可回的原位（跟随开关重新打开时判断要不要重新记录） */
+  hasHome(): boolean {
+    return this.homeRect !== null
+  }
+
+  /** 开课时记录宠物原位（退出时回位；开关关闭时不移动宠物，也不记原位） */
   recordHome(): void {
+    if (!getPetFollowWindow()) return
     const pet = this.getPet()
     if (!pet || pet.isDestroyed()) return
     const bounds = pet.getBounds()
@@ -34,6 +41,7 @@ export class PodiumDock {
 
   /** 讲台位跟随：黑板左下角变了（拖边/移位）→ 宠物同帧 setBounds 跟手（尺寸取当前档位） */
   follow(boardRect: Rect): void {
+    if (!getPetFollowWindow()) return
     const pet = this.getPet()
     if (!pet || pet.isDestroyed() || !pet.isVisible()) return
     const point = podiumPoint(boardRect, getPetScale())
@@ -48,6 +56,7 @@ export class PodiumDock {
    * forceGlide 跳过魔法流程（去讲课，不搞"被魔法球捕获"）。
    */
   glideToPodium(boardRect: Rect): void {
+    if (!getPetFollowWindow()) return
     const pet = this.getPet()
     if (!pet || pet.isDestroyed()) return
     const point = podiumPoint(boardRect, getPetScale())
@@ -63,11 +72,12 @@ export class PodiumDock {
    * 下课回位：把宠物送回进入教学前的位置。
    * 宠物隐藏时 relocate 内部只静默改坐标（不强行显示）。
    */
-  async returnHome(): Promise<void> {
+  async returnHome(force = false): Promise<void> {
     const pet = this.getPet()
     const home = this.homeRect
     this.homeRect = null
     if (!pet || pet.isDestroyed() || !home) return
+    if (!getPetFollowWindow() && !force) return
     const from = pet.getBounds()
     console.log(`[teaching] 下课回位：宠物 ${from.x},${from.y} → ${home.x},${home.y}`)
     await runRelocateAnimation(pet, home)

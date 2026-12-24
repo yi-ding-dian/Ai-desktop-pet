@@ -76,6 +76,10 @@ export const IPC = {
   PET_SET_SCALE: 'pet:set-scale',
   /** 宠物缩放：查询当前档位（invoke → number；设置窗打开时校准显示值） */
   PET_GET_SCALE: 'pet:get-scale',
+  /** 宠物跟随窗口开关：应用（invoke(enabled) → {ok}；设置窗保存时调用，主进程持久化并即时应用到工作/教学域） */
+  PET_SET_FOLLOW: 'pet:set-follow-window',
+  /** 宠物跟随窗口开关：查询（invoke → boolean） */
+  PET_GET_FOLLOW: 'pet:get-follow-window',
   /** 设置窗口：请求打开独立设置窗口（托盘菜单与聊天关键词共用；单例，重复打开则聚焦已有） */
   SETTINGS_OPEN: 'settings:open',
   /** 设置窗口：请求重启应用（设置页"重启"按钮；主进程先走后端退出清理再 relaunch） */

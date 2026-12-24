@@ -35,6 +35,7 @@ import { attachFrameless, applyFramelessBounds, framelessBounds } from '../windo
 import { getTeachingMode } from '../teaching'
 import { linuxOnlyWindowOptions } from '../platform'
 import { runWorkFoldFx } from '../ball-animation'
+import { getPetFollowWindow } from '../pet-follow'
 import { WorkBrowser } from './browser'
 import {
   WORK_EDGE_MARGIN,
@@ -203,6 +204,20 @@ export function workWindowActive(): boolean {
   return (
     win !== null && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !folded
   )
+}
+
+/**
+ * 宠物跟随开关变化（2026-12-24）：由主进程在设置保存时调用。
+ * 开启 → 工作窗显示且未折叠时立即贴到窗口左侧；关闭 → 宠物滑回原位。
+ */
+export function syncPetFollow(): void {
+  const win = workWin
+  if (win === null || win.isDestroyed() || quitting) return
+  if (getPetFollowWindow()) {
+    if (win.isVisible() && !folded) petDock.place(framelessBounds(win))
+    return
+  }
+  petDock.returnHome(true)
 }
 
 /**

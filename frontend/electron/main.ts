@@ -22,11 +22,23 @@ import {
   destroyBallAnimation
 } from './ball-animation'
 import { runAnchorSelfTest } from './ball-animation/anchor'
-import { destroyTeaching, enterTeaching, initTeaching, getTeachingMode } from './teaching'
+import {
+  destroyTeaching,
+  enterTeaching,
+  initTeaching,
+  getTeachingMode,
+  syncPetFollow as syncTeachingPetFollow
+} from './teaching'
 import { destroySettings, initSettings, onPetScaleChanged } from './settings'
 import { destroyBubble, initBubble } from './bubble'
 import { destroyReminderList, initReminderList } from './reminder-list'
-import { destroyWork, initWork, workWindowActive, workWindowMaximized } from './work'
+import {
+  destroyWork,
+  initWork,
+  syncPetFollow as syncWorkPetFollow,
+  workWindowActive,
+  workWindowMaximized
+} from './work'
 import { destroyFileSelection, initFileSelection } from './file-picker'
 import { destroyLauncher, initLauncher } from './launcher'
 import { applyWindowsAppIdentity } from './platform'
@@ -38,6 +50,7 @@ import {
   type Size
 } from './window'
 import { getPetScale, initPetScale, savePetScale } from './pet-scale'
+import { getPetFollowWindow, initPetFollowWindow, savePetFollowWindow } from './pet-follow'
 import { isWindowMoveLocked } from './window/move-lock'
 import { markAppQuitting } from './lifecycle'
 import { initFramelessWindows } from './window/frameless'
@@ -250,9 +263,22 @@ if (!app.requestSingleInstanceLock()) {
 
     // 宠物缩放档位：必须在建窗前读取持久化值（后端配置此时尚未就绪）
     initPetScale()
+    // 宠物跟随窗口开关（2026-12-24）：同样建窗前读取持久化值
+    initPetFollowWindow()
     // 缩放 IPC（设置窗 ↔ 主进程；与窗口生命周期无关，注册一次）
     ipcMain.handle(IPC.PET_GET_SCALE, () => getPetScale())
     ipcMain.handle(IPC.PET_SET_SCALE, (_event, scale: unknown) => applyPetScale(scale))
+    ipcMain.handle(IPC.PET_GET_FOLLOW, () => getPetFollowWindow())
+    ipcMain.handle(IPC.PET_SET_FOLLOW, (_event, enabled: unknown) => {
+      const value = enabled === true
+      if (value === getPetFollowWindow()) return { ok: true }
+      savePetFollowWindow(value)
+      console.log(`[main] 宠物跟随窗口：${value ? '开启' : '关闭'}`)
+      // 运行时立即生效：正在工作模式/教学模式中则贴过去或回原位
+      syncWorkPetFollow()
+      syncTeachingPetFollow()
+      return { ok: true }
+    })
     pet = createPetWindow(petWindowSize(getPetScale()))
     const petWin = pet.window
 

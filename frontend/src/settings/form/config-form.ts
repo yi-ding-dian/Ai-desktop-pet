@@ -29,6 +29,8 @@ export interface FormValues {
   petScale: string
   /** 回复气泡自动收起时长（秒；字符串保存用户输入；0 = 不自动收起） */
   bubbleIdleSeconds: string
+  /** 宠物是否跟随工作模式窗口/教学黑板（2026-12-24；false = 打开时留在原地） */
+  petFollowWindow: boolean
   voiceEnabled: boolean
   voiceName: string
   behaviorEnabled: boolean
@@ -67,6 +69,7 @@ export const EMPTY_FORM: FormValues = {
   petName: '',
   petScale: '1.0',
   bubbleIdleSeconds: '30',
+  petFollowWindow: true,
   voiceEnabled: true,
   voiceName: '',
   behaviorEnabled: true,
@@ -160,6 +163,7 @@ export function snapshotToForm(config: ConfigData): FormValues {
     petName: asString(pet?.name) ?? '',
     petScale: asScaleText(pet?.scale) ?? '1.0',
     bubbleIdleSeconds: asNumberText(pet?.bubble_idle_seconds) ?? '30',
+    petFollowWindow: asBool(pet?.follow_window) ?? true,
     voiceEnabled: asBool(voice?.enabled) ?? true,
     voiceName: asString(voice?.voice) ?? '',
     behaviorEnabled: asBool(behavior?.enabled) ?? true,
@@ -220,6 +224,9 @@ export function buildPatch(
   const petScale = Number(form.petScale)
   if (isPetScale(petScale) && Math.abs(petScale - Number(baseline.petScale)) > 1e-6) {
     petPatch.scale = petScale
+  }
+  if (form.petFollowWindow !== baseline.petFollowWindow) {
+    petPatch.follow_window = form.petFollowWindow
   }
   if (Object.keys(petPatch).length > 0) patch.pet = petPatch
 

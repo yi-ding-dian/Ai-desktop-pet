@@ -7,6 +7,7 @@ import { petWindowSize, type Point, type Rect, type Size } from '../window'
 import { getPetScale } from '../pet-scale'
 import { podiumPoint } from '../teaching/geometry'
 import { runRelocateAnimation } from '../ball-animation'
+import { getPetFollowWindow } from '../pet-follow'
 
 export type TeachingMode = 'normal' | 'teaching'
 
@@ -46,6 +47,8 @@ export class PetDock {
   place(rect: Rect): void {
     // 教学模式优先：两边同时在场时不去抢讲台位
     if (this.getTeachingMode() !== 'normal') return
+    // 开关关闭（2026-12-24）：宠物留在原地，不贴过去、也不记录原位
+    if (!getPetFollowWindow()) return
     const pet = this.getPet()
     if (pet === null || pet.isDestroyed()) return
     const bounds = pet.getBounds()
@@ -74,6 +77,7 @@ export class PetDock {
   /** 把宠物放到指定点（最大化时用：贴屏幕左缘、竖向居中） */
   placeAt(point: Point): void {
     if (this.getTeachingMode() !== 'normal') return
+    if (!getPetFollowWindow()) return
     const pet = this.getPet()
     if (pet === null || pet.isDestroyed()) return
     const size = this.size()
@@ -89,12 +93,16 @@ export class PetDock {
     )
   }
 
-  /** 关闭/最小化工作窗：宠物滑步回进入工作模式前的位置（教学模式下让教学域自己管） */
-  returnHome(): void {
+  /**
+   * 关闭/最小化工作窗：宠物滑步回进入工作模式前的位置（教学模式下让教学域自己管）。
+   * force=true：开关刚被关掉时强制送回原位（此时开关已是 false，不能被它挡掉）。
+   */
+  returnHome(force = false): void {
     if (!this.placed) return
     this.placed = false
     const home = this.homeRect
     this.homeRect = null
+    if (!getPetFollowWindow() && !force) return
     const pet = this.getPet()
     if (pet === null || pet.isDestroyed() || home === null) return
     if (this.getTeachingMode() !== 'normal') return
@@ -109,6 +117,7 @@ export class PetDock {
   follow(rect: Rect): void {
     if (!this.placed) return
     if (this.getTeachingMode() !== 'normal') return
+    if (!getPetFollowWindow()) return
     const pet = this.getPet()
     if (pet === null || pet.isDestroyed() || !pet.isVisible()) return
     const point = this.attachPoint(rect)

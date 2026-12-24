@@ -7,7 +7,7 @@
  */
 import type { ReactElement } from 'react'
 import Section from '../components/section'
-import { Field, SelectField, TextField } from '../components/fields'
+import { Field, SelectField, SwitchRow, TextField } from '../components/fields'
 import type { PanelProps } from './panel-props'
 
 /** 宠物大小五档（与主进程 window/index.ts 的 PET_SCALE_STEPS、后端 PetConfig.scale 校验一致） */
@@ -43,6 +43,12 @@ export default function PetPanel({
           options={PET_SCALE_OPTIONS}
         />
       </Field>
+      <SwitchRow
+        label="宠物跟随窗口"
+        hint="打开工作模式或教学模式时，宠物贴到窗口/讲台旁边并跟随移动；关闭后宠物留在原地不动"
+        checked={form.petFollowWindow}
+        onCheckedChange={(value) => setField('petFollowWindow', value)}
+      />
       <Field
         label="回复气泡自动收起（秒）"
         hint="默认 30；0 = 不自动收起；范围 0 或 5–300。悬浮/选中文字时暂停计时。"

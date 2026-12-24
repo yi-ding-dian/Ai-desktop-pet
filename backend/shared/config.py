@@ -49,6 +49,8 @@ scale    = 1.0
 idle_fps = 10
 # 回复气泡自动收起时间（秒）：0 = 不自动收起；其余范围 5–300
 bubble_idle_seconds = 30
+# 宠物是否跟随工作模式窗口 / 教学黑板（false = 打开时留在原地不移动）
+follow_window = true
 
 [voice]            # Phase 2：语音播报（TTS）
 enabled  = true
@@ -189,6 +191,8 @@ class PetConfig(BaseModel):
     idle_fps: int = 10
     #: 回复气泡自动收起时间（秒）；0 = 不自动收起
     bubble_idle_seconds: int = 30
+    #: 宠物是否跟随工作模式窗口 / 教学黑板（2026-12-24）：false = 打开时留在原地不移动
+    follow_window: bool = True
 
     @field_validator("scale")
     @classmethod

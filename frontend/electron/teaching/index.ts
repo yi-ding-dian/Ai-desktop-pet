@@ -43,6 +43,7 @@ import {
   podiumPoint
 } from './geometry'
 import { getPetScale } from '../pet-scale'
+import { getPetFollowWindow } from '../pet-follow'
 import type { Rect } from '../window'
 import { BoardInbox } from './inbox'
 import { normalizeEnterReason, normalizeSendPayload } from './payload'
@@ -455,6 +456,23 @@ export function getTeachingMode(): 'normal' | 'teaching' {
  * 进入教学模式：创建黑板（屏外）→ showInactive → 滑入展开态（260ms）→ 广播 state + podium。
  * 幂等：已展开时忽略（重复触发无害）；折叠态时视为"恢复展开"（用户重喊"开始教学"= 让黑板回来）。
  */
+/**
+ * 宠物跟随开关变化（2026-12-24）：由主进程在设置保存时调用。
+ * 开启 → 教学展开态下立即重新记录原位并滑到讲台；关闭 → 宠物滑回原位。
+ */
+export function syncPetFollow(): void {
+  if (mode === 'normal') return
+  if (getPetFollowWindow()) {
+    if (mode !== 'expanded') return
+    const board = boardWin
+    if (!board || board.isDestroyed()) return
+    if (!dock.hasHome()) dock.recordHome()
+    dock.glideToPodium(readBoardBounds(board))
+    return
+  }
+  void dock.returnHome(true)
+}
+
 export async function enterTeaching(reason: TeachingEnterReason): Promise<void> {
   if (mode === 'folded') {
     console.log(`[teaching] 已处于教学模式（折叠态），enter(${reason}) 转为恢复展开`)

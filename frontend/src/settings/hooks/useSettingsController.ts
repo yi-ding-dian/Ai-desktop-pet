@@ -186,6 +186,11 @@ export function useSettingsController(): SettingsController {
         }
       })
     }
+    // 宠物跟随窗口开关（2026-12-24）：随配置快照同步主进程（加载/保存都同步，幂等；
+    // 主进程持久化并即时应用到工作/教学域——开着模式时切换会立刻贴过去或回原位）
+    void getPetBridge()
+      .window.setPetFollowWindow?.(next.petFollowWindow)
+      .catch(() => undefined)
     if (import.meta.env.DEV) {
       console.log(
         `[settings] config 事件（kind=${kind ?? '外部'}）：base_url=${next.llmBaseUrl || '-'} model=${next.llmModel || '-'} name=${next.petName || '-'}`
