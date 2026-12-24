@@ -92,6 +92,36 @@ check(
   !renderMarkdownWithCitations('普通 [1] 文本').includes('<a')
 )
 
+function plainCodeHtmlForLang(): string {
+  return renderMarkdownWithCitations('```\nplain text\n```')
+}
+
+const codeHtml = renderMarkdownWithCitations('```js\nfoo\n```')
+check(
+  '代码块带 .md-code 容器与复制按钮',
+  codeHtml.includes('class="md-code"') &&
+    codeHtml.includes('class="md-code-copy"') &&
+    codeHtml.includes('language-js') &&
+    codeHtml.includes('code-block'),
+  codeHtml.slice(0, 200)
+)
+
+check(
+  '代码块只有单层 pre（不再被 markdown-it 额外包一层）',
+  (codeHtml.match(/<pre/g) ?? []).length === 1
+)
+check(
+  '代码块顶部显示语言标签（cpp / 无语言显示 text）',
+  renderMarkdownWithCitations('```cpp\nint a;\n```').includes('<span class="md-code-lang">cpp</span>') &&
+    plainCodeHtmlForLang().includes('<span class="md-code-lang">text</span>')
+)
+
+const plainCodeHtml = renderMarkdownWithCitations('```\nplain text\n```')
+check(
+  '无语言围栏同样带复制按钮',
+  plainCodeHtml.includes('class="md-code-copy"') && plainCodeHtml.includes('plain text')
+)
+
 console.log(`\n=== markdown citations 离线测试：${pass} 通过 / ${failures.length} 失败 ===`)
 if (failures.length > 0) {
   failures.forEach((f) => console.error(`  ✗ ${f}`))

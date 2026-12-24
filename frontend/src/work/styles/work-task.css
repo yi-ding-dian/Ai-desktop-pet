@@ -746,7 +746,9 @@
 .task-step:hover .work-actions,
 .task-step:focus-within .work-actions,
 .task-card:hover .work-actions,
-.task-card:focus-within .work-actions {
+.task-card:focus-within .work-actions,
+.task-msg:hover .work-actions,
+.task-msg:focus-within .work-actions {
   opacity: 1;
   pointer-events: auto;
 }

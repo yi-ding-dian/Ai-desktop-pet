@@ -9,6 +9,7 @@ import { copyText } from '../shared/clipboard'
 export type TaskMenu =
   | { kind: 'task'; taskId: string; x: number; y: number }
   | { kind: 'text'; text: string; x: number; y: number }
+  | { kind: 'message'; text: string; selection: string; x: number; y: number }
   | { kind: 'command'; text: string; x: number; y: number }
 
 export interface TaskContextMenuProps {
@@ -49,6 +50,30 @@ export default function TaskContextMenu({
         >
           删除任务
         </button>
+      ) : menu.kind === 'message' ? (
+        <>
+          <button
+            type="button"
+            className="task-menu-item"
+            onClick={() => {
+              copyText(menu.text)
+              onClose()
+            }}
+          >
+            复制全文
+          </button>
+          <button
+            type="button"
+            className="task-menu-item"
+            disabled={menu.selection.trim().length === 0}
+            onClick={() => {
+              copyText(menu.selection)
+              onClose()
+            }}
+          >
+            复制选中
+          </button>
+        </>
       ) : menu.kind === 'command' ? (
         <button
           type="button"

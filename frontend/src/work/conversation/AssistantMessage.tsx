@@ -1,6 +1,6 @@
 /** 助手消息：思考块 + Markdown 正文 + 引用链接悬浮卡片 + 时间/操作。 */
 import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react'
-import { renderMarkdownWithCitations } from '../../board/markdown'
+import { copyCodeFromClick, renderMarkdownWithCitations } from '../../board/markdown'
 import ThinkingBlock from '../ThinkingBlock'
 import type { WorkMessage } from '../store'
 import LinkPreviewCard from './LinkPreviewCard'
@@ -35,6 +35,7 @@ export default function AssistantMessage({
         <div
           className="md-body work-markdown"
           onClick={(event) => {
+            if (copyCodeFromClick(event.target)) return
             linkHover.clear()
             onLinkClick?.(event)
           }}

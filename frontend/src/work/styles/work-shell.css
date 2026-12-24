@@ -805,6 +805,15 @@ body,
   background: var(--ui-hover);
 }
 
+.task-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.task-menu-item:disabled:hover {
+  background: transparent;
+}
+
 .task-item-badge {
   flex: none;
   padding: 1px 5px;

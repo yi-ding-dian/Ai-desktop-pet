@@ -7,7 +7,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement
 } from 'react'
-import { renderMarkdownWithCitations } from '../../../board/markdown'
+import { copyCodeFromClick, renderMarkdownWithCitations } from '../../../board/markdown'
 import type { AgentState, AgentStep, AgentTodoItem } from '../../../../electron/ipc/channels'
 import { formatCost, formatTokens } from '../../shared/format-value'
 import { formatClockTime } from '../../shared/time'
@@ -405,6 +405,11 @@ export default function AgentFlow({
 }: AgentFlowProps): ReactElement {
   // 链接优先交给工作窗内嵌浏览器（与对话模式一致）；bridge 不可用时退回系统浏览器
   const handleLinkClick = onLinkClick ?? handleMarkdownClick
+  // Markdown 区域点击：先看是不是代码块「复制」按钮（2026-12-24），不是再走链接处理
+  const handleMdClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (copyCodeFromClick(event.target)) return
+    handleLinkClick(event)
+  }
   // summary 与已有 text 步骤重复时不再二次渲染；统计仍跟在每轮回答之后
   const summaryText = (summary ?? '').trim()
   const summaryDuplicated =
@@ -437,6 +442,7 @@ export default function AgentFlow({
             <div
               className={`task-msg task-msg-user${flashId === step.id ? ' task-locate-flash' : ''}`}
               data-step-id={step.id}
+              data-copy-text={step.title}
               key={step.id}
             >
               <div className="task-bubble">{step.title}</div>
@@ -476,11 +482,15 @@ export default function AgentFlow({
         }
         if (step.kind === 'text') {
           return (
-            <div className="task-msg task-msg-assistant" key={step.id}>
+            <div
+              className="task-msg task-msg-assistant"
+              key={step.id}
+              data-copy-text={step.detail ?? ''}
+            >
               {step.detail ? (
                 <div
                   className="md-body work-markdown task-md"
-                  onClick={handleLinkClick}
+                  onClick={handleMdClick}
                   dangerouslySetInnerHTML={{
                     __html: renderMarkdownWithCitations(step.detail)
                   }}
@@ -547,10 +557,10 @@ export default function AgentFlow({
       ) : null}
 
       {summary && !summaryDuplicated ? (
-        <div className="task-msg task-msg-assistant">
+        <div className="task-msg task-msg-assistant" data-copy-text={summary}>
           <div
             className="md-body work-markdown task-md"
-            onClick={handleLinkClick}
+            onClick={handleMdClick}
             dangerouslySetInnerHTML={{
               __html: renderMarkdownWithCitations(summary)
             }}

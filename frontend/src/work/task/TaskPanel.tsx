@@ -369,6 +369,21 @@ export default function TaskPanel({
         className="task-main"
         onContextMenu={(event) => {
           const selection = window.getSelection()?.toString() ?? ''
+          // 消息上右键（2026-12-24）：复制本条全文（Markdown 原文）+ 复制选中
+          const target = event.target as HTMLElement | null
+          const msgEl = target?.closest?.('.task-msg[data-copy-text]') as HTMLElement | null
+          const messageText = msgEl?.dataset.copyText ?? ''
+          if (messageText.trim().length > 0) {
+            event.preventDefault()
+            setMenu({
+              kind: 'message',
+              text: messageText,
+              selection,
+              x: event.clientX,
+              y: event.clientY
+            })
+            return
+          }
           if (selection.trim().length > 0) {
             event.preventDefault()
             setMenu({ kind: 'text', text: selection, x: event.clientX, y: event.clientY })

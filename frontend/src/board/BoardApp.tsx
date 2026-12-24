@@ -42,7 +42,7 @@ import {
   useFramelessMove,
   useFramelessResize
 } from '../shared/ui'
-import { renderMarkdownWithCitations } from './markdown'
+import { copyCodeFromClick, renderMarkdownWithCitations } from './markdown'
 
 // ------------------------------------------------------------------ bridge 容错访问
 
@@ -649,6 +649,7 @@ function ReplyCard({ item }: { item: ReplyItem }): JSX.Element {
         <>
           <div
             className="md-body"
+            onClick={(event) => copyCodeFromClick(event.target)}
             dangerouslySetInnerHTML={{
               __html: renderMarkdownWithCitations(item.finalText)
             }}
@@ -658,6 +659,7 @@ function ReplyCard({ item }: { item: ReplyItem }): JSX.Element {
       ) : item.streamText ? (
         <div
           className="md-body"
+          onClick={(event) => copyCodeFromClick(event.target)}
           dangerouslySetInnerHTML={{
             __html: renderMarkdownWithCitations(item.streamText)
           }}

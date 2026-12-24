@@ -172,7 +172,7 @@ export function deriveThemeVars(colors: ThemeColors): Record<string, string> {
     '--ui-overlay-fg': text,
 
     // —— 代码（黑板正文） ——
-    '--ui-code-bg': dark ? mix(panel, '#000000', 0.35) : mix(bg, text, 0.07),
+    '--ui-code-bg': dark ? mix(panel, '#000000', 0.35) : mix('#ffffff', bg, 0.5),
     '--ui-code-inline-bg': rgba(text, dark ? 0.09 : 0.07),
     '--ui-code-fg': dark ? t(0.15) : text,
 

@@ -58,23 +58,98 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;')
 }
 
+/** 复制按钮图标（两个叠放的圆角方框；currentColor 跟按钮文字色） */
+const COPY_ICON =
+  '<svg class="md-code-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<rect x="9" y="9" width="11" height="11" rx="2.2"/>' +
+  '<path d="M5 15 H4.6 A1.6 1.6 0 0 1 3 13.4 V5.6 A1.6 1.6 0 0 1 4.6 4 H12.4 A1.6 1.6 0 0 1 14 5.6 V6"/>' +
+  '</svg>'
+
+/**
+ * 代码块 HTML（2026-12-24 样式对齐聊天产品常见布局）：
+ * 顶部条 = 左侧语言标签（cpp/python…，无语言显示 text）+ 右侧「复制」按钮（图标 + 文字）；
+ * 下方是代码本体。点击处理见 copyCodeFromClick。
+ */
+function codeBlockHtml(lang: string, innerHtml: string): string {
+  const langClass = lang ? ` class="language-${escapeHtml(lang)}"` : ''
+  const label = escapeHtml(lang || 'text')
+  return (
+    '<div class="md-code">' +
+    '<div class="md-code-head">' +
+    `<span class="md-code-lang">${label}</span>` +
+    `<button type="button" class="md-code-copy" aria-label="复制代码">${COPY_ICON}` +
+    '<span class="md-code-copy-label">复制</span></button>' +
+    '</div>' +
+    `<pre class="hljs code-block"><code${langClass}>${innerHtml}</code></pre>` +
+    '</div>'
+  )
+}
+
 const md: MarkdownItInstance = new MarkdownIt({
   html: false,
   linkify: true,
-  breaks: true,
-  highlight: (str, lang) => {
-    // 返回以 <pre 开头的字符串 = 整个代码块的 HTML（markdown-it 不再包 pre/code）
-    if (lang && hljs.getLanguage(lang)) {
-      try {
-        const inner = hljs.highlight(str, { language: lang, ignoreIllegals: true }).value
-        return `<pre class="hljs code-block"><code class="language-${escapeHtml(lang)}">${inner}</code></pre>`
-      } catch {
-        /* 高亮失败 → 落到下面的纯文本分支 */
-      }
-    }
-    return `<pre class="hljs code-block"><code>${escapeHtml(str)}</code></pre>`
-  }
+  breaks: true
 })
+
+/**
+ * fenced code 渲染（2026-12-24 从 highlight 选项改为自定义 fence 规则）：
+ * markdown-it 只有在 highlight 返回值以 `<pre` 开头时才直接采用，否则会在外面再包一层
+ * `<pre><code>`——那会让 .md-code 出现双层边框。这里自己接管 fence 输出，只画一层。
+ */
+md.renderer.rules.fence = (tokens, idx) => {
+  const token = tokens[idx]
+  const info = token.info ? md.utils.unescapeAll(token.info).trim() : ''
+  const lang = info ? info.split(/\s+/g)[0] : ''
+  const str = token.content
+  if (lang && hljs.getLanguage(lang)) {
+    try {
+      const inner = hljs.highlight(str, { language: lang, ignoreIllegals: true }).value
+      return `${codeBlockHtml(lang, inner)}\n`
+    } catch {
+      /* 高亮失败 → 落到下面的纯文本分支 */
+    }
+  }
+  return `${codeBlockHtml('', escapeHtml(str))}\n`
+}
+
+/**
+ * 代码块「复制」按钮点击（工作窗 / 任务模式 / 黑板共用的事件委托入口）。
+ * 命中 .md-code-copy 时把同组 <pre><code> 的文本写入剪贴板并给出「已复制」反馈，返回 true；
+ * 未命中返回 false（调用方继续处理链接点击等）。
+ */
+export function copyCodeFromClick(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  const button = target.closest('.md-code-copy')
+  if (!(button instanceof HTMLButtonElement)) return false
+  const code = button.closest('.md-code')?.querySelector('pre code')
+  const text = code?.textContent ?? ''
+  if (!text) return false
+  if (button.dataset.copied === '1') return true
+  try {
+    const bridge = window.pet
+    if (bridge?.system?.copyText) {
+      void Promise.resolve(bridge.system.copyText(text)).catch(() => undefined)
+    } else if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => undefined)
+    }
+  } catch {
+    /* 剪贴板不可用：仅忽略，按钮仍给出短暂反馈 */
+  }
+  const label = button.querySelector('.md-code-copy-label')
+  const setLabel = (value: string): void => {
+    if (label) label.textContent = value
+    else button.textContent = value
+  }
+  button.dataset.copied = '1'
+  setLabel('已复制')
+  button.classList.add('md-code-copied')
+  window.setTimeout(() => {
+    delete button.dataset.copied
+    setLabel('复制')
+    button.classList.remove('md-code-copied')
+  }, 1500)
+  return true
+}
 
 /**
  * 围栏补合（只作用于渲染源，不动 state/消息模型）：
