@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   await check('工具清单齐全', () => {
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      ['ask_user', 'bash', 'cleanup_candidates', 'delete_path', 'disk_usage', 'edit_file', 'list_files', 'read_file', 'search_text', 'todo', 'web_fetch', 'web_search', 'write_file'].sort()
+      ['ask_user', 'bash', 'cleanup_candidates', 'delete_path', 'disk_usage', 'edit_file', 'list_files', 'memory', 'read_file', 'search_text', 'todo', 'web_fetch', 'web_search', 'write_file'].sort()
     )
   })
 

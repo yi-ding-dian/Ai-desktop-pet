@@ -17,3 +17,16 @@ export const shell = {
 }
 
 export class BrowserWindow {}
+
+// service.ts 经 file-picker 间接 import 这两个名字，这里给最小桩（测试不调用文件选择）
+export const dialog = {
+  showOpenDialog: async (): Promise<{ canceled: boolean; filePaths: string[] }> => ({
+    canceled: true,
+    filePaths: []
+  })
+}
+
+export const ipcMain = {
+  handle: (_channel: string, _listener: unknown): void => undefined,
+  removeHandler: (_channel: string): void => undefined
+}

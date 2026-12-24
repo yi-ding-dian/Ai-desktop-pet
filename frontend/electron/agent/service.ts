@@ -41,6 +41,7 @@ import {
   transcriptDir
 } from './transcript'
 import { buildPrompt, normalizeAttachments } from './attachments'
+import { buildMemoryIndexBlock, listAllMemoryGroups } from './memory'
 import { AgentEventTranslator } from './events'
 import { fetchLlmKey } from './llm-key'
 import { callInternal, callInternalGet } from './internal-api'
@@ -559,6 +560,9 @@ export class AgentService {
    */
   private async createSessionAgent(session: Session): Promise<BuiltAgent> {
     const workspace = session.state.workspace
+    // 记忆根目录（userData）：memory 工具读写 agent-memory/；建 Agent 时注入全局 + 当前项目的记忆索引
+    const memoryBaseDir = app.getPath('userData')
+    const memoryIndex = buildMemoryIndexBlock(memoryBaseDir, workspace)
     // Key 与任务配置并行取；配置失败只影响思考强度（回退 high），不阻断任务
     const [key, agentConfig] = await Promise.all([
       fetchLlmKey(),
@@ -575,7 +579,8 @@ export class AgentService {
       // 联网搜索/抓取：开关与格式化都在后端（设置 → 搜索）
       callInternal,
       askUser: (question, options) => this.askQuestion(session, question, options),
-      trashPath: (abs) => shell.trashItem(abs)
+      trashPath: (abs) => shell.trashItem(abs),
+      memoryBaseDir
     })
     const history = session.hasTranscript
       ? loadTranscript(session.state.id, this.transcriptRoot())
@@ -597,6 +602,7 @@ export class AgentService {
       thinkingLevel,
       tools,
       history,
+      memoryIndex,
       beforeToolCall: async ({ toolCall, args }) => {
         let decision = decideToolCall({
           mode: session.state.mode,
@@ -1004,6 +1010,11 @@ export class AgentService {
   private activeSession(): Session | null {
     if (!this.activeId) return null
     return this.sessions.get(this.activeId) ?? null
+  }
+
+  /** 任务记忆列表（设置 → 记忆 页展示用：全局 + 所有项目分组） */
+  listMemories(): ReturnType<typeof listAllMemoryGroups> {
+    return listAllMemoryGroups(app.getPath('userData'))
   }
 
   /** transcript 根目录（userData/agent-transcripts） */

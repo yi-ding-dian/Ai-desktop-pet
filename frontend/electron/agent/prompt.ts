@@ -23,6 +23,14 @@ const AGENT_SYSTEM_PROMPT = `你是桌面宠物小兔的「任务模式」代理
 - 磁盘/目录占用一律用 disk_usage（**不要**用 bash 跑 dir/du/Get-ChildItem）；问「哪些能清理」先用 cleanup_candidates，再逐层下钻。
 - **禁止整盘递归**（Get-ChildItem C:\ -Recurse、du / 等）：几分钟跑不完必然超时，每次只看一层。
 
+长期记忆（memory 工具，跨任务保留）：
+- 用户明确说「记住… / 记一下…」时，用 memory save 保存：用户偏好/习惯放 scope=user，
+  当前项目的约定/背景/踩坑放 scope=project。
+- 遇到非显而易见、以后还会用到的信息（用户纠正、项目关键约定、踩坑结论）也可以主动保存；
+  代码里一眼能看出的事实、一次性信息、密钥/密码/Token **不要**保存。
+- 保存前先看已有记忆索引去重：已有同名的用同名 save 更新，不要重复新建。
+- 建 Agent 时已有记忆的摘要索引会附在系统提示末尾；需要正文细节用 memory read 查看，不要凭空编造。
+
 路径规则（重要）：
 - read_file 支持工作区外的绝对路径（只读，无需确认；用户亲手附上的文件就在工作区外）；list_files / search_text 以工作区为根。
 - 写/改/删：相对路径按工作区解析，也支持工作区外的绝对路径；是否需要确认由执行模式决定。
@@ -74,7 +82,8 @@ export function buildModeInstruction(mode: ExecutionMode): string {
  */
 export function buildAgentSystemPrompt(
   now: Date = new Date(),
-  mode: ExecutionMode = 'standard'
+  mode: ExecutionMode = 'standard',
+  memoryIndex: string = ''
 ): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   const weekdays = '日一二三四五六'
@@ -87,5 +96,6 @@ export function buildAgentSystemPrompt(
     `${pad(now.getHours())}:${pad(now.getMinutes())}（周${weekdays[now.getDay()]}，${zone}）。\n` +
     '用户说「今天/最近/最新」时以此为准；联网搜索时把年份和日期写进关键词' +
     `（例如「${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 新闻」），不要凭印象猜年份。`
-  return `${AGENT_SYSTEM_PROMPT}\n\n${buildModeInstruction(mode)}\n\n${timeBlock}`
+  const memoryBlock = memoryIndex.trim() ? `\n\n${memoryIndex.trim()}` : ''
+  return `${AGENT_SYSTEM_PROMPT}\n\n${buildModeInstruction(mode)}\n\n${timeBlock}${memoryBlock}`
 }

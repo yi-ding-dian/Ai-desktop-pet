@@ -5,6 +5,7 @@ import type {
   AgentExecutePlanPayload,
   AgentFollowUpPayload,
   AgentLlmStatus,
+  AgentMemoryGroup,
   AgentQuestionAnswerPayload,
   AgentSetModePayload,
   AgentStartPayload,
@@ -394,6 +395,8 @@ export interface PetBridgeApi {
     setThinkingLevel(level: 'low' | 'high' | 'max'): Promise<{ ok: boolean; error?: string }>
     /** 订阅模型/余额更新；返回取消订阅函数 */
     onLlmStatus(cb: (status: AgentLlmStatus) => void): () => void
+    /** 任务记忆列表（设置 → 记忆 页：全局 + 所有项目分组） */
+    listMemories(): Promise<AgentMemoryGroup[]>
   }
   work: {
     /** 打开工作窗（单例；已存在则 show + focus） */

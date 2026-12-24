@@ -56,6 +56,8 @@ export function decideToolCall(input: PolicyInput): PolicyDecision {
   const a = (args ?? {}) as Record<string, unknown>
 
   if (READ_TOOLS.has(toolName)) return { action: 'allow' }
+  // 记忆工具自带动作级判定（list/read 在计划模式也放行），必须在 plan 统一拒绝之前
+  if (toolName === 'memory') return decideMemory(mode, a)
   if (mode === 'plan') return { action: 'deny', reason: PLAN_DENY }
 
   if (MUTATION_TOOL_NAMES.has(toolName)) {
@@ -67,6 +69,25 @@ export function decideToolCall(input: PolicyInput): PolicyDecision {
   }
 
   return { action: 'deny', reason: `未知工具：${toolName}` }
+}
+
+/**
+ * 长期记忆工具（2026-12-24）：list/read 只读放行；计划模式禁写/删；
+ * 保存直接放行（记忆不算工作区改动，也不弹工作区外确认）；标准模式删除需确认，自动放行。
+ */
+function decideMemory(mode: ExecutionMode, args: Record<string, unknown>): PolicyDecision {
+  const action = String(args.action ?? '').trim().toLowerCase()
+  if (action === 'list' || action === 'read') return { action: 'allow' }
+  if (mode === 'plan') {
+    return {
+      action: 'deny',
+      reason: '当前是计划模式，只能读取和规划，不能写入或删除长期记忆。'
+    }
+  }
+  if (action === 'delete' && mode === 'standard') {
+    return { action: 'confirm', dangerous: false, reason: '将删除一条长期记忆，确认后才执行' }
+  }
+  return { action: 'allow' }
 }
 
 function decideMutation(

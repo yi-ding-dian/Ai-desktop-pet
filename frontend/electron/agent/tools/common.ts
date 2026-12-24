@@ -78,6 +78,8 @@ export interface ToolContext {
   askUser?: (question: string, options: string[]) => Promise<string | null>
   /** 移入系统回收站（delete_path；主进程注入，离线测试用桩） */
   trashPath?: (abs: string) => Promise<void>
+  /** 记忆根目录（userData；memory 工具读写 agent-memory/ 用；缺省则记忆工具不可用） */
+  memoryBaseDir?: string
 }
 
 export function formatBytes(bytes: number): string {

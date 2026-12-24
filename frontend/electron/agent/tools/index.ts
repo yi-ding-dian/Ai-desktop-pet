@@ -22,6 +22,7 @@ import {
   createSearchText,
   createWriteFile
 } from './filesystem'
+import { createMemoryTool } from './memory-tool'
 import { createTodoTool } from './todo-tool'
 import { createWebFetch, createWebSearch } from './web-tools'
 import type { ToolContext } from './common'
@@ -45,6 +46,7 @@ export function createTools(ctx: ToolContext): AgentTool[] {
     createDeleteTool(root, ctx),
     createBashTool(root),
     createTodoTool(ctx),
-    createAskUserTool(ctx)
+    createAskUserTool(ctx),
+    createMemoryTool(ctx)
   ]
 }

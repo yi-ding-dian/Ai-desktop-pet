@@ -96,6 +96,22 @@ export function describeToolCall(
   if (toolName === 'todo') {
     return { title: '更新待办', dangerous: false }
   }
+  if (toolName === 'memory') {
+    const action = String(a.action ?? '').trim().toLowerCase()
+    const name = String(a.name ?? '')
+    if (action === 'save') {
+      const desc = String(a.description ?? '')
+      return {
+        title: `记住「${name}」`,
+        preview: clip(desc || String(a.content ?? ''), 400),
+        dangerous: false
+      }
+    }
+    if (action === 'delete') return { title: `删除记忆「${name}」`, dangerous: false }
+    if (action === 'read') return { title: `查看记忆「${name}」`, dangerous: false }
+    if (action === 'list') return { title: '查看记忆列表', dangerous: false }
+    return { title: '长期记忆', dangerous: false }
+  }
   return { title: toolName, preview: clip(JSON.stringify(args ?? {}), 800), dangerous: false }
 }
 

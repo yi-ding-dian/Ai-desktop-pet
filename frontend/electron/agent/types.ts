@@ -278,3 +278,31 @@ export interface AgentApprovePayload {
   id: string
   allow: boolean
 }
+
+/** 任务模式长期记忆（2026-12-24）：作用域 / 类型 */
+export type MemoryScope = 'user' | 'project'
+export type MemoryType = 'user' | 'feedback' | 'project' | 'reference'
+
+/** 设置 → 记忆 页展示的单条记忆文件 */
+export interface AgentMemoryItem {
+  scope: MemoryScope
+  /** 文件名去掉 .md */
+  name: string
+  description: string
+  type: MemoryType
+  updated: string
+  /** 记忆文件绝对路径（点击用默认程序打开） */
+  path: string
+}
+
+/** 设置 → 记忆 页的一个分组（全局 / 某个工作区） */
+export interface AgentMemoryGroup {
+  scope: MemoryScope
+  /** 分组标题：全局记忆 / 工作区路径 */
+  title: string
+  /** 项目分组对应的 workspace realpath（全局分组缺省） */
+  workspace?: string
+  /** 记忆目录绝对路径（打开目录用） */
+  dir: string
+  items: AgentMemoryItem[]
+}

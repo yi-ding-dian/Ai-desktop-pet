@@ -59,6 +59,8 @@ export interface AgentBuildOptions {
    * 再把历史追加到新 system 消息之后。
    */
   history?: AgentMessage[]
+  /** 长期记忆摘要索引（memory.ts buildMemoryIndexBlock；拼在 system 提示末尾） */
+  memoryIndex?: string
 }
 
 export interface BuiltAgent {
@@ -95,7 +97,7 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
 
   const agent = new Agent({
     initialState: {
-      systemPrompt: buildAgentSystemPrompt(new Date(), options.mode),
+      systemPrompt: buildAgentSystemPrompt(new Date(), options.mode, options.memoryIndex),
       model,
       tools: options.tools,
       // 开启推理：模型会返回 reasoning_content，面板里的「思考过程」才有内容（2026-10-24）

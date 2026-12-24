@@ -15,6 +15,7 @@ import {
   type AgentExecutePlanPayload,
   type AgentFollowUpPayload,
   type AgentLlmStatus,
+  type AgentMemoryGroup,
   type AgentQuestionAnswerPayload,
   type AgentSetModePayload,
   type AgentStartPayload,
@@ -644,6 +645,10 @@ const api: PetBridgeApi = {
 
     getTasks(): Promise<AgentTaskSummary[]> {
       return ipcRenderer.invoke(IPC_AGENT.GET_TASKS)
+    },
+
+    listMemories(): Promise<AgentMemoryGroup[]> {
+      return ipcRenderer.invoke(IPC_AGENT.LIST_MEMORIES)
     },
 
     select(id: string): Promise<{ ok: boolean; error?: string }> {

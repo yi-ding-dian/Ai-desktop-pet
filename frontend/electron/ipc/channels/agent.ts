@@ -20,3 +20,9 @@ export type {
   AgentWorkspaceCheck,
   ExecutionMode
 } from '../../agent/types'
+export type {
+  AgentMemoryGroup,
+  AgentMemoryItem,
+  MemoryScope,
+  MemoryType
+} from '../../agent/types'

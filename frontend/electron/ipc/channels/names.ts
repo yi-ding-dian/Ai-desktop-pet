@@ -364,5 +364,7 @@ export const IPC_AGENT = {
   /** 切换下次新任务的思考强度（invoke（low|high|max）→ {ok, error?}） */
   SET_THINKING_LEVEL: 'agent:set-thinking-level',
   /** 主 → 工作窗：模型/余额更新（payload: AgentLlmStatus；10 分钟轮询） */
-  LLM_STATUS: 'agent:llm-status'
+  LLM_STATUS: 'agent:llm-status',
+  /** 任务记忆列表（invoke → AgentMemoryGroup[]；设置 → 记忆 页展示用） */
+  LIST_MEMORIES: 'agent:list-memories'
 } as const
