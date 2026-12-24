@@ -11,12 +11,19 @@
  *
  * 设计背景见 docs/reports/frontend/2026-10-15-ball-animation.md。
  */
-import type { BrowserWindow } from 'electron'
+import { screen, type BrowserWindow } from 'electron'
 import { BALL_ANIMATION_CONFIG } from './config'
 import { isAppQuitting } from '../lifecycle'
-import { rectStr } from './math'
+import { rectStr, type FlowContext } from './math'
 import { runFlow, waitBusyFree } from './runner'
 import { ballState } from './state'
+import { workFxFlow } from './flows/work-fx'
+import {
+  currentBallWindow,
+  ensureBallWindow,
+  sendCommand,
+  waitFxReady
+} from './window'
 import type { Rect } from '../window'
 
 export { setTrayAnchorProvider, destroyBallAnimation, prewarmBallAnimation } from './window'
@@ -97,4 +104,108 @@ export async function runRelocateAnimation(
     target,
     opts?.forceGlide
   )
+}
+
+// ---------------------------------------------------------------- 工作窗折叠/展开特效（2026-12-24）
+
+export interface WorkFoldFxRequest {
+  win: BrowserWindow
+  /** fold = 折叠到右缘角标（最小化）；unfold = 展开恢复 */
+  direction: 'fold' | 'unfold'
+  /** fold：当前窗口矩形（光球起点）；unfold：展开后的目标矩形（光球终点） */
+  rect: Rect
+  /** fold：折叠后的角标矩形（光球终点）；unfold：当前角标矩形（光球起点） */
+  foldedRect: Rect
+  /** 窗口动作（调用方提供；特效流程内调用一次）：
+   *  fold = 缓动到角标；unfold = 隐藏窗口并切到目标矩形（准备好后光球到达时由 revealWindow 显示） */
+  moveWindow: () => Promise<void>
+  /** 展开专用：光球到达目标时调用（显示窗口 + 聚焦 + 宠物依附） */
+  revealWindow?: () => void
+}
+
+/**
+ * 工作窗折叠/展开的轻量魔法球特效（空球）。
+ * 返回 true = 已接管（稍后由流程调用 moveWindow）；false = 本次不播
+ * （开关关闭 / 应用退出中 / 已有动画在播 / 窗口销毁），调用方走普通缓动。
+ * 未就绪/异常/超时兜底：一定调用 moveWindow，保证折叠/展开结果语义。
+ */
+export function runWorkFoldFx(req: WorkFoldFxRequest): boolean {
+  if (!BALL_ANIMATION_CONFIG.ENABLED) return false
+  if (req.win.isDestroyed()) return false
+  if (isAppQuitting()) return false
+  if (ballState.busy) {
+    console.log('[ball-animation] 动画进行中，工作窗折叠特效降级为普通缓动')
+    return false
+  }
+  ballState.busy = true
+
+  const label = req.direction === 'fold' ? '折叠' : '展开'
+  const ctx: FlowContext = { aborted: false }
+  const watchdog = setTimeout(() => {
+    ctx.aborted = true
+    console.warn(
+      `[ball-animation] 工作窗${label}特效超时（>${BALL_ANIMATION_CONFIG.totalTimeoutMs}ms），看门狗中止`
+    )
+  }, BALL_ANIMATION_CONFIG.totalTimeoutMs)
+  let moved = false
+  const moveWindow = (): Promise<void> => {
+    if (moved) return Promise.resolve()
+    moved = true
+    try {
+      return Promise.resolve(req.moveWindow())
+    } catch (err) {
+      console.error(`[ball-animation] 工作窗${label}缓动异常：`, err)
+      return Promise.resolve()
+    }
+  }
+  let revealed = false
+  const revealWindow = (): void => {
+    if (revealed || !req.revealWindow) return
+    revealed = true
+    try {
+      req.revealWindow()
+    } catch (err) {
+      console.error(`[ball-animation] 工作窗${label}显示异常：`, err)
+    }
+  }
+
+  void (async () => {
+    try {
+      const ball = ensureBallWindow()
+      const ready = await waitFxReady(BALL_ANIMATION_CONFIG.readyTimeoutMs)
+      if (!ready || ctx.aborted) {
+        console.warn(`[ball-animation] 动画页未就绪，工作窗${label}降级为普通缓动`)
+        await moveWindow()
+        return
+      }
+      sendCommand(ball, { type: 'reset' })
+      ball.moveTop()
+      ball.showInactive()
+      const fromRect = req.direction === 'fold' ? req.rect : req.foldedRect
+      const toRect = req.direction === 'fold' ? req.foldedRect : req.rect
+      const wa = screen.getDisplayMatching(req.rect).workArea
+      await workFxFlow({
+        ball,
+        fromRect,
+        toRect,
+        wa,
+        burstType: req.direction === 'fold' ? 'capture-burst' : 'release-burst',
+        moveWindow,
+        revealWindow: req.revealWindow ? revealWindow : undefined,
+        ctx
+      })
+    } catch (err) {
+      console.error(`[ball-animation] 工作窗${label}特效异常，兜底直接移动窗口：`, err)
+      await moveWindow()
+    } finally {
+      clearTimeout(watchdog)
+      // 超时/异常路径还没移动窗口时补上（保证折叠/展开结果语义）；
+      // 展开方向窗口若被 hide 过，必须补一次显示
+      void moveWindow().then(() => revealWindow())
+      const ball = currentBallWindow()
+      if (ball && !ball.isDestroyed() && ball.isVisible()) ball.hide()
+      ballState.busy = false
+    }
+  })()
+  return true
 }

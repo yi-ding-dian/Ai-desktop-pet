@@ -34,6 +34,7 @@ import type { Rect } from '../window'
 import { attachFrameless, applyFramelessBounds, framelessBounds } from '../window/frameless'
 import { getTeachingMode } from '../teaching'
 import { linuxOnlyWindowOptions } from '../platform'
+import { runWorkFoldFx } from '../ball-animation'
 import { WorkBrowser } from './browser'
 import {
   WORK_EDGE_MARGIN,
@@ -74,6 +75,12 @@ let workRectOverride: Rect | null = null
  */
 let folded = false
 let foldedRect: Rect | null = null
+/**
+ * 展开特效期间程序化 win.hide() 的标记（2026-12-24）：
+ * 隐藏是为了避免透明大窗逐帧 resize 露出黑色未重绘区；
+ * win.on('hide') 看到它就直接返回，不当作用户/托盘隐藏（不重置折叠、不让宠物回位）。
+ */
+let unfoldingHide = false
 /** 最大化前的矩形（null = 未最大化；2026-10-23） */
 let maximizedFrom: Rect | null = null
 /** 最大化前宠物所在矩形（还原时放回去；2026-10-23） */
@@ -258,11 +265,26 @@ function foldWork(): void {
   console.log(`[work] 最小化 → 折叠为屏幕右缘角标（展开矩形 ${foldedRect.x},${foldedRect.y}）`)
   workBrowser?.setFolded(true)
   sendToWork(IPC_WORK.FOLDED, true)
-  petDock.returnHome()
   notifyPresence(true) // open=true；active=false（折叠不算活跃，宠物面恢复常态）
   win.setAlwaysOnTop(true)
   const wa = screen.getDisplayMatching(foldedRect).workArea
-  void animateWorkBounds(win, foldedWorkBounds(wa), WORK_FOLD_DURATION_MS, () => workWin === win)
+  const foldedBounds = foldedWorkBounds(wa)
+  // 宠物回位（平滑移位动画）延后到这里：先让折叠特效拿到魔法球动画锁，
+  // 否则立刻 busy 会把特效顶掉（宠物动画等锁空闲后自己开始）
+  const moveToFold = (): Promise<void> => {
+    petDock.returnHome()
+    return animateWorkBounds(win, foldedBounds, WORK_FOLD_DURATION_MS, () => workWin === win)
+  }
+  // 折叠特效（2026-12-24）：光球在窗口中心凝聚 → 飞向右缘角标 → 爆散；
+  // 特效不接管（开关关闭/动画占用）时退回普通缓动
+  const playing = runWorkFoldFx({
+    win,
+    direction: 'fold',
+    rect: foldedRect,
+    foldedRect: foldedBounds,
+    moveWindow: moveToFold
+  })
+  if (!playing) void moveToFold()
 }
 
 /** 展开：角标 → 折叠前的窗口矩形；宠物重新依附到工作窗左侧 */
@@ -273,16 +295,54 @@ function unfoldWork(): void {
   const target = foldedRect ?? workRectOverride ?? defaultWorkRect(petWin)
   foldedRect = null
   console.log('[work] 点击折叠角标 → 展开工作窗')
-  workBrowser?.setFolded(false)
-  sendToWork(IPC_WORK.FOLDED, false)
+  const foldedBounds = framelessBounds(win)
   win.setAlwaysOnTop(false)
-  win.focus()
   const wa = screen.getDisplayMatching(target).workArea
-  void animateWorkBounds(win, clampWorkRect(target, wa), WORK_FOLD_DURATION_MS, () => workWin === win).then(() => {
+  const targetRect = clampWorkRect(target, wa)
+  const finishUnfold = (): void => {
     if (workWin !== win || win.isDestroyed()) return
     notifyPresence(true)
     petDock.place(framelessBounds(win))
+  }
+  // 降级路径（不播特效）：原 180ms 缓动展开
+  const animateUnfold = (): Promise<void> => {
+    win.focus()
+    workBrowser?.setFolded(false)
+    sendToWork(IPC_WORK.FOLDED, false)
+    return animateWorkBounds(win, targetRect, WORK_FOLD_DURATION_MS, () => workWin === win).then(
+      finishUnfold
+    )
+  }
+  // 特效路径（2026-12-24）：透明大窗逐帧 resize 会露出未重绘的黑色区域，
+  // 所以光球起飞时先隐藏窗口 → 切回完整界面并直接设到目标矩形 → 等渲染完成，
+  // 光球飞到目标位置时再显示窗口（revealUnfold）+ 释放爆闪
+  const prepareUnfold = (): Promise<void> => {
+    if (win.isDestroyed()) return Promise.resolve()
+    // 标志保持到 revealUnfold：hide 事件若异步派发也不会被误当成托盘/用户隐藏
+    unfoldingHide = true
+    win.hide()
+    workBrowser?.setFolded(false)
+    sendToWork(IPC_WORK.FOLDED, false)
+    applyFramelessBounds(win, targetRect)
+    // 给渲染侧留出切完整界面后的首帧绘制（隐藏窗口仍渲染：backgroundThrottling=false）
+    return new Promise((resolve) => setTimeout(resolve, 90))
+  }
+  const revealUnfold = (): void => {
+    unfoldingHide = false
+    if (win.isDestroyed()) return
+    win.showInactive()
+    win.focus()
+    finishUnfold()
+  }
+  const playing = runWorkFoldFx({
+    win,
+    direction: 'unfold',
+    rect: targetRect,
+    foldedRect: foldedBounds,
+    moveWindow: prepareUnfold,
+    revealWindow: revealUnfold
   })
+  if (!playing) void animateUnfold()
 }
 
 /**
@@ -391,7 +451,7 @@ function createWorkWindow(): BrowserWindow {
     petDock.place(framelessBounds(win))
   })
   win.on('hide', () => {
-    if (workWin !== win || quitting) return
+    if (workWin !== win || quitting || unfoldingHide) return
     // 折叠态被隐藏（托盘/外部调用）：先复位折叠并还原展开矩形，下次打开才是正常窗口
     resetFoldedState(win, true)
     notifyPresence(true)

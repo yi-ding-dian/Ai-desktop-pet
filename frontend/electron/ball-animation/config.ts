@@ -109,6 +109,23 @@ export const BALL_ANIMATION_CONFIG = {
   relocateGlideMs: 450,
 
   /**
+   * 工作窗折叠/展开特效（2026-12-24）：轻量魔法球（空球，不载窗口剪影）——
+   * 原地凝聚 → 飞向目标（折叠=右缘角标 / 展开=窗口原矩形）→ 抵达爆散 → 淡出，
+   * 总时长 spanMs + flightMs + burstMs + fadeMs = 640ms
+   * （比宠物隐藏/显示 ≈2s 短：最小化/恢复是高频操作）。
+   */
+  workFx: {
+    /** ① 起点原地凝聚（ms） */
+    spanMs: 120,
+    /** ② 飞行（ms；与工作窗缓动并行） */
+    flightMs: 240,
+    /** ③ 抵达爆散停留（ms） */
+    burstMs: 180,
+    /** ④ 淡出收窗（ms） */
+    fadeMs: 100
+  },
+
+  /**
    * 移动动画（relocate，设置向导 §7.6.6）等待在途动画收尾的上限（ms）。
    * 与 hide/show 的「忙则忽略」不同：向导入位/回位不可静默丢失，忙时短暂等待
    * （在途动画典型总长 ≤ totalTimeoutMs）；超过上限则放弃本次（日志警告）。
