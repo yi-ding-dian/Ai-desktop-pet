@@ -263,7 +263,9 @@
 }
 
 .pui-nav-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   padding: 7px 10px;
   border: none;
@@ -276,6 +278,21 @@
   transition:
     background var(--ui-duration-fast) var(--ui-ease-standard),
     color var(--ui-duration-fast) var(--ui-ease-standard);
+}
+
+/* 前缀图标（nav 项内联；不参与文字省略） */
+.pui-nav-item-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pui-nav-item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pui-nav-item:hover {

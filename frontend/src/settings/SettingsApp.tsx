@@ -19,6 +19,19 @@ import MemoryPanel from './panels/MemoryPanel'
 import MemoryBookPanel from './memory-book/MemoryBookPanel'
 import ThemePanel from './panels/ThemePanel'
 import AboutPanel from './panels/AboutPanel'
+import {
+  IconAbout,
+  IconBehavior,
+  IconFiles,
+  IconLlm,
+  IconMemory,
+  IconMemoryBook,
+  IconPetPaw,
+  IconSearch,
+  IconTask,
+  IconTheme,
+  IconVoice
+} from '../shared/icons'
 
 type PanelId =
   | 'llm'
@@ -33,18 +46,18 @@ type PanelId =
   | 'theme'
   | 'about'
 
-const PANELS: ReadonlyArray<{ id: PanelId; label: string }> = [
-  { id: 'llm', label: 'LLM' },
-  { id: 'search', label: '搜索' },
-  { id: 'files', label: '文件' },
-  { id: 'agent', label: '任务' },
-  { id: 'pet', label: '宠物' },
-  { id: 'voice', label: '声音' },
-  { id: 'behavior', label: '行为' },
-  { id: 'memory', label: '记忆' },
-  { id: 'memory-book', label: '记忆本' },
-  { id: 'theme', label: '主题' },
-  { id: 'about', label: '关于' }
+const PANELS: ReadonlyArray<{ id: PanelId; label: string; icon: ReactElement }> = [
+  { id: 'llm', label: 'LLM', icon: <IconLlm size={16} /> },
+  { id: 'search', label: '搜索', icon: <IconSearch size={16} /> },
+  { id: 'files', label: '文件', icon: <IconFiles size={16} /> },
+  { id: 'agent', label: '任务', icon: <IconTask size={16} /> },
+  { id: 'pet', label: '宠物', icon: <IconPetPaw size={16} /> },
+  { id: 'voice', label: '声音', icon: <IconVoice size={16} /> },
+  { id: 'behavior', label: '行为', icon: <IconBehavior size={16} /> },
+  { id: 'memory', label: '记忆', icon: <IconMemory size={16} /> },
+  { id: 'memory-book', label: '记忆本', icon: <IconMemoryBook size={16} /> },
+  { id: 'theme', label: '主题', icon: <IconTheme size={16} /> },
+  { id: 'about', label: '关于', icon: <IconAbout size={16} /> }
 ]
 
 /** WS 连接状态 → 中文（底部状态文案用） */
@@ -167,7 +180,7 @@ export default function SettingsApp(): ReactElement {
         </div>
       ) : null}
       <div className="settings-main">
-        <Sidebar title="设置" className="settings-nav">
+        <Sidebar className="settings-nav">
           <NavList items={PANELS} value={tab} onChange={setTab} ariaLabel="设置分区" />
         </Sidebar>
         <div className="settings-content pui-scroll" data-testid="settings-content">

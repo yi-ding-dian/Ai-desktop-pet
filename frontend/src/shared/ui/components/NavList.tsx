@@ -5,6 +5,8 @@ import { cx } from '../classnames'
 export interface NavItem<T extends string = string> {
   id: T
   label: ReactNode
+  /** 可选前缀图标（如彩色 SVG）；渲染为图标 + 文字 */
+  icon?: ReactNode
   disabled?: boolean
 }
 
@@ -36,7 +38,12 @@ export function NavList<T extends string = string>({
             disabled={item.disabled}
             onClick={() => onChange(item.id)}
           >
-            {item.label}
+            {item.icon ? (
+              <span className="pui-nav-item-icon" aria-hidden="true">
+                {item.icon}
+              </span>
+            ) : null}
+            <span className="pui-nav-item-label">{item.label}</span>
           </button>
         )
       })}

@@ -11,6 +11,13 @@
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import { getPetBridge } from '../shared/pet-bridge'
+import {
+  IconExit,
+  IconPetPaw,
+  IconSettings,
+  IconTeaching,
+  IconWork
+} from '../shared/icons'
 import type { TrayMenuAction } from '../../electron/ipc/channels'
 
 /** TRAY_MENU_INIT 载荷（契约见 electron/ipc/channels.ts） */
@@ -62,6 +69,9 @@ export default function TrayMenu(): ReactElement {
         data-testid="tray-menu-toggle-pet"
         onClick={() => fire('toggle-pet')}
       >
+        <span className="tray-menu-icon" aria-hidden="true">
+          <IconPetPaw size={16} />
+        </span>
         {petVisible ? '隐藏宠物' : '显示宠物'}
       </button>
       <button
@@ -71,6 +81,9 @@ export default function TrayMenu(): ReactElement {
         data-testid="tray-menu-teaching"
         onClick={() => fire('teaching')}
       >
+        <span className="tray-menu-icon" aria-hidden="true">
+          <IconTeaching size={16} />
+        </span>
         教学模式
       </button>
       <button
@@ -80,6 +93,9 @@ export default function TrayMenu(): ReactElement {
         data-testid="tray-menu-work"
         onClick={() => fire('work')}
       >
+        <span className="tray-menu-icon" aria-hidden="true">
+          <IconWork size={16} />
+        </span>
         工作模式
       </button>
       <button
@@ -89,6 +105,9 @@ export default function TrayMenu(): ReactElement {
         data-testid="tray-menu-settings"
         onClick={() => fire('settings')}
       >
+        <span className="tray-menu-icon" aria-hidden="true">
+          <IconSettings size={16} />
+        </span>
         设置
       </button>
       <div className="tray-menu-sep" role="separator" />
@@ -99,6 +118,9 @@ export default function TrayMenu(): ReactElement {
         data-testid="tray-menu-quit"
         onClick={() => fire('quit')}
       >
+        <span className="tray-menu-icon" aria-hidden="true">
+          <IconExit size={16} />
+        </span>
         退出
       </button>
     </div>

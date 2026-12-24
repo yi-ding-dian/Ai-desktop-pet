@@ -203,6 +203,210 @@ export function IconSleep({ size = 16, className }: PetIconProps): ReactElement 
 }
 
 /*
+ * ------------------------------------------------ 设置导航 / 托盘菜单图标（2026-12-24）
+ *
+ * 彩色平涂、圆润可爱风（与上方菜单图标同一约定：不吃主题变量，深浅主题都可读）。
+ */
+
+/** LLM（模型）：紫粉双星光。设置导航「LLM」用。 */
+export function IconLlm({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M9.6 3.6 L11.2 8.2 L15.8 9.8 L11.2 11.4 L9.6 16 L8 11.4 L3.4 9.8 L8 8.2 Z"
+        fill="#a78bfa"
+        stroke="#a78bfa"
+        strokeWidth="1"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M17.4 12.8 L18.4 15.9 L21.5 16.9 L18.4 17.9 L17.4 21 L16.4 17.9 L13.3 16.9 L16.4 15.9 Z"
+        fill="#f472b6"
+        stroke="#f472b6"
+        strokeWidth="0.8"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+/** 搜索：天蓝放大镜。设置导航「搜索」用。 */
+export function IconSearch({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <circle cx="10.4" cy="10.4" r="6" fill="#e0f2fe" stroke="#38bdf8" strokeWidth="2" />
+      <line x1="14.8" y1="14.8" x2="20.2" y2="20.2" stroke="#0284c7" strokeWidth="2.6" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 文件：琥珀黄文件夹。设置导航「文件」用。 */
+export function IconFiles({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M3.5 7.2 C3.5 6 4.5 5.2 5.7 5.2 H9.4 L11.2 7.4 H18.3 C19.5 7.4 20.5 8.4 20.5 9.6 V16.6 C20.5 17.8 19.5 18.8 18.3 18.8 H5.7 C4.5 18.8 3.5 17.8 3.5 16.6 Z"
+        fill="#fbbf24"
+        stroke="#f59e0b"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path d="M3.7 10.4 H20.3" stroke="#fde68a" strokeWidth="1.5" />
+    </svg>
+  )
+}
+
+/** 任务：青绿勾选清单。设置导航「任务」用。 */
+export function IconTask({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="4.2" y="4.2" width="15.6" height="15.6" rx="3.6" fill="#ccfbf1" stroke="#2dd4bf" strokeWidth="1.4" />
+      <path
+        d="M7.6 9.2 L9.2 10.8 L12 7.8"
+        stroke="#0d9488"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <line x1="13.6" y1="9.2" x2="16.8" y2="9.2" stroke="#14b8a6" strokeWidth="1.8" strokeLinecap="round" />
+      <line x1="7.6" y1="14.2" x2="16.8" y2="14.2" stroke="#5eead4" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 宠物：粉色爪印。设置导航「宠物」/ 托盘「显示/隐藏宠物」用。 */
+export function IconPetPaw({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <ellipse cx="12" cy="15.8" rx="4.6" ry="3.8" fill="#f472b6" />
+      <ellipse cx="6.4" cy="11" rx="2" ry="2.6" transform="rotate(-20 6.4 11)" fill="#f9a8d4" />
+      <ellipse cx="10.2" cy="7.4" rx="2" ry="2.7" fill="#f9a8d4" />
+      <ellipse cx="14.6" cy="7.4" rx="2" ry="2.7" fill="#f9a8d4" />
+      <ellipse cx="18.2" cy="11" rx="2" ry="2.6" transform="rotate(20 18.2 11)" fill="#f9a8d4" />
+    </svg>
+  )
+}
+
+/** 声音：橙色喇叭 + 声波。设置导航「声音」用。 */
+export function IconVoice({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M4.2 9.6 H7.2 L11.8 5.8 V18.2 L7.2 14.4 H4.2 C3.4 14.4 2.8 13.8 2.8 13 V11 C2.8 10.2 3.4 9.6 4.2 9.6 Z"
+        fill="#fb923c"
+        stroke="#f97316"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path d="M15.2 9 A4.4 4.4 0 0 1 15.2 15" stroke="#fdba74" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M18 6.8 A8 8 0 0 1 18 17.2" stroke="#fdba74" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 行为：绿色奔跑小人 + 动感线。设置导航「行为」用。 */
+export function IconBehavior({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <circle cx="14.6" cy="4.8" r="2.2" fill="#34d399" />
+      <path
+        d="M13.6 8 L10.8 12.2 L13.8 14.6 L12.4 19.6"
+        stroke="#10b981"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M10.8 12.2 L6 11 M13.8 14.6 L18.4 13.2" stroke="#6ee7b7" strokeWidth="2" strokeLinecap="round" />
+      <path d="M4 16.4 H7.4 M2.8 19.4 H6.2" stroke="#a7f3d0" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 记忆：紫色书签。设置导航「记忆」用。 */
+export function IconMemory({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M7 3.8 H17 C17.9 3.8 18.6 4.5 18.6 5.4 V20.2 L12 16.2 L5.4 20.2 V5.4 C5.4 4.5 6.1 3.8 7 3.8 Z"
+        fill="#c084fc"
+        stroke="#a855f7"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+      <path d="M9.2 8 H14.8" stroke="#f5d0fe" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 记忆本：蓝色笔记本 + 书脊 + 横线。设置导航「记忆本」用。 */
+export function IconMemoryBook({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="4.6" y="3.4" width="14.8" height="17.2" rx="3" fill="#60a5fa" stroke="#3b82f6" strokeWidth="1.2" />
+      <rect x="4.6" y="3.4" width="3.6" height="17.2" rx="1.8" fill="#93c5fd" />
+      <path
+        d="M10.4 8 H16.4 M10.4 11.2 H16.4 M10.4 14.4 H14.4"
+        stroke="#eff6ff"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+/** 主题：粉色画板 + 四个彩色颜料点。设置导航「主题」用。 */
+export function IconTheme({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M12 3.4 C6.8 3.4 3 7.2 3 12 C3 16.8 6.8 20.6 12 20.6 C13.4 20.6 14.4 19.6 14.4 18.2 C14.4 17.4 14 16.8 13.6 16.2 C13.2 15.6 13.6 14.8 14.4 14.8 H16 C19 14.8 21 12.6 21 9.8 C21 6.2 17 3.4 12 3.4 Z"
+        fill="#f9a8d4"
+        stroke="#ec4899"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <circle cx="7.8" cy="10.4" r="1.4" fill="#fbbf24" />
+      <circle cx="10.6" cy="7" r="1.4" fill="#38bdf8" />
+      <circle cx="14.4" cy="7" r="1.4" fill="#34d399" />
+      <circle cx="16.6" cy="10.6" r="1.4" fill="#a78bfa" />
+    </svg>
+  )
+}
+
+/** 关于：蓝色信息圆圈 i。设置导航「关于」用。 */
+export function IconAbout({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="8.8" fill="#93c5fd" stroke="#3b82f6" strokeWidth="1.4" />
+      <circle cx="12" cy="8.2" r="1.3" fill="#ffffff" />
+      <path d="M12 11.2 V16.2" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 退出：红色门框 + 向右箭头。托盘菜单「退出」用。 */
+export function IconExit({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M11.6 4.2 H6.2 C5.1 4.2 4.2 5.1 4.2 6.2 V17.8 C4.2 18.9 5.1 19.8 6.2 19.8 H11.6"
+        stroke="#f87171"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <path d="M10.4 12 H20" stroke="#ef4444" strokeWidth="2.2" strokeLinecap="round" />
+      <path
+        d="M16.4 8.4 L20 12 L16.4 15.6"
+        stroke="#ef4444"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+/*
  * ------------------------------------------------------------------ 加新图标示范
  *
  * 例：加一个"麦克风"图标（说话/语音场景用）——

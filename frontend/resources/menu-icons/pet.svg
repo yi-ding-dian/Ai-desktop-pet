@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <ellipse cx="12" cy="15.8" rx="4.6" ry="3.8" fill="#f472b6"/>
+  <ellipse cx="6.4" cy="11" rx="2" ry="2.6" transform="rotate(-20 6.4 11)" fill="#f9a8d4"/>
+  <ellipse cx="10.2" cy="7.4" rx="2" ry="2.7" fill="#f9a8d4"/>
+  <ellipse cx="14.6" cy="7.4" rx="2" ry="2.7" fill="#f9a8d4"/>
+  <ellipse cx="18.2" cy="11" rx="2" ry="2.6" transform="rotate(20 18.2 11)" fill="#f9a8d4"/>
+</svg>

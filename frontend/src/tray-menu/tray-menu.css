@@ -42,6 +42,7 @@
   height: 34px;
   display: flex;
   align-items: center;
+  gap: 8px;
   padding: 0 10px;
   border: none;
   border-radius: 7px;
@@ -56,6 +57,14 @@
 
 .tray-menu-item:hover {
   background: var(--ui-hover);
+}
+
+/* 菜单项前缀图标（彩色 SVG，尺寸 16；不参与文字伸缩） */
+.tray-menu-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .tray-menu-item:active {

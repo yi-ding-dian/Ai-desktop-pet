@@ -37,6 +37,7 @@ import {
   Tray,
   nativeImage,
   type MenuItemConstructorOptions,
+  type NativeImage,
   type WebContents
 } from 'electron'
 import { existsSync } from 'node:fs'
@@ -49,6 +50,32 @@ import { openWork } from '../work'
 import { openSettings } from '../settings'
 
 const isDev = !app.isPackaged
+
+/**
+ * 原生托盘菜单图标缓存（2026-12-24）：name → NativeImage | null（缺失/空图缓存 null）。
+ * `refreshMenu` 每次显隐变化都会重建模板，缓存避免重复读盘。
+ * 素材：resources/menu-icons/<name>.png（32×32，与自绘菜单 / 设置导航同一套彩色 SVG 图形）。
+ */
+const menuIconCache = new Map<string, NativeImage | null>()
+
+function loadMenuIcon(name: string): NativeImage | undefined {
+  const cached = menuIconCache.get(name)
+  if (cached !== undefined) return cached ?? undefined
+  const dir = isDev
+    ? join(app.getAppPath(), 'resources', 'menu-icons')
+    : join(process.resourcesPath, 'menu-icons')
+  const file = join(dir, `${name}.png`)
+  let image: NativeImage | null = null
+  if (existsSync(file)) {
+    const candidate = nativeImage.createFromPath(file)
+    if (!candidate.isEmpty()) image = candidate
+  }
+  if (!image) {
+    console.warn(`[tray] 原生菜单图标缺失或加载失败：${file}（该项降级为无图标）`)
+  }
+  menuIconCache.set(name, image)
+  return image ?? undefined
+}
 
 /**
  * 托盘图标基准边长（px）。Linux 托盘区常见高度 22~24px，22 是 Electron 官方建议值；
@@ -445,11 +472,13 @@ export function createTray(
   const buildTemplate = (): MenuItemConstructorOptions[] => [
     {
       label: win.isVisible() ? '隐藏宠物' : '显示宠物',
+      icon: loadMenuIcon('pet'),
       click: toggleVisibility
     },
     { type: 'separator' },
     {
       label: '教学模式',
+      icon: loadMenuIcon('teaching'),
       // 进入教学模式（P5，§7.5）：黑板滑入 + 宠物走讲台位；退出走宠物面关键词或黑板 ×
       click: () => {
         console.log('[tray] 菜单：进入教学模式（reason=menu）')
@@ -458,6 +487,7 @@ export function createTray(
     },
     {
       label: '工作模式',
+      icon: loadMenuIcon('work'),
       // 打开独立聊天窗（2026-10-18）：完整记录 + 历史导航 + 单轮开关
       click: () => {
         console.log('[tray] 菜单：打开工作模式窗口')
@@ -466,6 +496,7 @@ export function createTray(
     },
     {
       label: '设置',
+      icon: loadMenuIcon('settings'),
       // 打开独立设置窗口（P4 前置，§7.6.1）：单例——已打开则聚焦（窗口生命周期归 settings 域）
       click: () => {
         console.log('[tray] 菜单：打开设置窗口')
@@ -475,6 +506,7 @@ export function createTray(
     { type: 'separator' },
     {
       label: '退出',
+      icon: loadMenuIcon('exit'),
       // 显式退出：main 编排"告别动画 → 后端清理 → 真正退出"（2026-10-18）
       click: () => requestQuit()
     }
