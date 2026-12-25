@@ -21,6 +21,8 @@ export interface TaskListProps {
   onExpand: () => void
   onSelect: (id: string) => void
   onContextMenu: (id: string, x: number, y: number) => void
+  /** 重命名任务（2026-12-25；只改显示名，不改任务原话） */
+  onRename: (id: string, title: string) => void
   /** 管理模式：批量删除（父级负责确认与刷新，逐条复用单条删除接口） */
   onDeleteMany: (ids: string[]) => void
   onResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void
@@ -39,6 +41,7 @@ export default function TaskList({
   onExpand,
   onSelect,
   onContextMenu,
+  onRename,
   onDeleteMany,
   onResizeStart
 }: TaskListProps): ReactElement {
@@ -48,6 +51,15 @@ export default function TaskList({
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
+
+  // 重命名（2026-12-25，与对话左栏同款）：行内输入框，Enter/失焦提交，Esc 取消
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingTitle, setEditingTitle] = useState('')
+  const submitRename = (id: string): void => {
+    const title = editingTitle.trim()
+    setEditingId(null)
+    if (title) onRename(id, title)
+  }
 
   // 管理模式（2026-10-26，与对话左栏同款）：运行中的任务不可选；列表推送刷新后剔除失效项
   const {
@@ -123,9 +135,9 @@ export default function TaskList({
                     {group.items.map((item) => {
                       const selectable = selectableIds.has(item.id)
                       const checked = selected.has(item.id)
+                      const label = item.title ?? item.task
                       return (
-                        <button
-                          type="button"
+                        <div
                           key={item.id}
                           className={`task-item${
                             !compose && !selectMode && activeId === item.id
@@ -136,16 +148,28 @@ export default function TaskList({
                           }${selectMode && checked ? ' conv-item-selected' : ''}${
                             selectMode && !selectable ? ' conv-item-disabled' : ''
                           }`}
+                          role="button"
+                          tabIndex={0}
                           title={
                             selectMode
                               ? selectable
-                                ? `${item.task}\n点击选择/取消`
-                                : `${item.task}\n运行中，暂不能删除`
-                              : `${item.task}\n${MODE_LABELS[item.mode]} · ${item.workspace}`
+                                ? `${label}\n点击选择/取消`
+                                : `${label}\n运行中，暂不能删除`
+                              : `${label}\n${MODE_LABELS[item.mode]} · ${item.workspace}`
                           }
                           onClick={() => {
                             if (selectMode) toggleItem(item.id)
                             else onSelect(item.id)
+                          }}
+                          onKeyDown={(event) => {
+                            // 行内改名输入框里的按键不触发整行选中
+                            if (editingId === item.id) return
+                            if (event.target !== event.currentTarget) return
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault()
+                              if (selectMode) toggleItem(item.id)
+                              else onSelect(item.id)
+                            }
                           }}
                           onContextMenu={(event) => {
                             event.preventDefault()
@@ -164,7 +188,29 @@ export default function TaskList({
                           ) : (
                             <span className={`task-item-dot task-item-dot-${item.status}`} />
                           )}
-                          <span className="task-item-text">{item.task}</span>
+                          {editingId === item.id ? (
+                            <input
+                              className="conv-rename-input"
+                              value={editingTitle}
+                              autoFocus
+                              onClick={(event) => event.stopPropagation()}
+                              onChange={(event) => setEditingTitle(event.target.value)}
+                              onKeyDown={(event) => {
+                                event.stopPropagation()
+                                if (event.key === 'Enter') {
+                                  event.preventDefault()
+                                  submitRename(item.id)
+                                }
+                                if (event.key === 'Escape') {
+                                  setEditingTitle('')
+                                  setEditingId(null)
+                                }
+                              }}
+                              onBlur={() => submitRename(item.id)}
+                            />
+                          ) : (
+                            <span className="task-item-text">{label}</span>
+                          )}
                           {item.waitingFor ? (
                             <span
                               className={`task-item-badge task-item-badge-${item.waitingFor}`}
@@ -183,7 +229,23 @@ export default function TaskList({
                               aria-label="任务已完成，点击查看"
                             />
                           ) : null}
-                        </button>
+                          {selectMode ? null : (
+                            <span className="conv-item-actions">
+                              <button
+                                type="button"
+                                className="conv-item-action"
+                                title="重命名"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  setEditingId(item.id)
+                                  setEditingTitle(label)
+                                }}
+                              >
+                                ✎
+                              </button>
+                            </span>
+                          )}
+                        </div>
                       )
                     })}
                   </div>

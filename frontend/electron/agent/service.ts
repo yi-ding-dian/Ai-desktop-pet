@@ -159,6 +159,7 @@ export class AgentService {
         return {
           id: session.state.id,
           task: session.state.task,
+          ...(session.state.title ? { title: session.state.title } : {}),
           workspace: session.state.workspace,
           createdAt: session.createdAt,
           updatedAt: session.updatedAt,
@@ -184,6 +185,29 @@ export class AgentService {
     const session = this.sessions.get(id)
     if (session?.hasUpdate) session.hasUpdate = false
     this.flush()
+    this.pushTasks()
+    this.scheduleSave()
+    return { ok: true }
+  }
+
+  /**
+   * 重命名任务（2026-12-25）：只改列表显示名，不改任务原话 task（AgentFlow/上下文仍用原话）。
+   * 不更新 updatedAt，避免任务列表按时间排序时改名导致位置跳变。
+   */
+  renameTask(id: string, rawTitle: string): { ok: boolean; error?: string } {
+    this.ensureLoaded()
+    const session = this.sessions.get(id ?? '')
+    if (!session) return { ok: false, error: '任务不存在' }
+    const title = (rawTitle ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)
+    if (!title) return { ok: false, error: '标题不能为空' }
+    const previous = session.state.title
+    // 改回原话文本 = 清除自定义名（列表显示回 task）
+    const nextTitle = title === session.state.task ? undefined : title
+    if (nextTitle === previous) return { ok: true }
+    if (nextTitle === undefined) delete session.state.title
+    else session.state.title = nextTitle
+    this.audit('task-rename', { id, title })
+    if (session.state.id === this.activeId) this.push(true)
     this.pushTasks()
     this.scheduleSave()
     return { ok: true }
@@ -1169,7 +1193,7 @@ export class AgentService {
     if (this.panelActive && this.activeId === session.state.id) return
     const event: AgentAttention = {
       id: session.state.id,
-      task: session.state.task,
+      task: session.state.title ?? session.state.task,
       kind
     }
     for (const listener of this.attentionListeners) listener(event)
@@ -1303,6 +1327,7 @@ export class AgentService {
           (session): PersistedSession => ({
             id: session.state.id,
             task: session.state.task,
+            ...(session.state.title ? { title: session.state.title } : {}),
             workspace: session.state.workspace,
             model: session.state.model,
             createdAt: session.createdAt,

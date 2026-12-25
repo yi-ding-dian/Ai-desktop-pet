@@ -256,6 +256,18 @@ export default function TaskPanel({
     onError: setError
   })
 
+  // 任务重命名（2026-12-25）：只改列表显示名，主进程更新后 pushTasks 刷新列表
+  const renameTask = useCallback(async (id: string, title: string): Promise<void> => {
+    const api = agentBridge()
+    if (!api?.renameTask) return
+    try {
+      const result = await api.renameTask(id, title)
+      if (!result.ok) setError(result.error ?? '重命名失败')
+    } catch {
+      setError('重命名失败')
+    }
+  }, [])
+
   // 切换任务：清掉上一条历史选中文本、附件、轨迹抽屉和定位高亮
   useEffect(() => {
     resetHighlight()
@@ -384,6 +396,7 @@ export default function TaskPanel({
         onExpand={sidebar.expand}
         onSelect={(id) => void selectTask(id)}
         onContextMenu={(taskId, x, y) => setMenu({ kind: 'task', taskId, x, y })}
+        onRename={(id, title) => void renameTask(id, title)}
         onDeleteMany={(ids) => void deleteTasks(ids)}
         onResizeStart={sidebar.onResizeStart}
       />
@@ -473,11 +486,6 @@ export default function TaskPanel({
                 onChooseThinking={(level) => void status.chooseThinkingLevel(level)}
                 onRefresh={() => void status.refreshLlmStatus()}
               />
-              <div className="task-head-actions">
-                <button type="button" className="task-btn" onClick={() => setCompose(true)}>
-                  新任务
-                </button>
-              </div>
             </header>
 
             <div

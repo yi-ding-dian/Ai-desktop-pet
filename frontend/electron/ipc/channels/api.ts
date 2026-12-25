@@ -380,6 +380,8 @@ export interface PetBridgeApi {
     panelActive(active: boolean): void
     /** 删除任务（运行中的先中止） */
     deleteTask(id: string): Promise<{ ok: boolean; error?: string }>
+    /** 重命名任务（只改列表显示名；不改任务原话） */
+    renameTask(id: string, title: string): Promise<{ ok: boolean; error?: string }>
     /** 订阅任务列表变化；返回取消订阅函数 */
     onTasks(cb: (tasks: AgentTaskSummary[]) => void): () => void
     /** 当前生效的默认工作区（配置为空时按平台默认解析；配置无效时 reject 可读原因） */

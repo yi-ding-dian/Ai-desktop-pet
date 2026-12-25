@@ -683,6 +683,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     agentService.setPanelActive(active === true)
   })
   ipcMain.handle(IPC_AGENT.DELETE, (_event, id: string) => agentService.deleteTask(id))
+  ipcMain.handle(IPC_AGENT.RENAME_TASK, (_event, id: unknown, title: unknown) =>
+    agentService.renameTask(
+      typeof id === 'string' ? id : '',
+      typeof title === 'string' ? title : ''
+    )
+  )
   ipcMain.on(IPC_AGENT.APPROVE, (_event, payload: { id: string; allow: boolean }) => {
     agentService.respondApproval(payload.id, payload.allow)
   })

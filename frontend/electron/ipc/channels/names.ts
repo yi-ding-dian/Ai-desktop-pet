@@ -347,6 +347,8 @@ export const IPC_AGENT = {
   SELECT: 'agent:select',
   /** 删除任务（invoke（id）→ {ok, error?}；运行中的先中止） */
   DELETE: 'agent:delete',
+  /** 重命名任务（invoke（id, title）→ {ok, error?}；2026-12-25；只改列表显示名） */
+  RENAME_TASK: 'agent:rename-task',
   /** 工作窗 → 主：任务面板是否正在显示（含工作窗可见性）；用于完成未读标记 */
   PANEL_ACTIVE: 'agent:panel-active',
   /** 主 → 工作窗：任务列表变化（payload: AgentTaskSummary[]） */

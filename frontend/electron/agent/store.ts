@@ -27,6 +27,8 @@ const MAX_PERSISTED_SOURCES = 40
 export interface PersistedSession {
   id: string
   task: string
+  /** 重命名后的显示名（2026-12-25；旧记录没有） */
+  title?: string
   workspace: string
   /** 本任务实际使用的模型（旧记录可能没有） */
   model?: string

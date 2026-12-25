@@ -219,6 +219,7 @@ export function restoreSession(record: {
   id: string
   status: AgentState['status']
   task: string
+  title?: string
   workspace: string
   model?: string
   createdAt: number
@@ -254,6 +255,7 @@ export function restoreSession(record: {
       id: record.id,
       status: interrupted ? 'cancelled' : record.status,
       task: record.task,
+      ...(record.title ? { title: record.title } : {}),
       workspace: record.workspace,
       model: record.model,
       mode,

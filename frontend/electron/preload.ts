@@ -689,6 +689,10 @@ const api: PetBridgeApi = {
       return ipcRenderer.invoke(IPC_AGENT.DELETE, id)
     },
 
+    renameTask(id: string, title: string): Promise<{ ok: boolean; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.RENAME_TASK, id, title)
+    },
+
     onTasks(cb: (tasks: AgentTaskSummary[]) => void): () => void {
       const listener = (_event: Electron.IpcRendererEvent, tasks: AgentTaskSummary[]): void =>
         cb(tasks)

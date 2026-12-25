@@ -169,6 +169,8 @@ export interface AgentState {
   status: AgentStatus
   /** 本轮任务原话 */
   task: string
+  /** 重命名后的显示名（2026-12-25；缺省用 task 原话；不改 task 本身） */
+  title?: string
   /** 工作区绝对路径（用户通过原生对话框选定） */
   workspace: string
   /** 本任务实际使用的模型 id（旧记录可能没有） */
@@ -200,6 +202,8 @@ export interface AgentState {
 export interface AgentTaskSummary {
   id: string
   task: string
+  /** 重命名后的显示名（缺省显示 task） */
+  title?: string
   workspace: string
   createdAt: number
   updatedAt: number
