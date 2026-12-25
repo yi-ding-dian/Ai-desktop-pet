@@ -380,5 +380,7 @@ export const IPC_AGENT = {
   /** 命令沙箱状态（invoke → {enabled, available}；2026-12-25） */
   GET_SANDBOX: 'agent:get-sandbox',
   /** 命令沙箱开关（invoke(enabled) → {ok}；设置窗保存时调用，主进程持久化并即时生效） */
-  SET_SANDBOX: 'agent:set-sandbox'
+  SET_SANDBOX: 'agent:set-sandbox',
+  /** 压缩任务上下文（invoke(id) → {ok, error?}；2026-12-25；手动整段压缩：摘要替换较早对话） */
+  COMPACT: 'agent:compact'
 } as const

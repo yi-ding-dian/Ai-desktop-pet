@@ -688,14 +688,24 @@ def create_app(
             agent = load_config().agent
             default_workspace = agent.default_workspace
             thinking_level = getattr(agent, "thinking_level", "high")
+            auto_compact = getattr(agent, "auto_compact", True)
         except Exception:  # noqa: BLE001 - 配置损坏：明确告知主进程，由它报错而不是静默换目录
             logger.warning("读取 agent 配置失败，内部端点标记 configError")
             return JSONResponse(
-                {"defaultWorkspace": "", "thinkingLevel": "high", "configError": True},
+                {
+                    "defaultWorkspace": "",
+                    "thinkingLevel": "high",
+                    "autoCompact": True,
+                    "configError": True,
+                },
                 headers={"Cache-Control": "no-store"},
             )
         return JSONResponse(
-            {"defaultWorkspace": default_workspace, "thinkingLevel": thinking_level},
+            {
+                "defaultWorkspace": default_workspace,
+                "thinkingLevel": thinking_level,
+                "autoCompact": auto_compact,
+            },
             headers={"Cache-Control": "no-store"},
         )
 

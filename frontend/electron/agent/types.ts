@@ -38,7 +38,16 @@ export interface AgentAttention {
   kind: AgentWaitingKind
 }
 
-export type AgentStepKind = 'text' | 'thinking' | 'tool' | 'todo' | 'error' | 'round' | 'stats'
+export type AgentStepKind =
+  | 'text'
+  | 'thinking'
+  | 'tool'
+  | 'todo'
+  | 'error'
+  | 'round'
+  | 'stats'
+  /** 系统提示行（如「上下文已压缩」；2026-12-25） */
+  | 'notice'
 export type AgentStepStatus = 'running' | 'done' | 'failed' | 'blocked'
 
 /** 步骤流里的一行（工具调用 / 思考 / 文本 / 错误） */
@@ -185,6 +194,8 @@ export interface AgentState {
   usage: AgentUsage
   /** 当前上下文占用（最近一次请求的输入 + 缓存 + 输出）与模型窗口 */
   context?: { used: number; window: number }
+  /** 正在压缩上下文（2026-12-25；手动/自动压缩期间为 true，UI 禁用按钮） */
+  compacting?: boolean
   /** 当前任务还能不能继续追问（应用重启/被释放后为 false） */
   resumable: boolean
   /** 联网搜索/抓取收集到的来源（按 URL 去重；引用悬浮卡片用） */
@@ -421,6 +432,27 @@ export type AgentTraceRecord =
       cost?: number
       contextUsed?: number
       contextWindow?: number
+    }
+  | {
+      /** 上下文压缩（2026-12-25）：手动「压缩上下文」或超阈值自动压缩（摘要替换较早对话） */
+      type: 'compact'
+      at: number
+      round: number
+      reason: 'manual' | 'auto'
+      beforeUsed?: number
+      beforeWindow?: number
+      afterUsed?: number
+      keptRecent?: number
+      /** 保留原文的轮数（按 user 消息切分；2026-12-25 加入，旧记录缺省按 1 轮理解） */
+      keptTurns?: number
+      dropped?: number
+      summary: string
+      durationMs?: number
+      /** 摘要调用本身的用量（计入任务总用量/费用） */
+      input?: number
+      output?: number
+      cacheRead?: number
+      cost?: number
     }
   | {
       type: 'task_summary'

@@ -175,5 +175,55 @@ const statLines2 = traceStatsLines(stats2)
 check('上下文信息展示', statLines2[1].includes('上下文 62800 / 1000000（6%）'))
 check('formatTraceDuration', formatTraceDuration(500) === '500ms' && formatTraceDuration(2400) === '2.4s')
 
+const compactRecords: AgentTraceRecord[] = [
+  {
+    type: 'task_start',
+    at: 1000,
+    round: 1,
+    task: 'x',
+    workspace: '/tmp/ws',
+    model: 'deepseek-flash',
+    mode: 'auto',
+    systemPrompt: 's'
+  },
+  { type: 'user_message', at: 1001, round: 1, text: 'x' },
+  {
+    type: 'compact',
+    at: 2000,
+    round: 1,
+    reason: 'auto',
+    beforeUsed: 820000,
+    beforeWindow: 1000000,
+    afterUsed: 12000,
+    keptRecent: 3,
+    keptTurns: 1,
+    dropped: 20,
+    summary: '1. 用户请求：x',
+    durationMs: 2300,
+    input: 30000,
+    output: 800,
+    cacheRead: 1000,
+    cost: 0.02
+  }
+]
+const compactMd = traceToMarkdown(compactRecords)
+check(
+  'compact 记录写入 Markdown（标题/上下文变化/摘要）',
+  compactMd.includes('上下文压缩（自动') &&
+    compactMd.includes('上下文 820.0k → 约 12.0k') &&
+    compactMd.includes('保留最近 1 轮原文（3 条消息）') &&
+    compactMd.includes('摘要替代 20 条') &&
+    compactMd.includes('摘要调用 入 30.0k / 出 800') &&
+    compactMd.includes('1. 用户请求：x')
+)
+const compactStats = computeTraceStats(compactRecords)
+check(
+  'compact 用量计入轨迹统计',
+  compactStats.calls === 1 &&
+    compactStats.input === 30000 &&
+    compactStats.output === 800 &&
+    compactStats.contextUsed === 12000
+)
+
 console.log(`\n=== work trace markdown 离线测试：${pass} 通过 / ${failures.length} 失败 ===`)
 if (failures.length > 0) process.exit(1)

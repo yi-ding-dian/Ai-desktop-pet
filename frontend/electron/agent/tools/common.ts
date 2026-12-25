@@ -63,6 +63,8 @@ export interface InternalResult {
   defaultWorkspace?: string
   /** 任务配置端点的思考强度（low / high / max） */
   thinkingLevel?: string
+  /** 任务配置端点的自动压缩开关（2026-12-25；缺省 true） */
+  autoCompact?: boolean
   /** 配置读取/校验失败（任务配置端点）；此时 defaultWorkspace 不可信 */
   configError?: boolean
 }

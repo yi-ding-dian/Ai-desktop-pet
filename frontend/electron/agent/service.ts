@@ -23,10 +23,20 @@ import type { ImageContent } from '@earendil-works/pi-ai'
 import {
   buildAgent,
   normalizeThinkingLevel,
+  summarizeConversation,
   thinkingLevelsForModel,
   type BuiltAgent
 } from './pi'
-import { priceForModel } from './pricing'
+import { estimateCost, priceForModel } from './pricing'
+import {
+  buildCompactedMessages,
+  COMPACT_INPUT_KEEP_TOOL_RESULTS,
+  estimateMessagesTokens,
+  formatCompactTokens,
+  microcompactMessages,
+  shouldAutoCompact,
+  stripLeadingSystem
+} from './compact'
 import { createTools, describeToolCall, type ApprovalDescription } from './tools'
 import { decideToolCall, MUTATION_TOOL_NAMES } from './policy'
 import { MAX_PARALLEL_TASKS, findRunnableIndex, type QueueItem } from './queue'
@@ -211,6 +221,31 @@ export class AgentService {
     this.pushTasks()
     this.scheduleSave()
     return { ok: true }
+  }
+
+  /**
+   * 压缩任务上下文（2026-12-25，手动）：生成结构化摘要替换较早对话（摘要 + 最近一轮原文）。
+   * 任务正在执行/等待确认时拒绝——等这一轮结束再压，避免压到半轮工具调用。
+   */
+  async compactTask(id: string): Promise<{ ok: boolean; error?: string }> {
+    this.ensureLoaded()
+    const session = this.sessions.get(id ?? '')
+    if (!session) return { ok: false, error: '任务不存在' }
+    if (session.compacting) return { ok: false, error: '正在压缩中，请稍候' }
+    if (
+      session.running ||
+      session.state.status === 'waiting' ||
+      session.state.status === 'preparing' ||
+      session.state.status === 'queued'
+    ) {
+      return { ok: false, error: '任务正在执行或等待确认，等这一轮结束后再压缩' }
+    }
+    if (!session.agent) {
+      if (!session.hasTranscript) return { ok: false, error: '任务上下文已释放，无法压缩' }
+      const resumed = await this.attachAgent(session)
+      if (!resumed.ok) return { ok: false, error: resumed.error }
+    }
+    return this.compactSession(session, 'manual')
   }
 
   /**
@@ -690,6 +725,8 @@ export class AgentService {
     const thinkingLevel = thinkingLevelsForModel(key.model).includes(configuredThinking)
       ? configuredThinking
       : 'high'
+    // 自动压缩上下文开关（设置 → 任务；缺省开）：用于 executeTurn 开始前的阈值检查
+    session.autoCompact = agentConfig?.autoCompact !== false
 
     return buildAgent({
       apiKey: key.key,
@@ -812,7 +849,12 @@ export class AgentService {
     session.state.model = built.modelId
     // 费用估算按模型单价；自定义/未知模型为 null，面板不显示费用
     session.price = priceForModel(built.modelId)
-    session.state.context = { used: 0, window: built.contextWindow }
+    // 上下文占用：重启恢复时没有真实 usage（不落盘），先按消息字符粗估，避免显示 0；
+    // 下一次模型调用后由真实 usage 覆盖
+    session.state.context = {
+      used: estimateMessagesTokens(built.agent.state.messages),
+      window: built.contextWindow
+    }
     session.agent.subscribe((event) => this.translator.onAgentEvent(session, event))
   }
 
@@ -917,6 +959,134 @@ export class AgentService {
     }
   }
 
+  /**
+   * 整段压缩（2026-12-25）：调用一次模型生成摘要 → 替换为「摘要 + 最近一轮原文」。
+   * 手动（compactTask）与自动（executeTurn 开头阈值检查）共用；摘要调用计入总用量/费用。
+   */
+  private async compactSession(
+    session: Session,
+    reason: 'manual' | 'auto'
+  ): Promise<{ ok: boolean; error?: string }> {
+    const agent = session.agent
+    if (!agent) return { ok: false, error: '任务上下文不可用' }
+    if (session.compacting) return { ok: false, error: '正在压缩中，请稍候' }
+    const messages = agent.state.messages
+    const rawBefore = session.state.context?.used
+    // 压缩前占用：有真实 usage 用真实值；重启恢复/刚建 Agent 时 usage 为 0 → 用消息字符估算
+    const beforeUsed =
+      typeof rawBefore === 'number' && rawBefore > 0 ? rawBefore : estimateMessagesTokens(messages)
+    const beforeWindow = session.state.context?.window
+    session.compacting = true
+    session.state.compacting = true
+    this.push(true)
+    this.audit('compact-start', { id: session.state.id, reason, beforeUsed, beforeWindow })
+    try {
+      const key = await fetchLlmKey()
+      const modelId = session.state.model || key.model
+      // 摘要输入：去掉开头 system + 轻清理旧工具结果（保留更少，省摘要自身 token）
+      const prepared = stripLeadingSystem(
+        microcompactMessages(messages, {
+          keepRecentToolResults: COMPACT_INPUT_KEEP_TOOL_RESULTS
+        }).messages
+      )
+      const result = await summarizeConversation({
+        apiKey: key.key,
+        baseUrl: key.baseUrl,
+        model: modelId,
+        messages: prepared
+      })
+      const built = buildCompactedMessages(messages, result.summary)
+      agent.state.messages = built.messages
+      // 摘要调用计入任务总用量/费用（不计入本轮统计）
+      const usage = result.usage
+      const cost = session.price
+        ? estimateCost(
+            session.price,
+            { input: usage.input, cacheRead: usage.cacheRead, output: usage.output },
+            Date.now()
+          ).total
+        : 0
+      session.state.usage = {
+        calls: session.state.usage.calls + 1,
+        input: session.state.usage.input + usage.input,
+        output: session.state.usage.output + usage.output,
+        cacheRead: session.state.usage.cacheRead + usage.cacheRead,
+        cost: session.state.usage.cost + cost
+      }
+      // 压缩后的上下文占用先按字符粗估（下一次 API 调用会用准确 usage 覆盖）
+      const afterUsed = estimateMessagesTokens(built.messages)
+      session.state.context = { used: afterUsed, window: beforeWindow ?? 0 }
+      // 落盘压缩后的上下文：重启恢复与压缩保持一致
+      this.persistTranscript(session, agent)
+      this.recordTrace(session.state.id, {
+        type: 'compact',
+        at: Date.now(),
+        // 自动压缩发生在下一轮开始前（归下一轮）；手动压缩归当前轮（便于按轮查看）
+        round: reason === 'auto' ? session.round + 1 : Math.max(1, session.round),
+        reason,
+        beforeUsed,
+        beforeWindow,
+        afterUsed,
+        keptRecent: built.keptRecent,
+        keptTurns: built.keptTurns,
+        dropped: built.dropped,
+        summary: result.summary,
+        durationMs: result.durationMs,
+        input: usage.input,
+        output: usage.output,
+        cacheRead: usage.cacheRead,
+        cost: session.price ? cost : undefined
+      })
+      const detail =
+        (built.keptTurns > 0
+          ? `较早已摘要，保留最近 ${built.keptTurns} 轮原文（${built.keptRecent} 条消息）`
+          : '较早已摘要（未保留原文）') +
+        `${
+          beforeUsed > 0
+            ? `（上下文 ${formatCompactTokens(beforeUsed)} → 约 ${formatCompactTokens(afterUsed)}）`
+            : `（上下文 约 ${formatCompactTokens(afterUsed)}）`
+        }`
+      this.pushNoticeStep(
+        session,
+        reason === 'auto' ? '上下文已达阈值，已自动压缩' : '上下文已压缩',
+        detail
+      )
+      this.audit('compact', {
+        id: session.state.id,
+        reason,
+        beforeUsed,
+        afterUsed,
+        keptRecent: built.keptRecent,
+        dropped: built.dropped
+      })
+      this.scheduleSave()
+      return { ok: true }
+    } catch (err) {
+      const message = sanitizeError((err as Error)?.message ?? String(err))
+      this.audit('compact-failed', { id: session.state.id, reason, error: message })
+      return { ok: false, error: message }
+    } finally {
+      session.compacting = false
+      session.state.compacting = false
+      if (session.state.id === this.activeId) this.push(true)
+    }
+  }
+
+  /** 往消息流推一条系统提示步骤（上下文压缩等，2026-12-25） */
+  private pushNoticeStep(session: Session, title: string, detail?: string): void {
+    const now = Date.now()
+    this.translator.pushStep(session, {
+      id: `notice-${now}`,
+      kind: 'notice',
+      title,
+      detail,
+      status: 'done',
+      startedAt: now,
+      endedAt: now
+    })
+    if (session.state.id === this.activeId) this.push(true)
+  }
+
   /** 跑一轮对话：首轮与继续追问共用（定时器、完成/失败收尾、槽位释放） */
   private async executeTurn(
     session: Session,
@@ -939,6 +1109,17 @@ export class AgentService {
       this.cancel(session.state.id, 'timeout')
     }, TASK_TIMEOUT_MS)
     try {
+      // 自动压缩（2026-12-25）：上一轮结束时的上下文占用达到阈值（默认 80%）时，
+      // 在本轮开始前先整段压缩（摘要 + 最近一轮原文）；失败不阻断本轮
+      const ctx = session.state.context
+      if (session.autoCompact && !session.compacting && shouldAutoCompact(ctx?.used, ctx?.window)) {
+        console.log(
+          `[agent] 自动压缩上下文：${ctx?.used ?? 0}/${ctx?.window ?? 0}（task=${session.state.id}）`
+        )
+        const compacted = await this.compactSession(session, 'auto')
+        if (!compacted.ok) console.warn('[agent] 自动压缩失败（继续本轮）：', compacted.error)
+      }
+      if ((session.state.status as AgentState['status']) === 'cancelled') return
       await agent.prompt(text, images && images.length > 0 ? images : undefined)
       // 中止可能发生在 await 期间：状态被 cancel() 改成 cancelled 时不覆盖
       if ((session.state.status as AgentState['status']) === 'cancelled') return

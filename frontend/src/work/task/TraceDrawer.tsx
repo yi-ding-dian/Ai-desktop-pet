@@ -325,6 +325,38 @@ export default function TraceDrawer({
             </div>
           )
           break
+        case 'compact': {
+          const reason = record.reason === 'auto' ? '自动' : '手动'
+          nodes.push(
+            <div className="trace-item trace-compact" key={key}>
+              <div className="trace-item-head">
+                <span className="trace-item-title">上下文压缩 · {reason}</span>
+                <span className="trace-item-meta">
+                  {formatTraceClock(record.at)}
+                  {typeof record.durationMs === 'number'
+                    ? ` · 耗时 ${formatTraceDuration(record.durationMs)}`
+                    : ''}
+                </span>
+              </div>
+              <div className="trace-item-sub">
+                上下文 {formatTokens(record.beforeUsed ?? 0)} → 约{' '}
+                {formatTokens(record.afterUsed ?? 0)}
+                {typeof record.keptRecent === 'number'
+                  ? ` · 保留最近 ${record.keptTurns ?? 1} 轮原文（${record.keptRecent} 条消息）`
+                  : ''}
+                {typeof record.dropped === 'number' ? ` · 摘要替代 ${record.dropped} 条` : ''}
+                {typeof record.input === 'number'
+                  ? ` · 摘要调用 入 ${formatTokens(record.input)} / 出 ${formatTokens(record.output ?? 0)}`
+                  : ''}
+              </div>
+              <details className="trace-detail">
+                <summary>摘要</summary>
+                <pre className="trace-text">{record.summary}</pre>
+              </details>
+            </div>
+          )
+          break
+        }
         case 'task_summary':
           break
         default:

@@ -1952,3 +1952,65 @@
   line-height: 1.7;
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------------------------------------------------------------- 上下文压缩（2026-12-25） */
+
+.task-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 8px;
+  background: var(--ui-panel-faint);
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+}
+
+.task-notice-icon {
+  color: var(--ui-accent);
+  font-size: 11px;
+}
+
+.task-notice-title {
+  color: var(--ui-fg);
+  font-weight: 600;
+}
+
+.task-notice-detail {
+  color: var(--ui-fg-faint);
+}
+
+.task-compact {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  background: var(--ui-panel);
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-compact:hover:not(:disabled) {
+  color: var(--ui-fg);
+  border-color: var(--ui-accent);
+}
+
+.task-compact:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.trace-item.trace-compact {
+  border-left-color: var(--ui-warm);
+}
+
+.trace-item.trace-compact .trace-item-title {
+  color: var(--ui-warm);
+}

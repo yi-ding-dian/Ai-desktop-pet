@@ -91,6 +91,21 @@ export function computeTraceStats(records: AgentTraceRecord[]): TraceStats {
       if (typeof record.contextWindow === 'number' && record.contextWindow > 0) {
         contextWindow = record.contextWindow
       }
+    } else if (record.type === 'compact') {
+      // 压缩摘要调用也计入调用次数/用量/费用，并刷新压缩后的上下文占用
+      calls += 1
+      genMs += record.durationMs ?? 0
+      input += record.input ?? 0
+      output += record.output ?? 0
+      cacheRead += record.cacheRead ?? 0
+      if (typeof record.cost === 'number') {
+        cost += record.cost
+        hasCost = true
+      }
+      if (typeof record.afterUsed === 'number') contextUsed = record.afterUsed
+      if (typeof record.beforeWindow === 'number' && record.beforeWindow > 0) {
+        contextWindow = record.beforeWindow
+      }
     }
   }
   for (const record of records) {
@@ -182,6 +197,12 @@ function fence(text: string, lang = ''): string {
 function formatCost(cost: number | undefined): string {
   if (typeof cost !== 'number') return ''
   return ` · 费用 ≈¥${cost.toFixed(4)}`
+}
+
+/** token 数紧凑展示（上下文压缩记录的 before/after/摘要调用用量） */
+function compactTokenText(count: number | undefined): string {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) return '0'
+  return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(Math.round(count))
 }
 
 function modeLabel(mode: string): string {
@@ -376,6 +397,33 @@ export function traceToMarkdown(records: AgentTraceRecord[]): string {
           )
           lines.push('')
           break
+        case 'compact': {
+          const reason = record.reason === 'auto' ? '自动' : '手动'
+          lines.push(
+            `### 上下文压缩（${reason} · ${formatTraceClock(record.at)}${
+              typeof record.durationMs === 'number'
+                ? ` · 耗时 ${formatTraceDuration(record.durationMs)}`
+                : ''
+            }）`
+          )
+          lines.push('')
+          lines.push(
+            `上下文 ${compactTokenText(record.beforeUsed)} → 约 ${compactTokenText(record.afterUsed)}` +
+              (typeof record.keptRecent === 'number'
+                ? ` · 保留最近 ${record.keptTurns ?? 1} 轮原文（${record.keptRecent} 条消息）`
+                : '') +
+              (typeof record.dropped === 'number' ? ` · 摘要替代 ${record.dropped} 条` : '') +
+              (typeof record.input === 'number'
+                ? ` · 摘要调用 入 ${compactTokenText(record.input)} / 出 ${compactTokenText(record.output)}`
+                : '')
+          )
+          lines.push('')
+          lines.push('摘要：')
+          lines.push('')
+          lines.push(fence(record.summary, 'text'))
+          lines.push('')
+          break
+        }
         case 'task_summary':
           break
         default:

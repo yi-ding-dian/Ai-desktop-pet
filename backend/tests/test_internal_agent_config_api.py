@@ -32,7 +32,11 @@ def test_get_returns_configured_workspace(monkeypatch: pytest.MonkeyPatch) -> No
         lambda: SimpleNamespace(agent=SimpleNamespace(default_workspace="D:/pets")),
     )
     body = _client().get("/internal/agent-config", headers=_HEADER).json()
-    assert body == {"defaultWorkspace": "D:/pets", "thinkingLevel": "high"}
+    assert body == {
+        "defaultWorkspace": "D:/pets",
+        "thinkingLevel": "high",
+        "autoCompact": True,
+    }
 
 
 def test_get_marks_broken_config(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,6 +48,7 @@ def test_get_marks_broken_config(monkeypatch: pytest.MonkeyPatch) -> None:
     assert body == {
         "defaultWorkspace": "",
         "thinkingLevel": "high",
+        "autoCompact": True,
         "configError": True,
     }
 

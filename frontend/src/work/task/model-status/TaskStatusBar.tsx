@@ -29,6 +29,11 @@ export interface TaskStatusBarProps {
   balanceTitle: string
   balanceLow: boolean
   balanceStale: boolean
+  /** 正在压缩上下文（2026-12-25） */
+  compacting: boolean
+  /** 当前任务能否手动压缩（非执行/等待中且上下文可用） */
+  canCompact: boolean
+  onCompact: () => void
   onToggleThinking: () => void
   onChooseThinking: (level: string) => void
   onRefresh: () => void
@@ -49,6 +54,9 @@ export default function TaskStatusBar({
   balanceTitle,
   balanceLow,
   balanceStale,
+  compacting,
+  canCompact,
+  onCompact,
   onToggleThinking,
   onChooseThinking,
   onRefresh
@@ -154,6 +162,21 @@ export default function TaskStatusBar({
           </span>
         </button>
       ) : null}
+      <button
+        type="button"
+        className="task-compact"
+        disabled={!canCompact || compacting}
+        title={
+          compacting
+            ? '正在压缩上下文…'
+            : canCompact
+              ? '把较早对话生成摘要压缩（摘要 + 最近一轮原文），释放上下文空间'
+              : '任务执行或等待确认中，等这一轮结束后可压缩上下文'
+        }
+        onClick={onCompact}
+      >
+        {compacting ? '压缩中…' : '压缩上下文'}
+      </button>
     </div>
   )
 }

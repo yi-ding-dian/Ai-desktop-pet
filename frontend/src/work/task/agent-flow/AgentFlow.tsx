@@ -491,6 +491,17 @@ export default function AgentFlow({
         if (step.kind === 'stats') {
           return <RoundStats key={step.id} step={step} showCost={showCost} />
         }
+        if (step.kind === 'notice') {
+          return (
+            <div className="task-notice" key={step.id}>
+              <span className="task-notice-icon" aria-hidden="true">
+                ✦
+              </span>
+              <span className="task-notice-title">{step.title}</span>
+              {step.detail ? <span className="task-notice-detail">{step.detail}</span> : null}
+            </div>
+          )
+        }
         if (step.kind === 'text') {
           return (
             <div

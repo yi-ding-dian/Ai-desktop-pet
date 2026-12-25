@@ -132,6 +132,13 @@ def test_agent_sandbox_default_and_toggle() -> None:
     assert "sandbox = true" in DEFAULT_CONFIG_TEMPLATE
 
 
+def test_agent_auto_compact_default_and_toggle() -> None:
+    """自动压缩上下文：默认开启；可关闭（2026-12-25）。"""
+    assert AppConfig().agent.auto_compact is True
+    assert AppConfig.model_validate({"agent": {"auto_compact": False}}).agent.auto_compact is False
+    assert "auto_compact = true" in DEFAULT_CONFIG_TEMPLATE
+
+
 def test_file_and_context_limits_defaults_and_bounds() -> None:
     """文件分析限额：默认 20k 字 / 100k tokens；边界与越界校验。"""
     cfg = AppConfig()

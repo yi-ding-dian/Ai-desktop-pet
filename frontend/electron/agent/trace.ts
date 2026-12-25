@@ -176,6 +176,22 @@ export function buildTraceSummary(
       case 'tool_result':
         if (record.isError) errors += 1
         break
+      case 'compact':
+        // 压缩摘要调用也计入模型调用次数/用量/费用（2026-12-25）
+        calls += 1
+        input += record.input ?? 0
+        output += record.output ?? 0
+        cacheRead += record.cacheRead ?? 0
+        genMs += record.durationMs ?? 0
+        if (typeof record.cost === 'number') {
+          cost += record.cost
+          hasCost = true
+        }
+        if (typeof record.afterUsed === 'number') contextUsed = record.afterUsed
+        if (typeof record.beforeWindow === 'number' && record.beforeWindow > 0) {
+          contextWindow = record.beforeWindow
+        }
+        break
       case 'round_end':
         status = record.status
         break

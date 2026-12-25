@@ -268,6 +268,20 @@ export default function TaskPanel({
     }
   }, [])
 
+  // 压缩上下文（2026-12-25，手动）：执行/等待确认中不可压（按钮已禁用，这里兜底提示）
+  const compactContext = useCallback(async (): Promise<void> => {
+    const api = agentBridge()
+    const id = state?.id
+    if (!api?.compact || !id) return
+    setError(null)
+    try {
+      const result = await api.compact(id)
+      if (!result.ok) setError(result.error ?? '压缩失败')
+    } catch {
+      setError('压缩失败')
+    }
+  }, [state?.id])
+
   // 切换任务：清掉上一条历史选中文本、附件、轨迹抽屉和定位高亮
   useEffect(() => {
     resetHighlight()
@@ -482,6 +496,16 @@ export default function TaskPanel({
                 balanceTitle={status.balanceTitle}
                 balanceLow={status.balanceLow}
                 balanceStale={status.balanceStale}
+                compacting={state?.compacting === true}
+                canCompact={
+                  Boolean(state?.id) &&
+                  state?.resumable === true &&
+                  state?.status !== 'running' &&
+                  state?.status !== 'waiting' &&
+                  state?.status !== 'preparing' &&
+                  state?.status !== 'queued'
+                }
+                onCompact={() => void compactContext()}
                 onToggleThinking={status.toggleThinking}
                 onChooseThinking={(level) => void status.chooseThinkingLevel(level)}
                 onRefresh={() => void status.refreshLlmStatus()}

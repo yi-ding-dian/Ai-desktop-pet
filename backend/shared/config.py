@@ -111,6 +111,8 @@ thinking_level = "high"
 #（系统只读、仅工作区可写、/tmp 独立、默认断网）；需要联网/出沙箱会请用户确认。
 # 保存时同步到主进程；bwrap 不可用或非 Linux 自动降级为直接执行。
 sandbox = true
+# 自动压缩上下文：上下文占用达到 80% 时在下一轮开始前自动摘要压缩历史（默认开启）
+auto_compact = true
 
 [search]           # 联网搜索（DeepSeek Search / Fetch，2026-10-18；默认开启）
 # 打开后模型可调用 web_search / web_fetch：先搜网页、读结果，再回答。
@@ -444,6 +446,8 @@ class AgentConfig(BaseModel):
     thinking_level: Literal["low", "high", "max"] = "high"
     #: 命令沙箱（Linux bwrap；默认开）
     sandbox: bool = True
+    #: 自动压缩上下文（2026-12-25；占用达 80% 在下一轮开始前自动摘要压缩；默认开）
+    auto_compact: bool = True
 
     @field_validator("default_workspace")
     @classmethod

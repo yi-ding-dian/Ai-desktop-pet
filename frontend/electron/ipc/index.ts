@@ -689,6 +689,9 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       typeof title === 'string' ? title : ''
     )
   )
+  ipcMain.handle(IPC_AGENT.COMPACT, (_event, id: unknown) =>
+    agentService.compactTask(typeof id === 'string' ? id : '')
+  )
   ipcMain.on(IPC_AGENT.APPROVE, (_event, payload: { id: string; allow: boolean }) => {
     agentService.respondApproval(payload.id, payload.allow)
   })

@@ -415,6 +415,8 @@ export interface PetBridgeApi {
     getSandbox(): Promise<{ enabled: boolean; available: boolean }>
     /** 命令沙箱开关（设置窗保存时调用；主进程持久化并即时生效） */
     setSandbox(enabled: boolean): Promise<{ ok: boolean }>
+    /** 压缩任务上下文（手动；生成摘要替换较早对话，摘要 + 最近一轮原文） */
+    compact(id: string): Promise<{ ok: boolean; error?: string }>
   }
   work: {
     /** 打开工作窗（单例；已存在则 show + focus） */

@@ -104,6 +104,10 @@ export interface Session {
   hasUpdate: boolean
   /** 落盘/内存里有可用于恢复的对话记录（重启后仍能继续聊） */
   hasTranscript: boolean
+  /** 自动压缩上下文开关（设置 → 任务；建 Agent 时从配置读取，默认 true） */
+  autoCompact: boolean
+  /** 正在压缩上下文（防并发；state.compacting 同步给 UI） */
+  compacting: boolean
 }
 
 export function zeroUsage(): AgentUsage {
@@ -205,7 +209,9 @@ export function createSession(
     taskTimer: null,
     running: false,
     hasUpdate: false,
-    hasTranscript: false
+    hasTranscript: false,
+    autoCompact: true,
+    compacting: false
   }
 }
 
@@ -299,6 +305,8 @@ export function restoreSession(record: {
     taskTimer: null,
     running: false,
     hasUpdate: false,
-    hasTranscript: false
+    hasTranscript: false,
+    autoCompact: true,
+    compacting: false
   }
 }

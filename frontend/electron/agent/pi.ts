@@ -10,9 +10,14 @@ import {
   type AgentOptions,
   type AgentTool
 } from '@earendil-works/pi-agent-core'
-import { createModels } from '@earendil-works/pi-ai'
+import { createModels, type Message } from '@earendil-works/pi-ai'
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek'
 import { buildAgentSystemPrompt } from './prompt'
+import {
+  COMPACT_INSTRUCTION,
+  COMPACT_SYSTEM_PROMPT,
+  microcompactMessages
+} from './compact'
 import type { ExecutionMode } from './types'
 
 /** 任务模式支持的思考强度（与 DeepSeek 模型的 thinkingLevelMap 对齐） */
@@ -105,6 +110,9 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
     },
     streamFn: (ctxModel, context, streamOptions) =>
       models.streamSimple(ctxModel, context, { ...(streamOptions ?? {}), apiKey: options.apiKey }),
+    // 轻清理（2026-12-25）：每次请求前把较早的工具结果换成占位，只影响发给模型的请求，
+    // 不改 agent.state.messages（便宜的 microcompact；完整摘要压缩在 service.compactSession）
+    transformContext: async (messages) => microcompactMessages(messages).messages,
     beforeToolCall: options.beforeToolCall
   })
 
@@ -116,3 +124,74 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
 }
 
 export type { AgentTool }
+
+export interface SummarizeOptions {
+  apiKey: string
+  baseUrl: string
+  model: string
+  /** 要总结的对话消息（不含开头 system 更好；调用方已做轻清理） */
+  messages: AgentMessage[]
+  signal?: AbortSignal
+}
+
+export interface SummarizeResult {
+  summary: string
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  durationMs: number
+}
+
+/**
+ * 上下文压缩用的整段摘要（2026-12-25）：用当前任务同一模型/端点发一次不带工具的
+ * 请求，要求按固定小节输出摘要（结构对齐 Claude Code 的 compact 摘要）。
+ */
+export async function summarizeConversation(options: SummarizeOptions): Promise<SummarizeResult> {
+  const provider = deepseekProvider()
+  const known = provider.getModels()
+  const wanted = (options.model || '').trim()
+  const template = known.find((item) => item.id === wanted) ?? known[0]
+  if (!template) throw new Error('pi-ai 没有可用的 DeepSeek 模型定义')
+  const model = {
+    ...template,
+    id: wanted || template.id,
+    baseUrl: (options.baseUrl || '').trim() || template.baseUrl
+  }
+  const models = createModels()
+  models.setProvider(provider)
+  const startedAt = Date.now()
+  const message = await models.completeSimple(
+    model,
+    {
+      systemPrompt: COMPACT_SYSTEM_PROMPT,
+      messages: [
+        ...(options.messages as unknown as Message[]),
+        { role: 'user', content: COMPACT_INSTRUCTION, timestamp: Date.now() }
+      ]
+    },
+    { apiKey: options.apiKey, signal: options.signal }
+  )
+  if (message.stopReason === 'error' || message.stopReason === 'aborted') {
+    throw new Error(message.errorMessage || '摘要生成失败')
+  }
+  const summary = message.content
+    .filter(
+      (block): block is { type: 'text'; text: string } =>
+        Boolean(block) &&
+        block.type === 'text' &&
+        typeof (block as { text?: unknown }).text === 'string'
+    )
+    .map((block) => block.text)
+    .join('')
+    .trim()
+  if (!summary) throw new Error('摘要为空，未压缩上下文')
+  const usage = message.usage
+  return {
+    summary,
+    usage: {
+      input: usage?.input ?? 0,
+      output: usage?.output ?? 0,
+      cacheRead: usage?.cacheRead ?? 0,
+      cacheWrite: usage?.cacheWrite ?? 0
+    },
+    durationMs: Date.now() - startedAt
+  }
+}
