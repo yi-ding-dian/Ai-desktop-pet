@@ -38,6 +38,9 @@ const AGENT_SYSTEM_PROMPT = `你是桌面宠物小兔的「任务模式」代理
 - 不要读取或输出任何 API Key、Token。
 
 命令注意：
+- 每条 bash 命令的当前目录（cwd）**已经是任务工作区根目录**（顶栏显示的那个路径）：
+  直接用相对路径即可（如 npm test、sed -n '1,20p' src/a.ts），**不要每次都先 cd 到工作区再执行**；
+  需要进入子目录时再 cd 子目录，或直接写相对路径；不要 cd 到工作区外乱逛。
 - Windows 是 cmd + PowerShell 环境，没有 wmic；中文输出已转成 UTF-8。
 - bash 在 Linux 上默认运行在沙箱内（系统只读、仅工作区可写、/tmp 独立、默认断网）：
   需要联网时传 network=true，需要启动 GUI 程序或做系统级操作时传 outside=true（会请用户确认）；
