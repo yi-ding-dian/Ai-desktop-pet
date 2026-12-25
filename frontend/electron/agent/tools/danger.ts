@@ -1,8 +1,14 @@
 /**
- * bash 命令风险启发式（2026-10-24）。
+ * bash 命令风险启发式（2026-10-24；2026-12-25 改为“先剥安全重定向、拆子命令、去引号再判”）。
  *
  * 用途：确认卡标红（任何模式）+ 自动模式决定“哪些命令仍要确认”。
- * **这不是沙箱**：字符串拼接、变量、脚本、base64 编码都可能绕过；
+ * 判定流程：
+ *  1. 剥离安全重定向（`2>/dev/null`、`2>&1` 等句柄重定向）——避免把输出丢弃当成写系统目录；
+ *  2. 按引号外的 `;`、`&&`、`||`、`|`、换行拆成子命令，逐段判定；
+ *  3. 危险模式只在“去掉引号内字符串”的文本上匹配（`python3 -c "print('rm -rf /')"` 不误报）；
+ *     受保护目录的路径允许出现在引号里，但写/删动作必须出现在引号外；
+ *  4. `rm` 的根目录/家目录参数（如 `rm -rf "/"`）单独按命令名 + 参数识别。
+ * **这不是沙箱**：字符串拼接、变量、脚本、base64 编码仍可能绕过；
  * 自动模式只做尽力而为的拦截，界面上要明确提示。
  */
 
@@ -56,16 +62,148 @@ const PROTECTED_HINT = new RegExp(
   'i'
 )
 
-/** 写/删类动词：只有同时命中受保护路径时才判危险，避免把 `ls C:\\Windows` 误伤 */
+/** 写/删类动词：只有同时命中受保护路径时才判危险，避免把 `ls C:\Windows` 误伤 */
 const WRITE_VERB = /\b(rm|del|rd|rmdir|mv|move|copy|cp|tee|truncate|chmod|chown|Remove-Item|Set-Content|Out-File|New-Item|copy-item|move-item)\b|>{1,2}/i
+
+/** 安全重定向目标（写它们不算写系统目录；/dev/null 等，2026-12-25 修误报） */
+const SAFE_REDIRECT_TARGET = /\/dev\/(?:null|zero|stdout|stderr)\b/gi
+/** 句柄重定向（2>&1 / >&2 / 1>&2 等）——不是写文件 */
+const FD_REDIRECT = /\d*>&(?:\d+|-)/g
+
+/** 引号内的文本替换为空格（单/双引号，含引号本身）：危险模式只匹配命令、不匹配字符串字面量 */
+function stripQuoted(text: string): string {
+  let out = ''
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < text.length) {
+        out += '  '
+        i += 1
+        continue
+      }
+      if (ch === quote) {
+        quote = null
+        out += ' '
+        continue
+      }
+      out += ' '
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      out += ' '
+      continue
+    }
+    out += ch
+  }
+  return out
+}
+
+/** 引号外按 `;` / `&&` / `||` / `|` / 换行拆子命令（引号内不动） */
+function splitSubcommands(text: string): string[] {
+  const parts: string[] = []
+  let current = ''
+  let quote: '"' | "'" | null = null
+  let i = 0
+  const push = (): void => {
+    const trimmed = current.trim()
+    if (trimmed) parts.push(trimmed)
+    current = ''
+  }
+  while (i < text.length) {
+    const ch = text[i]
+    if (quote) {
+      current += ch
+      if (ch === '\\' && quote === '"' && i + 1 < text.length) {
+        current += text[i + 1]
+        i += 2
+        continue
+      }
+      if (ch === quote) quote = null
+      i += 1
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      current += ch
+      i += 1
+      continue
+    }
+    if (ch === '\\' && i + 1 < text.length) {
+      current += ch + text[i + 1]
+      i += 2
+      continue
+    }
+    if (ch === ';' || ch === '\n' || ch === '\r') {
+      push()
+      i += 1
+      continue
+    }
+    if (ch === '&' && text[i + 1] === '&') {
+      push()
+      i += 2
+      continue
+    }
+    if (ch === '|' && text[i + 1] === '|') {
+      push()
+      i += 2
+      continue
+    }
+    if (ch === '|') {
+      push()
+      i += 1
+      continue
+    }
+    current += ch
+    i += 1
+  }
+  push()
+  return parts.length > 0 ? parts : [text]
+}
+
+/** 子命令的真实命令名（跳过环境变量赋值与 sudo/env 等前缀，取 basename 小写） */
+function commandNameOf(unquotedSub: string): string {
+  const tokens = unquotedSub.trim().split(/\s+/).filter(Boolean)
+  for (const token of tokens) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) continue
+    if (
+      token === 'sudo' ||
+      token === 'env' ||
+      token === 'nohup' ||
+      token === 'command' ||
+      token === 'time' ||
+      token === 'exec'
+    ) {
+      continue
+    }
+    return (token.split(/[\\/]/).pop() ?? token).toLowerCase()
+  }
+  return ''
+}
+
+/** rm 的根目录/家目录参数（允许带引号，如 rm -rf "/"） */
+const RM_ROOT_ARG = /(?:^|\s)["']?(?:\/|\/\*|~|~\/)["']?(?=\s|$)/
 
 export function classifyBashCommand(command: string): CommandRisk {
   const text = command ?? ''
-  const labels = DANGEROUS_PATTERNS.filter((item) => item.re.test(text)).map(
-    (item) => item.label
-  )
-  if (PROTECTED_HINT.test(text) && WRITE_VERB.test(text)) {
-    labels.push('写入/删除系统目录')
+  // ① 去掉安全重定向（/dev/null 等 + 2>&1 句柄重定向）
+  const cleaned = text.replace(SAFE_REDIRECT_TARGET, ' ').replace(FD_REDIRECT, ' ')
+  const labels: string[] = []
+  // ② 拆子命令逐段判定
+  for (const sub of splitSubcommands(cleaned)) {
+    const unquoted = stripQuoted(sub)
+    for (const item of DANGEROUS_PATTERNS) {
+      if (item.re.test(unquoted)) labels.push(item.label)
+    }
+    // rm 的根/家目录参数（可能被引号包住，单独按命令名 + 参数识别）
+    if (commandNameOf(unquoted) === 'rm' && RM_ROOT_ARG.test(sub)) {
+      labels.push('删除根目录')
+    }
+    // 受保护路径（可出现在引号内） + 写/删动作（必须出现在引号外）
+    if (PROTECTED_HINT.test(sub) && WRITE_VERB.test(unquoted)) {
+      labels.push('写入/删除系统目录')
+    }
   }
   return {
     dangerous: labels.length > 0,

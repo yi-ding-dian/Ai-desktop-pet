@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createTools, describeToolCall, runCommand } from './tools'
+import { classifyBashCommand } from './tools/danger'
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-agent-tools-')))
 fs.mkdirSync(path.join(root, 'src'))
@@ -205,6 +206,28 @@ async function main(): Promise<void> {
   await check('bash 超时终止', async () => {
     const result = await runCommand('node -e "setTimeout(()=>{}, 60000)"', root, 800)
     assert.equal(result.timedOut, true)
+  })
+
+  await check('危险命令分类：安全重定向/子命令/引号（2026-12-25）', () => {
+    const safe = (cmd: string): void =>
+      assert.equal(classifyBashCommand(cmd).dangerous, false, `应安全：${cmd}`)
+    const danger = (cmd: string): void =>
+      assert.equal(classifyBashCommand(cmd).dangerous, true, `应危险：${cmd}`)
+    // 误报修复：/dev/null、2>&1 句柄重定向不算写系统目录
+    safe(
+      'which playwright npx node 2>/dev/null; npx --no-install playwright --version 2>&1 | head -3; python3 -c "import playwright; print(\'py playwright ok\')" 2>&1 | head -2'
+    )
+    safe('ls /usr/bin && cat /etc/hosts 2>&1')
+    // 引号内字符串不是命令
+    safe('python3 -c "print(\'rm -rf /\')"')
+    // 真危险仍要拦
+    danger('echo hi > /etc/foo')
+    danger('cp a /usr/bin/b')
+    danger('chmod 777 "/etc/foo"')
+    danger('rm -rf "/"')
+    danger('echo a && rm -rf /')
+    danger('echo a; git reset --hard')
+    danger('rm -rf ~')
   })
 
   await check('确认卡：危险命令标红', () => {
