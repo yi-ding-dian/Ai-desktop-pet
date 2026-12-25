@@ -170,12 +170,13 @@ async function waitForMoveUnlock(timeoutMs: number): Promise<boolean> {
 
 async function applyPetScale(scale: unknown): Promise<PetScaleApplyResult> {
   if (!isPetScale(scale)) return { ok: false, reason: 'invalid' }
+  // 档位未变：直接成功（先于 busy 判断——设置页每次加载/保存都会把配置快照的 pet.scale
+  // 回灌一次同步档位；不先判断会导致工作/教学模式中保存其它设置也提示"宠物大小退出后生效"）
+  if (scale === getPetScale()) return { ok: true }
   if (getTeachingMode() !== 'normal' || workWindowActive()) {
     console.log(`[main] 宠物缩放 ${scale}x 被拒绝：教学/工作模式中`)
     return { ok: false, reason: 'busy' }
   }
-  // 档位未变：直接成功（打开设置时配置快照会回灌一次，避免无谓的向导位重摆/动画）
-  if (scale === getPetScale()) return { ok: true }
   // 魔法球/向导飞位动画进行中：锁释放后再应用（逐帧 setBounds 不能被打断）。
   // 超时（动画异常）则拒绝，由设置面提示。
   if (isWindowMoveLocked()) {
