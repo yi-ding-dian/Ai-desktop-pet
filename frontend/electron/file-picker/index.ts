@@ -176,12 +176,14 @@ export function initFileSelection(): void {
       title: '选择要分析的文件',
       properties: ['openFile', 'multiSelections'],
       filters: [
+        // 第一项是对话框的默认过滤器（2026-12-25）：默认「所有文件」，
+        // 否则图片等类型一打开就看不到（要手动切换格式）；其余分类按需切换
+        { name: '所有文件', extensions: ['*'] },
         { name: '文本 / 代码', extensions: TEXT_EXTENSIONS },
+        { name: '图片（PNG/JPEG/WebP/GIF）', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
         { name: 'PDF 文档（.pdf）', extensions: ['pdf'] },
         { name: 'Word 文档（.docx）', extensions: ['docx'] },
-        { name: 'Excel 表格（.xlsx/.xlsm）', extensions: ['xlsx', 'xlsm'] },
-        { name: '图片（PNG/JPEG/WebP/GIF）', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
-        { name: '所有文件', extensions: ['*'] }
+        { name: 'Excel 表格（.xlsx/.xlsm）', extensions: ['xlsx', 'xlsm'] }
       ]
     }
     const result = parent
