@@ -15,8 +15,8 @@ export const APPROVAL_TIMEOUT_MS = 120_000
 export const TASK_TIMEOUT_MS = 30 * 60 * 1000
 /** 步骤数量上限（超出丢最旧的已结束步骤） */
 export const MAX_STEPS = 200
-/** 单条步骤正文上限（字符） */
-export const MAX_STEP_DETAIL = 12_000
+/** 单条步骤正文上限（字符；2026-12-25 12,000 → 60,000：思考过程太长时不再过早截断） */
+export const MAX_STEP_DETAIL = 60_000
 /** 单个任务保留的来源条数上限（跨多次搜索按 URL 去重后） */
 export const MAX_SOURCES = 60
 /** 状态推送节流（ms） */
