@@ -374,5 +374,9 @@ export const IPC_AGENT = {
   /** 任务全量轨迹（invoke(id) → AgentTraceRecord[]；agent-traces/<id>.jsonl，无记录返回 []） */
   GET_TRACE: 'agent:get-trace',
   /** 保存轨迹导出文件（invoke({suggestedName, content}) → {ok, path?, canceled?, error?}；系统保存对话框） */
-  SAVE_TRACE: 'agent:save-trace'
+  SAVE_TRACE: 'agent:save-trace',
+  /** 命令沙箱状态（invoke → {enabled, available}；2026-12-25） */
+  GET_SANDBOX: 'agent:get-sandbox',
+  /** 命令沙箱开关（invoke(enabled) → {ok}；设置窗保存时调用，主进程持久化并即时生效） */
+  SET_SANDBOX: 'agent:set-sandbox'
 } as const

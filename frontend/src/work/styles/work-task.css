@@ -1705,6 +1705,18 @@
   white-space: nowrap;
 }
 
+/* bash 执行位置标签（2026-12-25；沙箱内/沙箱外/降级） */
+.trace-sandbox {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ui-link);
+  background: var(--ui-accent-soft);
+}
+
 .trace-item-sub {
   color: var(--ui-fg-dim);
   font-size: 11.5px;

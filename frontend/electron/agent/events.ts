@@ -2,6 +2,7 @@
 import type { Agent, AgentEvent } from '@earendil-works/pi-agent-core'
 import { describeToolCall } from './tools'
 import { estimateCost } from './pricing'
+import { resolveBashSandbox, type SandboxState } from './sandbox/plan'
 import {
   MAX_SOURCES,
   MAX_STEPS,
@@ -9,13 +10,21 @@ import {
   clipText,
   type Session
 } from './session'
-import type { AgentSourceItem, AgentStep, AgentTodoItem, AgentTraceRecord } from './types'
+import type {
+  AgentSourceItem,
+  AgentStep,
+  AgentTodoItem,
+  AgentTraceRecord,
+  BashSandboxMode
+} from './types'
 
 export interface EventHandlers {
   touch: (session: Session) => void
   audit: (event: string, data: Record<string, unknown>) => void
   /** 全量轨迹落盘（2026-12-25；agent-traces/<taskId>.jsonl） */
   trace: (taskId: string, record: AgentTraceRecord) => void
+  /** bash 沙箱状态（2026-12-25；记录 tool_call 的执行位置；缺省不记） */
+  sandboxState?: () => SandboxState
 }
 
 export class AgentEventTranslator {
@@ -176,10 +185,22 @@ export class AgentEventTranslator {
         // 计划模式：模型用 todo 列出步骤才算「产出了计划」（纯聊天不弹按此执行卡）
         if (event.toolName === 'todo') session.roundPlanned = true
         const desc = describeToolCall(event.toolName, event.args, session.state.workspace)
+        // bash 执行位置（工具刚开始：按参数与当前沙箱状态算；实际结果再以 details 为准）
+        const bashSandbox: BashSandboxMode | undefined =
+          event.toolName === 'bash' && this.handlers.sandboxState
+            ? resolveBashSandbox(
+                {
+                  network: (event.args as { network?: unknown } | null)?.network === true,
+                  outside: (event.args as { outside?: unknown } | null)?.outside === true
+                },
+                this.handlers.sandboxState()
+              )
+            : undefined
         this.handlers.audit('tool', {
           id: session.state.id,
           name: event.toolName,
-          args: JSON.stringify(event.args ?? {}).slice(0, 300)
+          args: JSON.stringify(event.args ?? {}).slice(0, 300),
+          ...(bashSandbox ? { sandbox: bashSandbox } : {})
         })
         this.handlers.trace(session.state.id, {
           type: 'tool_call',
@@ -188,7 +209,8 @@ export class AgentEventTranslator {
           turn: session.turn,
           toolCallId: event.toolCallId,
           name: event.toolName,
-          args: event.args ?? {}
+          args: event.args ?? {},
+          ...(bashSandbox ? { sandbox: bashSandbox } : {})
         })
         const step: AgentStep = {
           id: event.toolCallId,
@@ -231,6 +253,17 @@ export class AgentEventTranslator {
         break
       }
       case 'tool_execution_end': {
+        // bash 实际执行位置（取自工具返回的 details.sandbox；未知则不记）
+        const rawSandbox = (
+          event.result as { details?: { sandbox?: unknown } } | undefined
+        )?.details?.sandbox
+        const resultSandbox: BashSandboxMode | undefined =
+          rawSandbox === 'sandbox' ||
+          rawSandbox === 'sandbox-net' ||
+          rawSandbox === 'host' ||
+          rawSandbox === 'unavailable'
+            ? rawSandbox
+            : undefined
         // 轨迹（2026-12-25）：完整工具输出（不折叠空白、不截断）
         this.handlers.trace(session.state.id, {
           type: 'tool_result',
@@ -241,7 +274,8 @@ export class AgentEventTranslator {
           name: event.toolName,
           isError: event.isError,
           durationMs: event.durationMs,
-          output: this.extractRawToolText(event)
+          output: this.extractRawToolText(event),
+          ...(resultSandbox ? { sandbox: resultSandbox } : {})
         })
         const step = session.state.steps.find((item) => item.id === event.toolCallId)
         if (step) {

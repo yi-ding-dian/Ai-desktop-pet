@@ -409,6 +409,10 @@ export interface PetBridgeApi {
       suggestedName: string
       content: string
     }): Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>
+    /** 命令沙箱状态（2026-12-25；enabled = 设置开关，available = Linux 且 bwrap 可用） */
+    getSandbox(): Promise<{ enabled: boolean; available: boolean }>
+    /** 命令沙箱开关（设置窗保存时调用；主进程持久化并即时生效） */
+    setSandbox(enabled: boolean): Promise<{ ok: boolean }>
   }
   work: {
     /** 打开工作窗（单例；已存在则 show + focus） */

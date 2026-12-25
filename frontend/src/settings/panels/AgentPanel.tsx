@@ -97,6 +97,13 @@ export default function AgentPanel({ form, setField }: PanelProps): ReactElement
         checked={form.agentShowBalance}
         onCheckedChange={(value) => setField('agentShowBalance', value)}
       />
+
+      <SwitchRow
+        label="命令沙箱"
+        hint="Linux 用 bubblewrap 把 bash 默认放进沙箱：系统只读、仅工作区可写、默认断网；需要联网/离开沙箱会弹确认。bwrap 不可用或非 Linux 自动降级为直接执行。"
+        checked={form.agentSandbox}
+        onCheckedChange={(value) => setField('agentSandbox', value)}
+      />
     </Section>
   )
 }

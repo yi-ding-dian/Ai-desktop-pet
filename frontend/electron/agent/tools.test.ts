@@ -208,6 +208,72 @@ async function main(): Promise<void> {
     assert.equal(result.timedOut, true)
   })
 
+  await check('bash 沙箱：默认沙箱、network/outside 提权、不可用降级（2026-12-25）', async () => {
+    const calls: Array<{ command: string; cwd: string; mode: string }> = []
+    const makeSandboxTools = (state: { enabled: boolean; available: boolean }): Map<string, AgentTool> =>
+      new Map(
+        createTools({
+          workspace: root,
+          onTodo: () => undefined,
+          bashSandbox: {
+            state: () => state,
+            build: (command, cwd, mode) => {
+              calls.push({ command, cwd, mode })
+              // 用 node 打印标记代替真实 bwrap：验证参数被正确选用
+              return {
+                command: process.execPath,
+                args: ['-e', `console.log(${JSON.stringify(mode)})`]
+              }
+            }
+          }
+        }).map((tool) => [tool.name, tool])
+      )
+    const runResult = async (
+      tool: AgentTool,
+      params: unknown
+    ): Promise<{ text: string; sandbox: string }> => {
+      const result = await tool.execute('test', params, undefined, undefined)
+      return {
+        text: result.content
+          .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
+          .map((block) => block.text)
+          .join('\n'),
+        sandbox: (result.details as { sandbox?: string } | undefined)?.sandbox ?? ''
+      }
+    }
+    const sbx = makeSandboxTools({ enabled: true, available: true }).get('bash')
+    assert.ok(sbx)
+    const def = await runResult(sbx, { command: 'ignored-cmd' })
+    assert.equal(def.text, 'sandbox')
+    assert.equal(def.sandbox, 'sandbox')
+    assert.deepEqual(calls[0], { command: 'ignored-cmd', cwd: root, mode: 'sandbox' })
+
+    const net = await runResult(sbx, { command: 'ignored-cmd', network: true })
+    assert.equal(net.text, 'sandbox-net')
+    assert.equal(net.sandbox, 'sandbox-net')
+    assert.equal(calls[1].mode, 'sandbox-net')
+
+    // outside：不进沙箱，直接宿主执行命令
+    const out = await runResult(sbx, { command: 'node -e "console.log(1)"', outside: true })
+    assert.equal(out.sandbox, 'host')
+    assert.equal(out.text.trim(), '1')
+    assert.equal(calls.length, 2)
+
+    // 沙箱不可用：降级宿主执行，details 标 unavailable
+    const degraded = makeSandboxTools({ enabled: true, available: false }).get('bash')
+    assert.ok(degraded)
+    const deg = await runResult(degraded, { command: 'node -e "console.log(2)"' })
+    assert.equal(deg.sandbox, 'unavailable')
+    assert.equal(deg.text.trim(), '2')
+
+    // 默认（未注入沙箱）：宿主执行，details 标 host
+    const plain = byName.get('bash')
+    assert.ok(plain)
+    const hostResult = await runResult(plain, { command: 'node -e "console.log(3)"' })
+    assert.equal(hostResult.sandbox, 'host')
+    assert.equal(hostResult.text.trim(), '3')
+  })
+
   await check('危险命令分类：安全重定向/子命令/引号（2026-12-25）', () => {
     const safe = (cmd: string): void =>
       assert.equal(classifyBashCommand(cmd).dangerous, false, `应安全：${cmd}`)

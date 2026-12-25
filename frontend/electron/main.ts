@@ -51,6 +51,7 @@ import {
 } from './window'
 import { getPetScale, initPetScale, savePetScale } from './pet-scale'
 import { getPetFollowWindow, initPetFollowWindow, savePetFollowWindow } from './pet-follow'
+import { initAgentSandbox } from './agent/sandbox'
 import { isWindowMoveLocked } from './window/move-lock'
 import { markAppQuitting } from './lifecycle'
 import { initFramelessWindows } from './window/frameless'
@@ -265,6 +266,8 @@ if (!app.requestSingleInstanceLock()) {
     initPetScale()
     // 宠物跟随窗口开关（2026-12-24）：同样建窗前读取持久化值
     initPetFollowWindow()
+    // 命令沙箱（2026-12-25）：读取持久化开关并探测 bwrap（不可用自动降级）
+    initAgentSandbox()
     // 缩放 IPC（设置窗 ↔ 主进程；与窗口生命周期无关，注册一次）
     ipcMain.handle(IPC.PET_GET_SCALE, () => getPetScale())
     ipcMain.handle(IPC.PET_SET_SCALE, (_event, scale: unknown) => applyPetScale(scale))

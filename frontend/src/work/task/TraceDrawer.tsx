@@ -18,6 +18,7 @@ import {
   tokensPerSecondOf,
   traceToJsonl,
   traceToMarkdown,
+  traceSandboxLabel,
   traceToolLabel
 } from './trace-markdown'
 
@@ -45,6 +46,7 @@ function mmss(ms: number): string {
 
 function modeLabel(mode: string): string {
   if (mode === 'auto') return '自动'
+  if (mode === 'full') return '全自动'
   if (mode === 'plan') return '计划'
   return '标准'
 }
@@ -221,7 +223,12 @@ export default function TraceDrawer({
                 <span className="trace-item-title">
                   工具调用 · {traceToolLabel(record.name)}
                 </span>
-                <span className="trace-item-meta">{formatTraceClock(record.at)}</span>
+                <span className="trace-item-meta">
+                  {traceSandboxLabel(record.sandbox) ? (
+                    <span className="trace-sandbox">{traceSandboxLabel(record.sandbox)}</span>
+                  ) : null}
+                  {formatTraceClock(record.at)}
+                </span>
               </div>
               <details className="trace-detail">
                 <summary>参数</summary>
@@ -258,6 +265,9 @@ export default function TraceDrawer({
                   工具结果 · {traceToolLabel(record.name)} · {record.isError ? '失败' : '成功'}
                 </span>
                 <span className="trace-item-meta">
+                  {traceSandboxLabel(record.sandbox) ? (
+                    <span className="trace-sandbox">{traceSandboxLabel(record.sandbox)}</span>
+                  ) : null}
                   {formatTraceClock(record.at)}
                   {typeof record.durationMs === 'number'
                     ? ` · 耗时 ${formatTraceDuration(record.durationMs)}`

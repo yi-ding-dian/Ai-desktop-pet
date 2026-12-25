@@ -5,12 +5,16 @@
  */
 
 /**
- * 执行模式（2026-10-24）：
- * - standard：工作区内读写删免确认；工作区外不可逆操作确认；bash 一律确认；
- * - auto：除致命命令外全部免确认；
+ * 执行模式（2026-10-24；全自动 2026-12-25）：
+ * - standard：工作区内读写删免确认；工作区外写/改/删确认；bash 一律确认；
+ * - auto：工作区内读写删免确认；工作区外写/改/删确认；bash 沙箱内自动（联网/出沙箱确认）、致命命令确认；
+ * - full：全自动（完全信任）：不弹确认，工作区内外写/改/删与提权都放行；危险命令直接拒绝；
  * - plan：只读，只产出计划与待办，结束后停在 planned。
  */
-export type ExecutionMode = 'standard' | 'auto' | 'plan'
+export type ExecutionMode = 'standard' | 'auto' | 'full' | 'plan'
+
+/** bash 单次调用的实际执行位置（2026-12-25；确认卡 / 轨迹 / 审计用） */
+export type BashSandboxMode = 'sandbox' | 'sandbox-net' | 'host' | 'unavailable'
 
 /** 任务状态：preparing = 取 Key / 建 Agent；waiting = 等用户处理（确认/回答） */
 export type AgentStatus =
@@ -359,6 +363,8 @@ export type AgentTraceRecord =
       toolCallId: string
       name: string
       args: unknown
+      /** bash 的实际执行位置（2026-12-25；非 bash 或缺省） */
+      sandbox?: BashSandboxMode
     }
   | {
       type: 'tool_result'
@@ -370,6 +376,8 @@ export type AgentTraceRecord =
       isError: boolean
       durationMs?: number
       output: string
+      /** bash 的实际执行位置（取自工具返回的 details.sandbox） */
+      sandbox?: BashSandboxMode
     }
   | {
       type: 'tool_decision'
@@ -381,6 +389,8 @@ export type AgentTraceRecord =
       action: 'allow' | 'deny' | 'confirm'
       allowed?: boolean
       reason?: string
+      /** bash 的执行位置（决策时按沙箱状态与 network/outside 参数计算） */
+      sandbox?: BashSandboxMode
     }
   | { type: 'question'; at: number; round: number; id: string; question: string; options: string[] }
   | { type: 'question_answer'; at: number; round: number; id: string; answer: string | null }

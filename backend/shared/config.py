@@ -107,6 +107,10 @@ show_model   = false
 show_cost    = false
 # 任务模式思考强度：low / high / max（默认 high；下次新任务生效）
 thinking_level = "high"
+# 命令沙箱（Linux 用 bubblewrap）：开启后 bash 默认在沙箱内执行
+#（系统只读、仅工作区可写、/tmp 独立、默认断网）；需要联网/出沙箱会请用户确认。
+# 保存时同步到主进程；bwrap 不可用或非 Linux 自动降级为直接执行。
+sandbox = true
 
 [search]           # 联网搜索（DeepSeek Search / Fetch，2026-10-18；默认开启）
 # 打开后模型可调用 web_search / web_fetch：先搜网页、读结果，再回答。
@@ -425,6 +429,10 @@ class AgentConfig(BaseModel):
 
     ``thinking_level``：任务模式思考强度（low / high / max），下次新任务生效；
     对话模式不受影响。
+
+    ``sandbox``：命令沙箱开关（默认开；2026-12-25）。Linux 上 bash 默认在
+    bubblewrap 沙箱内执行；设置窗保存时经 IPC 同步到主进程（userData/agent-sandbox.json），
+    bwrap 不可用或非 Linux 自动降级。
     """
 
     default_workspace: str = ""
@@ -434,6 +442,8 @@ class AgentConfig(BaseModel):
     show_cost: bool = False
     #: 思考强度（任务模式；下次新任务生效）
     thinking_level: Literal["low", "high", "max"] = "high"
+    #: 命令沙箱（Linux bwrap；默认开）
+    sandbox: bool = True
 
     @field_validator("default_workspace")
     @classmethod

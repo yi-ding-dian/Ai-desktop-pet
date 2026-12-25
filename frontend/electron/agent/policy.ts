@@ -1,11 +1,13 @@
 /**
- * 执行模式的工具权限策略（2026-10-24）。
+ * 执行模式的工具权限策略（2026-10-24；全自动与沙箱 2026-12-25）。
  *
  * 纯函数：beforeToolCall 每次调用时按 **当前模式的实时值** 问这里，
  * 因此任务内切换模式从下一次工具调用起立即生效。
  *
- * - 标准：工作区内写/改/删免确认；工作区外确认；bash 一律确认；
- * - 自动：除致命命令外全部放行；
+ * - 标准：工作区内写/改/删免确认；工作区外写/改/删确认；bash 一律确认；
+ * - 自动：工作区内写/改/删免确认；工作区外写/改/删确认；bash 沙箱内直接执行
+ *   （network/outside 提权与危险命令确认）；
+ * - 全自动：除危险命令直接拒绝外全部放行（不弹确认；工作区内外、提权都放行）；
  * - 计划：写/改/删/命令一律拒绝（只读）。
  *
  * 系统目录/盘符根/应用目录等受保护路径 **所有模式永久拒绝**，
@@ -15,6 +17,7 @@ import { relative } from 'node:path'
 import { protectedPathReason } from '../safety/path-safety'
 import { resolveDeletionTarget, resolveMutationTarget } from './workspace'
 import { classifyBashCommand } from './tools/danger'
+import { requestsElevation, type SandboxState } from './sandbox/plan'
 import type { ExecutionMode } from './types'
 
 export type PolicyDecision =
@@ -28,7 +31,12 @@ export interface PolicyInput {
   args: unknown
   /** 工作区 realpath */
   workspace: string
+  /** 沙箱当前状态（缺省视为关闭/不可用：提权参数不额外确认） */
+  sandbox?: SandboxState
 }
+
+/** 沙箱状态缺省值（离线测试/未注入） */
+const NO_SANDBOX: SandboxState = { enabled: false, available: false }
 
 /** 只读/无副作用工具：三模式都放行 */
 const READ_TOOLS = new Set([
@@ -53,6 +61,7 @@ const PLAN_DENY =
 
 export function decideToolCall(input: PolicyInput): PolicyDecision {
   const { mode, toolName, args, workspace } = input
+  const sandbox = input.sandbox ?? NO_SANDBOX
   const a = (args ?? {}) as Record<string, unknown>
 
   if (READ_TOOLS.has(toolName)) return { action: 'allow' }
@@ -65,7 +74,7 @@ export function decideToolCall(input: PolicyInput): PolicyDecision {
   }
 
   if (toolName === 'bash') {
-    return decideBash(mode, String(a.command ?? ''))
+    return decideBash(mode, String(a.command ?? ''), a, sandbox)
   }
 
   return { action: 'deny', reason: `未知工具：${toolName}` }
@@ -121,7 +130,7 @@ function decideMutation(
   }
 
   if (target.insideWorkspace) return { action: 'allow' }
-  if (mode === 'auto') return { action: 'allow' }
+  if (mode === 'full') return { action: 'allow' }
   return {
     action: 'confirm',
     dangerous: false,
@@ -129,7 +138,12 @@ function decideMutation(
   }
 }
 
-function decideBash(mode: ExecutionMode, command: string): PolicyDecision {
+function decideBash(
+  mode: ExecutionMode,
+  command: string,
+  args: Record<string, unknown>,
+  sandbox: SandboxState
+): PolicyDecision {
   const risk = classifyBashCommand(command)
   if (mode === 'standard') {
     // 标准模式：命令无法可靠界定范围，一律确认；危险命令标红
@@ -139,11 +153,32 @@ function decideBash(mode: ExecutionMode, command: string): PolicyDecision {
       reason: risk.dangerous ? `危险命令：${risk.labels.join('、')}` : undefined
     }
   }
+  if (mode === 'full') {
+    // 全自动（完全信任）：不弹卡；危险命令直接拒绝（返回原因让模型换方案）
+    if (risk.dangerous) {
+      return {
+        action: 'deny',
+        reason: `全自动模式仍禁止危险命令：${risk.labels.join('、')}。请换安全方案。`
+      }
+    }
+    return { action: 'allow' }
+  }
+  // 自动：致命命令仍确认（标红）；提权（联网/出沙箱）确认；其余放行
   if (risk.dangerous) {
     return {
       action: 'confirm',
       dangerous: true,
       reason: `自动模式仍拦截致命命令：${risk.labels.join('、')}`
+    }
+  }
+  const elevation = { network: args.network === true, outside: args.outside === true }
+  if (requestsElevation(elevation, sandbox)) {
+    return {
+      action: 'confirm',
+      dangerous: false,
+      reason: elevation.outside
+        ? '命令请求在沙箱外执行，确认后才执行（执行位置：沙箱外）'
+        : '命令请求在沙箱内联网，确认后才放行（执行位置：沙箱内 · 联网）'
     }
   }
   return { action: 'allow' }

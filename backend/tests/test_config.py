@@ -125,6 +125,13 @@ def test_pet_follow_window_default_and_toggle() -> None:
     assert "follow_window = true" in DEFAULT_CONFIG_TEMPLATE
 
 
+def test_agent_sandbox_default_and_toggle() -> None:
+    """命令沙箱：默认开启；可关闭（2026-12-25）。"""
+    assert AppConfig().agent.sandbox is True
+    assert AppConfig.model_validate({"agent": {"sandbox": False}}).agent.sandbox is False
+    assert "sandbox = true" in DEFAULT_CONFIG_TEMPLATE
+
+
 def test_file_and_context_limits_defaults_and_bounds() -> None:
     """文件分析限额：默认 20k 字 / 100k tokens；边界与越界校验。"""
     cfg = AppConfig()

@@ -58,6 +58,8 @@ export interface FormValues {
   agentShowCost: boolean
   /** 任务模式思考强度（low / high / max；下次新任务生效） */
   agentThinkingLevel: string
+  /** 命令沙箱（2026-12-25；Linux bwrap：bash 默认沙箱内执行；默认开） */
+  agentSandbox: boolean
 }
 
 /** 空表单（等待 config 或字段缺失时的底座；布尔默认与 backend config.py 默认一致） */
@@ -86,7 +88,8 @@ export const EMPTY_FORM: FormValues = {
   agentShowBalance: false,
   agentShowModel: false,
   agentShowCost: false,
-  agentThinkingLevel: 'high'
+  agentThinkingLevel: 'high',
+  agentSandbox: true
 }
 
 // ------------------------------------------------------------------ 宽松读取工具
@@ -183,7 +186,8 @@ export function snapshotToForm(config: ConfigData): FormValues {
     agentThinkingLevel:
       asString(agent?.thinking_level) === 'low' || asString(agent?.thinking_level) === 'max'
         ? (asString(agent?.thinking_level) as string)
-        : 'high'
+        : 'high',
+    agentSandbox: asBool(agent?.sandbox) ?? true
   }
 }
 
@@ -299,6 +303,9 @@ export function buildPatch(
   }
   if (form.agentThinkingLevel !== baseline.agentThinkingLevel) {
     agentPatch.thinking_level = form.agentThinkingLevel
+  }
+  if (form.agentSandbox !== baseline.agentSandbox) {
+    agentPatch.sandbox = form.agentSandbox
   }
   if (Object.keys(agentPatch).length > 0) patch.agent = agentPatch
 

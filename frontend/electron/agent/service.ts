@@ -5,7 +5,8 @@
  *  - 校验工作区 → 向后端内部端点取聊天 Key → 建 pi-agent-core Agent；
  *  - 每个任务一个 Session：步骤、待办、确认卡、Agent 上下文各自独立；
  *  - 把 Agent 事件流翻译成面板步骤，节流推给渲染层；
- *  - 按执行模式（标准/自动/计划）决定确认与拒绝（beforeToolCall → policy）；
+ *  - 按执行模式（标准/自动/全自动/计划）决定确认与拒绝（beforeToolCall → policy）；
+ *  - bash 默认在 Linux 沙箱（bwrap）内执行，network/outside 提权；沙箱不可用自动降级；
  *  - 最多 2 个任务真并行，其余排队；同工作区互斥；
  *  - 支持 ask_user 提问卡、计划模式「按此执行」；
  *  - 中止、超时、审计、错误脱敏；任务记录落盘，重启后可回看。
@@ -47,6 +48,12 @@ import { fetchLlmKey } from './llm-key'
 import { callInternal, callInternalGet } from './internal-api'
 import { deletePastedImages } from '../file-picker'
 import { buildAgentSystemPrompt, buildModeInstruction } from './prompt'
+import { buildBashSpawn, getAgentSandboxState } from './sandbox'
+import {
+  resolveBashSandbox,
+  sandboxModeLabel,
+  type BashSandboxArgs
+} from './sandbox/plan'
 import {
   appendTrace,
   buildTraceSummary,
@@ -114,7 +121,8 @@ export class AgentService {
   private readonly translator = new AgentEventTranslator({
     touch: (session) => this.touch(session),
     audit: (event, data) => this.audit(event, data),
-    trace: (taskId, record) => this.recordTrace(taskId, record)
+    trace: (taskId, record) => this.recordTrace(taskId, record),
+    sandboxState: () => getAgentSandboxState()
   })
 
   // ---------------- 对外 API ----------------
@@ -374,7 +382,8 @@ export class AgentService {
       const resumed = await this.attachAgent(session)
       if (!resumed.ok) return { ok: false, error: resumed.error }
     }
-    const mode: ExecutionMode = payload.mode === 'auto' ? 'auto' : 'standard'
+    const mode: ExecutionMode =
+      payload.mode === 'full' ? 'full' : payload.mode === 'auto' ? 'auto' : 'standard'
     const switched = this.setMode({ id: session.state.id, mode })
     if (!switched.ok) return switched
     // 用户已经点过「按此执行」，这一次动手不再重复弹首次确认
@@ -486,6 +495,19 @@ export class AgentService {
       this.resolveApproval(session, false)
       session.state.approval = undefined
       if (session.state.status === 'waiting') session.state.status = 'running'
+    }
+    // 切到全自动：在途确认直接放行（用户已完全信任，不再等确认）
+    if (mode === 'full' && session.pending) {
+      const pending = session.pending
+      this.resolveApproval(session, true)
+      session.state.approval = undefined
+      if (session.state.status === 'waiting') session.state.status = 'running'
+      this.audit('approval', {
+        id: session.state.id,
+        approvalId: pending.id,
+        allow: true,
+        reason: 'mode-full'
+      })
     }
 
     session.mode = mode
@@ -626,7 +648,12 @@ export class AgentService {
       callInternal,
       askUser: (question, options) => this.askQuestion(session, question, options),
       trashPath: (abs) => shell.trashItem(abs),
-      memoryBaseDir
+      memoryBaseDir,
+      mode: () => session.state.mode,
+      bashSandbox: {
+        state: () => getAgentSandboxState(),
+        build: (command, cwd, mode) => buildBashSpawn(command, cwd, mode)
+      }
     })
     const history = session.hasTranscript
       ? loadTranscript(session.state.id, this.transcriptRoot())
@@ -650,12 +677,23 @@ export class AgentService {
       history,
       memoryIndex,
       beforeToolCall: async ({ toolCall, args }) => {
+        const sandboxState = getAgentSandboxState()
         let decision = decideToolCall({
           mode: session.state.mode,
           toolName: toolCall.name,
           args,
-          workspace
+          workspace,
+          sandbox: sandboxState
         })
+        // bash 执行位置（确认卡 / 轨迹 / 审计）：按当前沙箱状态与 network/outside 参数算
+        const bashArgs = (args ?? {}) as BashSandboxArgs
+        const bashSandbox =
+          toolCall.name === 'bash'
+            ? resolveBashSandbox(
+                { network: bashArgs.network === true, outside: bashArgs.outside === true },
+                sandboxState
+              )
+            : undefined
         // 标准模式：本任务第一次写/改/删强制确认一次（2026-10-26）。
         // 用户只是在讨论时，模型不该默默改文件；确认后本任务内不再打扰。
         if (
@@ -685,7 +723,8 @@ export class AgentService {
             name: toolCall.name,
             action,
             allowed,
-            reason
+            reason,
+            ...(bashSandbox ? { sandbox: bashSandbox } : {})
           })
         }
         if (decision.action === 'allow') {
@@ -697,7 +736,8 @@ export class AgentService {
             id: session.state.id,
             tool: toolCall.name,
             mode: session.state.mode,
-            reason: decision.reason
+            reason: decision.reason,
+            ...(bashSandbox ? { sandbox: bashSandbox } : {})
           })
           traceDecision('deny', false, decision.reason)
           return { block: true, reason: decision.reason }
@@ -706,7 +746,14 @@ export class AgentService {
         const allowed = await this.askApproval(session, toolCall.name, {
           ...desc,
           dangerous: decision.dangerous || desc.dangerous,
-          preview: [decision.reason, desc.preview].filter(Boolean).join('\n\n') || undefined
+          preview:
+            [
+              decision.reason,
+              bashSandbox ? `执行位置：${sandboxModeLabel(bashSandbox)}` : '',
+              desc.preview
+            ]
+              .filter(Boolean)
+              .join('\n\n') || undefined
         })
         if (allowed) {
           if (
@@ -719,7 +766,8 @@ export class AgentService {
             id: session.state.id,
             tool: toolCall.name,
             mode: session.state.mode,
-            decision: 'confirmed'
+            decision: 'confirmed',
+            ...(bashSandbox ? { sandbox: bashSandbox } : {})
           })
           traceDecision('confirm', true, decision.reason)
           return undefined

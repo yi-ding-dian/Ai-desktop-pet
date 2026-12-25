@@ -44,7 +44,7 @@ export function createTools(ctx: ToolContext): AgentTool[] {
     createWriteFile(root),
     createEditFile(root),
     createDeleteTool(root, ctx),
-    createBashTool(root),
+    createBashTool(root, ctx),
     createTodoTool(ctx),
     createAskUserTool(ctx),
     createMemoryTool(ctx)

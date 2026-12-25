@@ -11,7 +11,8 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
-import type { AgentSourceItem } from '../types'
+import type { AgentSourceItem, ExecutionMode } from '../types'
+import type { SandboxState } from '../sandbox/plan'
 
 /** 单文件读取上限（字节） */
 export const READ_LIMIT_BYTES = 1024 * 1024
@@ -80,6 +81,17 @@ export interface ToolContext {
   trashPath?: (abs: string) => Promise<void>
   /** 记忆根目录（userData；memory 工具读写 agent-memory/ 用；缺省则记忆工具不可用） */
   memoryBaseDir?: string
+  /** 当前执行模式读函数（ask_user 在「全自动」下直接返回已授权，不弹提问卡） */
+  mode?: () => ExecutionMode
+  /** bash 沙箱（2026-12-25；缺省 = 宿主执行，离线自测/不可用环境走这里） */
+  bashSandbox?: {
+    state: () => SandboxState
+    build: (
+      command: string,
+      cwd: string,
+      mode: 'sandbox' | 'sandbox-net'
+    ) => { command: string; args: string[] } | null
+  }
 }
 
 export function formatBytes(bytes: number): string {

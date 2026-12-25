@@ -127,7 +127,9 @@ export function emptyState(): AgentState {
 
 /** 把持久化/旧渲染侧传来的模式归一化（未知值回退标准）。 */
 export function normalizeMode(value: unknown): ExecutionMode {
-  return value === 'auto' || value === 'plan' || value === 'standard' ? value : 'standard'
+  return value === 'auto' || value === 'full' || value === 'plan' || value === 'standard'
+    ? value
+    : 'standard'
 }
 
 /** 错误文案脱敏：去掉可能的 Key 片段 */

@@ -1,20 +1,22 @@
-/** 执行模式选择（2026-10-24）：标准 / 自动 / 计划。 */
+/** 执行模式选择（2026-10-24；全自动 2026-12-25）：标准 / 自动 / 全自动 / 计划。 */
 import type { ReactElement } from 'react'
 import type { ExecutionMode } from '../../../../electron/ipc/channels'
 
 export const MODE_LABELS: Record<ExecutionMode, string> = {
   standard: '标准',
   auto: '自动',
+  full: '全自动',
   plan: '计划'
 }
 
 export const MODE_HINTS: Record<ExecutionMode, string> = {
   standard: '工作区内读/写/删免确认；工作区外写/删需确认；命令每次确认',
-  auto: '除致命系统操作外全部自动执行',
+  auto: '工作区内自动；工作区外写/删与命令联网/出沙箱需确认；致命命令确认',
+  full: '完全信任：不弹确认、一路做完；系统目录与危险命令仍拒绝（直接拒绝不打断）',
   plan: '只读：先交流/调研，明确要做才出计划，不动文件不执行命令'
 }
 
-const MODES: ExecutionMode[] = ['standard', 'auto', 'plan']
+const MODES: ExecutionMode[] = ['standard', 'auto', 'full', 'plan']
 
 export interface TaskModeSelectorProps {
   mode: ExecutionMode

@@ -88,25 +88,35 @@ interface CommandResult {
   aborted: boolean
 }
 
+/** 沙箱启动参数（主进程沙箱模块构建；Linux 为 bwrap） */
+export interface SandboxSpawn {
+  command: string
+  args: string[]
+}
+
 /** 执行一条命令：cwd 锁工作区、环境白名单、超时与输出上限、结束回收进程树 */
 export function runCommand(
   command: string,
   cwd: string,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sandbox?: SandboxSpawn
 ): Promise<CommandResult> {
   return new Promise((resolve) => {
     const isWin = process.platform === 'win32'
     // 用 shell:true 交给 Node 处理引号：显式传 ["/d","/s","/c", command] 时
     // libuv 会给带空格的参数整体加引号，cmd 的引号剥离规则会把 `node -e "..."` 这类
     // 命令吃掉（静默无输出）。POSIX 侧 detached 让整组子进程可一次性回收。
-    const child = spawn(command, {
+    // 沙箱（bwrap）走 argv 直接 spawn，不再套一层 shell。
+    const spawnOpts = {
       cwd,
       env: cleanEnv(),
       windowsHide: true,
-      shell: true,
       detached: !isWin
-    })
+    }
+    const child = sandbox
+      ? spawn(sandbox.command, sandbox.args, { ...spawnOpts, shell: false })
+      : spawn(command, { ...spawnOpts, shell: true })
 
     // 保留原始字节，结束时再统一解码：中文 Windows 的控制台输出常是 GBK，
     // 边收边按 UTF-8 解会变成乱码，模型读不懂就会不停重试。

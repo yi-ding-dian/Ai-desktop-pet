@@ -666,6 +666,14 @@ const api: PetBridgeApi = {
       return ipcRenderer.invoke(IPC_AGENT.GET_TRACE, id)
     },
 
+    getSandbox(): Promise<{ enabled: boolean; available: boolean }> {
+      return ipcRenderer.invoke(IPC_AGENT.GET_SANDBOX)
+    },
+
+    setSandbox(enabled: boolean): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke(IPC_AGENT.SET_SANDBOX, enabled === true)
+    },
+
     saveTrace(payload: {
       suggestedName: string
       content: string

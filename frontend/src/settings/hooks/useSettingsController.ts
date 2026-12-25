@@ -191,6 +191,11 @@ export function useSettingsController(): SettingsController {
     void getPetBridge()
       .window.setPetFollowWindow?.(next.petFollowWindow)
       .catch(() => undefined)
+    // 命令沙箱开关（2026-12-25）：随配置快照同步主进程（加载/保存都同步，幂等；
+    // 主进程持久化并即时生效——下一次 bash 调用按新开关决定执行位置）
+    void getPetBridge()
+      .agent.setSandbox?.(next.agentSandbox)
+      .catch(() => undefined)
     if (import.meta.env.DEV) {
       console.log(
         `[settings] config 事件（kind=${kind ?? '外部'}）：base_url=${next.llmBaseUrl || '-'} model=${next.llmModel || '-'} name=${next.petName || '-'}`

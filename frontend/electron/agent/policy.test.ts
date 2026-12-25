@@ -32,8 +32,8 @@ function check(name: string, fn: () => void): void {
 }
 
 async function main(): Promise<void> {
-  check('读类工具三模式都放行', () => {
-    for (const mode of ['standard', 'auto', 'plan'] as ExecutionMode[]) {
+  check('读类工具四模式都放行', () => {
+    for (const mode of ['standard', 'auto', 'full', 'plan'] as ExecutionMode[]) {
       assert.deepEqual(decide(mode, 'read_file', { path: outsideFile }), { action: 'allow' })
       assert.deepEqual(decide(mode, 'search_text', { query: 'x' }), { action: 'allow' })
       assert.deepEqual(decide(mode, 'ask_user', { question: 'q', options: ['a', 'b'] }), {
@@ -56,9 +56,24 @@ async function main(): Promise<void> {
     assert.equal(decide('standard', 'delete_path', { path: outsideFile }).action, 'confirm')
   })
 
-  check('自动：工作区外写/删直接放行', () => {
-    assert.deepEqual(decide('auto', 'write_file', { path: outsideFile }), { action: 'allow' })
-    assert.deepEqual(decide('auto', 'delete_path', { path: outsideFile }), { action: 'allow' })
+  check('自动：工作区外写/删需确认（2026-12-25 收紧）', () => {
+    assert.equal(decide('auto', 'write_file', { path: outsideFile }).action, 'confirm')
+    assert.equal(decide('auto', 'edit_file', { path: outsideFile }).action, 'confirm')
+    assert.equal(decide('auto', 'delete_path', { path: outsideFile }).action, 'confirm')
+    // 工作区内仍直接放行
+    assert.deepEqual(decide('auto', 'write_file', { path: 'a.txt', content: 'x' }), {
+      action: 'allow'
+    })
+  })
+
+  check('全自动：工作区外写/删直接放行，危险命令直接拒绝不弹卡', () => {
+    assert.deepEqual(decide('full', 'write_file', { path: outsideFile }), { action: 'allow' })
+    assert.deepEqual(decide('full', 'delete_path', { path: outsideFile }), { action: 'allow' })
+    assert.deepEqual(decide('full', 'bash', { command: 'npm test' }), { action: 'allow' })
+    const danger = decide('full', 'bash', { command: 'rm -rf /' })
+    assert.equal(danger.action, 'deny')
+    const memory = decide('full', 'memory', { action: 'delete', name: 'x' })
+    assert.deepEqual(memory, { action: 'allow' })
   })
 
   check('计划：写/改/删/命令一律拒绝', () => {
@@ -68,7 +83,7 @@ async function main(): Promise<void> {
     assert.equal(decide('plan', 'bash', { command: 'ls' }).action, 'deny')
   })
 
-  check('bash：标准一律确认、自动只拦致命、计划拒绝', () => {
+  check('bash：标准一律确认、自动只拦致命、全自动拒危险、计划拒绝', () => {
     assert.equal(decide('standard', 'bash', { command: 'ls' }).action, 'confirm')
     const safe = decide('auto', 'bash', { command: 'npm test' })
     assert.equal(safe.action, 'allow')
@@ -78,10 +93,46 @@ async function main(): Promise<void> {
     assert.equal(decide('plan', 'bash', { command: 'npm test' }).action, 'deny')
   })
 
+  check('bash 提权：自动需确认，全自动放行，沙箱不可用不额外确认', () => {
+    const sandbox = { enabled: true, available: true }
+    const auto = (args: Record<string, unknown>) =>
+      decideToolCall({
+        mode: 'auto',
+        toolName: 'bash',
+        args: { command: 'npm install', ...args },
+        workspace: root,
+        sandbox
+      })
+    assert.equal(auto({}).action, 'allow')
+    const net = auto({ network: true })
+    assert.equal(net.action, 'confirm')
+    assert.ok(net.action === 'confirm' && !net.dangerous)
+    const outside = auto({ outside: true })
+    assert.equal(outside.action, 'confirm')
+    // 全自动：提权直接放行
+    const full = decideToolCall({
+      mode: 'full',
+      toolName: 'bash',
+      args: { command: 'npm install', outside: true },
+      workspace: root,
+      sandbox
+    })
+    assert.deepEqual(full, { action: 'allow' })
+    // 沙箱不可用：本来就在宿主执行，不需要额外确认
+    const degraded = decideToolCall({
+      mode: 'auto',
+      toolName: 'bash',
+      args: { command: 'npm install', outside: true },
+      workspace: root,
+      sandbox: { enabled: true, available: false }
+    })
+    assert.deepEqual(degraded, { action: 'allow' })
+  })
+
   check('系统目录：所有模式都拒绝', () => {
     const systemRoot = process.env.SystemRoot ?? process.env.windir ?? '/etc'
     const target = path.join(systemRoot, 'pet-policy-test.txt')
-    for (const mode of ['standard', 'auto', 'plan'] as ExecutionMode[]) {
+    for (const mode of ['standard', 'auto', 'full', 'plan'] as ExecutionMode[]) {
       assert.equal(decide(mode, 'write_file', { path: target }).action, 'deny')
     }
   })

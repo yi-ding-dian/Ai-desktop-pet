@@ -186,8 +186,18 @@ function formatCost(cost: number | undefined): string {
 
 function modeLabel(mode: string): string {
   if (mode === 'auto') return '自动'
+  if (mode === 'full') return '全自动'
   if (mode === 'plan') return '计划'
   return '标准'
+}
+
+/** bash 执行位置标签（2026-12-25；轨迹 / Markdown 导出共用） */
+export function traceSandboxLabel(mode: string | undefined): string {
+  if (mode === 'sandbox') return '沙箱内·断网'
+  if (mode === 'sandbox-net') return '沙箱内·联网'
+  if (mode === 'host') return '沙箱外'
+  if (mode === 'unavailable') return '沙箱不可用'
+  return ''
 }
 
 /**
@@ -295,7 +305,12 @@ export function traceToMarkdown(records: AgentTraceRecord[]): string {
           break
         }
         case 'tool_call': {
-          lines.push(`### 工具调用 ${record.name}（${formatTraceClock(record.at)}）`)
+          const sandboxHint = traceSandboxLabel(record.sandbox)
+          lines.push(
+            `### 工具调用 ${record.name}（${formatTraceClock(record.at)}${
+              sandboxHint ? ` · ${sandboxHint}` : ''
+            }）`
+          )
           lines.push('')
           lines.push('参数：')
           lines.push('')
@@ -322,12 +337,13 @@ export function traceToMarkdown(records: AgentTraceRecord[]): string {
           break
         }
         case 'tool_result': {
+          const sandboxHint = traceSandboxLabel(record.sandbox)
           lines.push(
             `### 工具结果 ${record.name}（${formatTraceClock(record.at)} · ${record.isError ? '失败' : '成功'}${
               typeof record.durationMs === 'number'
                 ? ` · 耗时 ${formatTraceDuration(record.durationMs)}`
                 : ''
-            }）`
+            }${sandboxHint ? ` · ${sandboxHint}` : ''}）`
           )
           lines.push('')
           lines.push(fence(record.output, 'text'))

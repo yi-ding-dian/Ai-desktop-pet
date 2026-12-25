@@ -21,6 +21,10 @@ import { IPC, IPC_AGENT, IPC_EVENTS, type PetWindowEdge, type WindowDebugState }
 import { backendManager } from '../backend-process'
 import { llmStatusMonitor } from '../agent/llm-status'
 import { agentService } from '../agent/service'
+import {
+  getAgentSandboxState,
+  saveAgentSandboxEnabled
+} from '../agent/sandbox'
 import { normalizeAttachments } from '../agent/attachments'
 import {
   platformDefaultWorkspacePath,
@@ -631,6 +635,15 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC_AGENT.PREVIEW, (_event, filePath: string) => readImagePreview(filePath))
   ipcMain.handle(IPC_AGENT.GET_TASKS, () => agentService.listTasks())
   ipcMain.handle(IPC_AGENT.LIST_MEMORIES, () => agentService.listMemories())
+  ipcMain.handle(IPC_AGENT.GET_SANDBOX, () => getAgentSandboxState())
+  ipcMain.handle(IPC_AGENT.SET_SANDBOX, (_event, enabled: unknown) => {
+    const value = enabled === true
+    if (value !== getAgentSandboxState().enabled) {
+      saveAgentSandboxEnabled(value)
+      console.log(`[sandbox] 命令沙箱：${value ? '开启' : '关闭'}`)
+    }
+    return { ok: true }
+  })
   ipcMain.handle(IPC_AGENT.GET_TRACE, (_event, id: unknown) =>
     agentService.getTrace(typeof id === 'string' ? id : '')
   )

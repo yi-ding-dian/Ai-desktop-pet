@@ -34,6 +34,10 @@ export function createAskUserTool(ctx: ToolContext): AgentTool {
         .filter((item) => item.length > 0)
       const unique = Array.from(new Set(options)).slice(0, 4)
       if (unique.length < 2) throw new Error('至少提供 2 个不同的选项')
+      // 全自动（完全信任）模式没有人在旁边回答：直接告知模型自行决策，不弹提问卡
+      if (ctx.mode?.() === 'full') {
+        return ok('当前是「全自动」模式，用户已授权你自主决策：不要反问，按你的判断继续执行。')
+      }
       if (!ctx.askUser) throw new Error('当前环境不支持向用户提问')
       const answer = await ctx.askUser(question, unique)
       if (!answer) {
