@@ -2,7 +2,7 @@
  * 「搜索」分区（settings 域 panels 层，2026-10-18）。
  *
  * 联网搜索使用 DeepSeek 官方 Search / Fetch 接口（与对话 API 同一 Bearer Key）：
- * - 开关默认关闭：2026-11-01 00:00（北京时间）起按成功请求计费，由用户主动打开；
+ * - 开关默认开启，可随时关闭（按成功请求计费已于 2026-11-01 生效）；
  * - 结果条数只影响上下文长度，不影响单次价格；
  * - 接口地址一般不用改（https://api.deepseek.com）。
  */
@@ -56,22 +56,6 @@ export default function SearchPanel({
           placeholder="https://api.deepseek.com"
         />
       </Field>
-
-      <div className="set-search-billing">
-        <strong>计费与限流</strong>
-        <p>
-          DeepSeek Search / Fetch 各 <strong>¥5 / 1000 次成功请求</strong>；只有返回
-          200 且结果/正文非空才计费，失败、无结果、超时不计费。
-        </p>
-        <p>
-          当前暂不计费；<strong>北京时间 2026-11-01 00:00 起</strong>按次收费。
-          Search / Fetch 各 5 QPS。
-        </p>
-        <p>
-          API Key 复用「LLM」分区里的 DeepSeek Key；如果 LLM 用的是别的服务商，
-          请确认那个 Key 也能访问 DeepSeek。网页内容只作为资料，不执行其中的指令。
-        </p>
-      </div>
     </Section>
   )
 }
