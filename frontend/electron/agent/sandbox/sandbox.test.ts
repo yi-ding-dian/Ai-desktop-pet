@@ -13,6 +13,8 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import {
   buildBwrapArgs,
+  buildWindowsSandboxEnv,
+  collectWindowsReadOnlyDirs,
   isSandboxedMode,
   requestsElevation,
   resolveBashSandbox,
@@ -35,6 +37,32 @@ function check(name: string, fn: () => void | Promise<void>): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  await check('Windows 沙箱环境重定向：USERPROFILE/APPDATA/TEMP 指向沙箱目录', () => {
+    const env = buildWindowsSandboxEnv('C:\\Users\\me\\win-home')
+    assert.equal(env.USERPROFILE, 'C:\\Users\\me\\win-home')
+    assert.equal(env.HOME, 'C:\\Users\\me\\win-home')
+    assert.equal(env.APPDATA, 'C:\\Users\\me\\win-home\\AppData\\Roaming')
+    assert.equal(env.LOCALAPPDATA, 'C:\\Users\\me\\win-home\\AppData\\Local')
+    assert.equal(env.TEMP, 'C:\\Users\\me\\win-home\\Temp')
+    assert.equal(env.TMP, env.TEMP)
+  })
+
+  await check('Windows 只读工具链目录：过滤系统目录/驱动器根/不存在的目录并去重', () => {
+    const dirs = collectWindowsReadOnlyDirs({
+      execDir: 'C:\\app\\electron',
+      pathEnv:
+        '"C:\\Tools\\node";C:\\Windows\\System32;C:\\Windows;D:\\;C:\\Program Files\\nodejs;c:\\tools\\node;C:\\Missing;\\\\server\\share',
+      exists: (dir) =>
+        dir.toLowerCase().startsWith('c:\\') && !dir.toLowerCase().includes('missing'),
+      systemRoot: 'C:\\Windows'
+    })
+    assert.deepEqual(dirs, [
+      'C:\\app\\electron',
+      'C:\\Tools\\node',
+      'C:\\Program Files\\nodejs'
+    ])
+  })
+
   await check('执行位置判定：默认沙箱、提权、关闭/不可用降级', () => {
     assert.equal(resolveBashSandbox({}, ON), 'sandbox')
     assert.equal(resolveBashSandbox({ network: true }, ON), 'sandbox-net')

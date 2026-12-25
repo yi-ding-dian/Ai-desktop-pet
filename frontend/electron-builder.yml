@@ -45,6 +45,12 @@ extraResources:
     to: menu-icons
     filter:
       - '*.png'
+  # Windows AppContainer 沙箱 helper → resources/sandbox/（2026-12-25；仅 Windows 运行时使用，
+  # 源 frontend/resources/sandbox/appcontainer-helper.ps1；Linux 下该目录存在但不会被调用）
+  - from: resources/sandbox
+    to: sandbox
+    filter:
+      - '*.ps1'
   # 托盘锚点定位模板（ball-animation 域：抓屏+像素匹配找兔头图标的模板）→ resources/tray-anchor-template.png
   # 运行期由 electron/ball-animation/anchor.ts 以 process.resourcesPath/tray-anchor-template.png 定位；
   # 素材是从实测截图裁出的真实渲染托盘图标（24×24，中心=图标中心）。

@@ -40,6 +40,89 @@ export interface BwrapOptions {
   cacheBinds?: CacheBind[]
 }
 
+/** Windows 沙箱（AppContainer）目录授权条目（2026-12-25） */
+export interface WindowsAclEntry {
+  path: string
+  /** 首次授权需递归（icacls /T）；之后新建文件靠目录 ACE 继承 */
+  recursive: boolean
+}
+
+/** 传给 resources/sandbox/appcontainer-helper.ps1 -Config 的 JSON 结构 */
+export interface WindowsSandboxConfig {
+  command: string
+  cwd: string
+  network: boolean
+  profileName: string
+  readWriteDirs: WindowsAclEntry[]
+  readOnlyDirs: WindowsAclEntry[]
+}
+
+/** 固定 AppContainer profile 名（helper 创建/按名派生 SID） */
+export const WINDOWS_SANDBOX_PROFILE = 'AiDesktopPetAgentSandbox'
+
+/**
+ * Windows 沙箱内的 HOME / TEMP：重定向到 userData/agent-sandbox/win-home 下的
+ * 独立目录（helper 已对其授权），不碰真实用户目录。
+ */
+export function buildWindowsSandboxEnv(homeDir: string): Record<string, string> {
+  const appData = `${homeDir}\\AppData`
+  const temp = `${homeDir}\\Temp`
+  return {
+    USERPROFILE: homeDir,
+    HOME: homeDir,
+    APPDATA: `${appData}\\Roaming`,
+    LOCALAPPDATA: `${appData}\\Local`,
+    TEMP: temp,
+    TMP: temp
+  }
+}
+
+/**
+ * Windows 只读工具链目录：Electron/Node 所在目录 + PATH 各目录（AppContainer 默认
+ * 无法读用户/Program Files 下的工具链，需要逐个授权只读）。
+ *
+ * 过滤：只接受盘符绝对路径、跳过驱动器根与 Windows 系统目录（System32 /
+ * SysWOW64 / WinSxS / Windows 本身——假定系统目录对 AppContainer 默认可读，
+ * 递归授权太慢）；大小写不敏感去重；最多 32 项。
+ */
+export function collectWindowsReadOnlyDirs(options: {
+  execDir: string
+  pathEnv: string | undefined
+  exists: (dir: string) => boolean
+  systemRoot?: string
+}): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  const root = (options.systemRoot ?? 'C:\\Windows').trim().replace(/[\\/]+$/, '').toLowerCase()
+  const skip = new Set([
+    root,
+    `${root}\\system32`,
+    `${root}\\syswow64`,
+    `${root}\\winsxs`,
+    `${root}\\system32\\driverstore`
+  ])
+  const add = (raw: string): void => {
+    const dir = raw.trim().replace(/^"|"$/g, '').replace(/[\\/]+$/, '')
+    if (!dir) return
+    if (!/^[A-Za-z]:\\/.test(dir)) return
+    if (/^[A-Za-z]:\\?$/.test(dir)) return
+    const key = dir.toLowerCase()
+    if (seen.has(key) || skip.has(key)) return
+    let ok = false
+    try {
+      ok = options.exists(dir)
+    } catch {
+      ok = false
+    }
+    if (!ok) return
+    seen.add(key)
+    result.push(dir)
+  }
+  add(options.execDir)
+  for (const dir of (options.pathEnv ?? '').split(';')) add(dir)
+  return result.slice(0, 32)
+}
+
 /** 本次 bash 调用的实际执行位置（确认卡 / 轨迹 / 审计用）。 */
 export function resolveBashSandbox(
   args: BashSandboxArgs,

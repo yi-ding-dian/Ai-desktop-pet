@@ -88,10 +88,12 @@ interface CommandResult {
   aborted: boolean
 }
 
-/** 沙箱启动参数（主进程沙箱模块构建；Linux 为 bwrap） */
+/** 沙箱启动参数（主进程沙箱模块构建；Linux 为 bwrap，Windows 为 AppContainer helper） */
 export interface SandboxSpawn {
   command: string
   args: string[]
+  /** 覆盖 cleanEnv 的额外环境变量（Windows 沙箱重定向 USERPROFILE/APPDATA/TEMP） */
+  env?: Record<string, string>
 }
 
 /** 执行一条命令：cwd 锁工作区、环境白名单、超时与输出上限、结束回收进程树 */
@@ -110,7 +112,7 @@ export function runCommand(
     // 沙箱（bwrap）走 argv 直接 spawn，不再套一层 shell。
     const spawnOpts = {
       cwd,
-      env: cleanEnv(),
+      env: sandbox?.env ? { ...cleanEnv(), ...sandbox.env } : cleanEnv(),
       windowsHide: true,
       detached: !isWin
     }

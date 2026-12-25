@@ -16,6 +16,8 @@ import {
   type CacheBind,
   type SandboxState
 } from './plan'
+import { buildWindowsSpawn, probeWindowsSandbox } from './win32'
+import type { SandboxSpawn } from '../tools/shell'
 
 /** 当前开关（默认开；建任务前由 initAgentSandbox 读取持久化值） */
 let enabled = true
@@ -27,43 +29,59 @@ function storePath(): string {
   return join(app.getPath('userData'), 'agent-sandbox.json')
 }
 
-/** 探测 bwrap 是否真的可用（Linux + 可执行 + 能以沙箱参数跑通 /bin/true） */
+/**
+ * 探测沙箱后端是否真的可用（Linux: bwrap；Windows: AppContainer helper；
+ * 结果缓存到进程结束）。其他平台直接不可用。
+ */
 function probe(): boolean {
   if (available !== null) return available
-  if (process.platform !== 'linux') {
-    available = false
-    unavailableReason = '仅 Linux 支持命令沙箱'
-    return false
+  if (process.platform === 'linux') {
+    const result = spawnSync(
+      'bwrap',
+      [
+        '--ro-bind',
+        '/',
+        '/',
+        '--dev',
+        '/dev',
+        '--proc',
+        '/proc',
+        '--tmpfs',
+        '/tmp',
+        '--unshare-pid',
+        '--unshare-net',
+        '--',
+        '/bin/true'
+      ],
+      { timeout: 4000, windowsHide: true }
+    )
+    if (result.error || result.status !== 0) {
+      available = false
+      unavailableReason = result.error ? '未找到 bwrap' : `bwrap 探测失败（退出码 ${result.status}）`
+    } else {
+      available = true
+    }
+    return available
   }
-  const result = spawnSync(
-    'bwrap',
-    [
-      '--ro-bind',
-      '/',
-      '/',
-      '--dev',
-      '/dev',
-      '--proc',
-      '/proc',
-      '--tmpfs',
-      '/tmp',
-      '--unshare-pid',
-      '--unshare-net',
-      '--',
-      '/bin/true'
-    ],
-    { timeout: 4000, windowsHide: true }
-  )
-  if (result.error || result.status !== 0) {
-    available = false
-    unavailableReason = result.error ? '未找到 bwrap' : `bwrap 探测失败（退出码 ${result.status}）`
-  } else {
-    available = true
+  if (process.platform === 'win32') {
+    const result = probeWindowsSandbox()
+    available = result.available
+    unavailableReason = result.reason
+    return available
   }
-  return available
+  available = false
+  unavailableReason = '当前平台不支持命令沙箱（仅 Linux / Windows）'
+  return false
 }
 
-/** 启动时读取持久化开关并探测 bwrap（app ready 后调用） */
+/** 后端名（日志用） */
+function backendName(): string {
+  if (process.platform === 'linux') return 'bwrap'
+  if (process.platform === 'win32') return 'AppContainer'
+  return 'sandbox'
+}
+
+/** 启动时读取持久化开关并探测沙箱后端（app ready 后调用） */
 export function initAgentSandbox(): boolean {
   try {
     const raw = JSON.parse(readFileSync(storePath(), 'utf8')) as { enabled?: unknown }
@@ -73,7 +91,7 @@ export function initAgentSandbox(): boolean {
   }
   const ok = probe()
   console.log(
-    `[sandbox] 启动：开关=${enabled ? '开' : '关'} bwrap=${
+    `[sandbox] 启动：开关=${enabled ? '开' : '关'} ${backendName()}=${
       ok ? '可用' : `不可用（${unavailableReason}）`
     }`
   )
@@ -124,13 +142,14 @@ function prepareCacheBinds(): CacheBind[] {
   return binds
 }
 
-/** 构建 bwrap 启动参数；不可用或非沙箱模式返回 null（调用方退回宿主执行）。 */
+/** 构建沙箱启动参数（Linux bwrap / Windows AppContainer helper）；不可用返回 null（调用方退回宿主执行）。 */
 export function buildBashSpawn(
   command: string,
   cwd: string,
   mode: 'sandbox' | 'sandbox-net'
-): { command: string; args: string[] } | null {
+): SandboxSpawn | null {
   if (!probe()) return null
+  if (process.platform === 'win32') return buildWindowsSpawn(command, cwd, mode)
   return {
     command: 'bwrap',
     args: buildBwrapArgs({

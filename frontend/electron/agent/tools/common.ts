@@ -13,6 +13,7 @@ import {
 import { basename, dirname, join, relative } from 'node:path'
 import type { AgentSourceItem, ExecutionMode } from '../types'
 import type { SandboxState } from '../sandbox/plan'
+import type { SandboxSpawn } from './shell'
 
 /** 单文件读取上限（字节） */
 export const READ_LIMIT_BYTES = 1024 * 1024
@@ -90,7 +91,7 @@ export interface ToolContext {
       command: string,
       cwd: string,
       mode: 'sandbox' | 'sandbox-net'
-    ) => { command: string; args: string[] } | null
+    ) => SandboxSpawn | null
   }
 }
 
