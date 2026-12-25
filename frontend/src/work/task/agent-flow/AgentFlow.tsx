@@ -20,6 +20,7 @@ import { formatClockTime } from '../../shared/time'
 import { handleMarkdownClick } from '../../shared/link'
 import { TASK_START_ID } from '../input/input-history'
 import TaskAttachments from './TaskAttachments'
+import TaskDiff from './TaskDiff'
 import {
   buildFlowSegments,
   FOLDABLE_STEP_KINDS,
@@ -122,6 +123,8 @@ function ThinkingBlock({
 
 /** 工具调用：流程里的细行，点开看命令与结果 */
 const AUTO_OPEN_SECONDS = 10
+/** 折叠组展开时每次显示的步数（2026-12-25：分批展开，避免一次铺开上百步） */
+const STEP_GROUP_PAGE_SIZE = 20
 
 /** 运行时长：mm:ss（长命令比「47s」更易读） */
 function formatElapsed(seconds: number): string {
@@ -188,6 +191,8 @@ function ToolRow({
           {step.tokens ? ` · ${formatTokens(step.tokens.input)}/${formatTokens(step.tokens.output)}` : ''}
         </span>
       </button>
+      {/* 修改/写入文件的 diff 摘要：默认直接显示（2026-12-25） */}
+      {step.diff ? <TaskDiff diff={step.diff} /> : null}
       {showDetail && step.detail ? <pre className="task-tool-detail">{step.detail}</pre> : null}
     </div>
   )
@@ -454,7 +459,8 @@ export default function AgentFlow({
       return false
     }
   })
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
+  // 折叠组展开进度：key → 已展开步数（0/缺省 = 收起；2026-12-25 分批展开，每次 20 步）
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, number>>({})
   useEffect(() => {
     // 切换任务时收起手动展开的折叠组
     setExpandedGroups({})
@@ -633,7 +639,10 @@ export default function AgentFlow({
 
       {segments.map((segment) => {
         if (segment.type === 'step') return renderStep(segment.step)
-        const open = expandedGroups[segment.key] === true
+        const total = segment.steps.length
+        const visibleCount = Math.min(total, expandedGroups[segment.key] ?? 0)
+        const open = visibleCount > 0
+        const remaining = total - visibleCount
         return (
           <div className="task-step-group" key={segment.key}>
             <button
@@ -641,7 +650,12 @@ export default function AgentFlow({
               className="task-step-group-head"
               aria-expanded={open}
               onClick={() =>
-                setExpandedGroups((current) => ({ ...current, [segment.key]: !open }))
+                setExpandedGroups((current) => {
+                  const next = { ...current }
+                  if ((next[segment.key] ?? 0) > 0) delete next[segment.key]
+                  else next[segment.key] = STEP_GROUP_PAGE_SIZE
+                  return next
+                })
               }
             >
               <span className="task-step-group-caret" aria-hidden="true">
@@ -651,7 +665,24 @@ export default function AgentFlow({
             </button>
             {open ? (
               <div className="task-step-group-body">
-                {segment.steps.map((step) => renderStep(step))}
+                {segment.steps.slice(0, visibleCount).map((step) => renderStep(step))}
+                {remaining > 0 ? (
+                  <button
+                    type="button"
+                    className="task-step-group-more"
+                    onClick={() =>
+                      setExpandedGroups((current) => ({
+                        ...current,
+                        [segment.key]: Math.min(
+                          total,
+                          (current[segment.key] ?? 0) + STEP_GROUP_PAGE_SIZE
+                        )
+                      }))
+                    }
+                  >
+                    再展开 {Math.min(STEP_GROUP_PAGE_SIZE, remaining)} 步（剩余 {remaining} 步）
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>

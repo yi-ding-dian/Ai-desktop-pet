@@ -1,0 +1,59 @@
+/**
+ * 文件修改 diff 摘要（2026-12-25）：任务工具行下方默认展示的紧凑 diff。
+ *
+ * 默认只显示前 10 行（看相关上下文即可），可展开全部（后端最多记录 120 行，
+ * 超出部分提示未记录/见轨迹）。+ 绿色、- 红色、上下文灰色，改动块间省略行灰色斜体。
+ */
+import { useState, type ReactElement } from 'react'
+import type { AgentStepDiff } from '../../../../electron/ipc/channels'
+
+const DEFAULT_VISIBLE_LINES = 10
+
+export default function TaskDiff({ diff }: { diff: AgentStepDiff }): ReactElement | null {
+  const [expanded, setExpanded] = useState(false)
+  if (diff.lines.length === 0 && !diff.omitted) return null
+  const totalKnown = diff.lines.length + (diff.omitted ?? 0)
+  const hasMore = diff.lines.length > DEFAULT_VISIBLE_LINES || (diff.omitted ?? 0) > 0
+  const visible = expanded ? diff.lines : diff.lines.slice(0, DEFAULT_VISIBLE_LINES)
+  return (
+    <div className="task-diff">
+      <div className="task-diff-head">
+        <span className="task-diff-stat task-diff-stat-add">+{diff.added}</span>
+        <span className="task-diff-stat task-diff-stat-del">−{diff.deleted}</span>
+        {hasMore && !expanded ? (
+          <span className="task-diff-count">共 {totalKnown} 行差量</span>
+        ) : null}
+      </div>
+      <div className="task-diff-lines">
+        {visible.map((line, index) => (
+          <div key={index} className={`task-diff-line task-diff-line-${line.kind}`}>
+            <span className="task-diff-prefix" aria-hidden="true">
+              {line.kind === 'add'
+                ? '+'
+                : line.kind === 'del'
+                  ? '-'
+                  : line.kind === 'meta'
+                    ? '…'
+                    : ' '}
+            </span>
+            <span className="task-diff-text">{line.text}</span>
+          </div>
+        ))}
+      </div>
+      {hasMore ? (
+        <button
+          type="button"
+          className="task-diff-toggle"
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? '收起' : `展开全部（共 ${totalKnown} 行）`}
+        </button>
+      ) : null}
+      {expanded && (diff.omitted ?? 0) > 0 ? (
+        <div className="task-diff-omitted">
+          …还有 {diff.omitted} 行未记录（完整修改见轨迹）
+        </div>
+      ) : null}
+    </div>
+  )
+}

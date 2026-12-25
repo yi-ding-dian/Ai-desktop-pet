@@ -1,6 +1,7 @@
 /** Agent 事件流 → 面板步骤（思考/回复/工具/待办/统计）。 */
 import type { Agent, AgentEvent } from '@earendil-works/pi-agent-core'
 import { describeToolCall } from './tools'
+import { buildStepDiff } from './tools/diff'
 import { estimateCost } from './pricing'
 import { resolveBashSandbox, type SandboxState } from './sandbox/plan'
 import {
@@ -212,6 +213,8 @@ export class AgentEventTranslator {
           args: event.args ?? {},
           ...(bashSandbox ? { sandbox: bashSandbox } : {})
         })
+        // 文件修改步骤的 diff 摘要（2026-12-25；tool_execution_start 时文件尚未改动）
+        const stepDiff = buildStepDiff(event.toolName, event.args, session.state.workspace)
         const step: AgentStep = {
           id: event.toolCallId,
           kind: 'tool',
@@ -219,6 +222,7 @@ export class AgentEventTranslator {
           title: desc.title,
           detail: desc.command ?? desc.preview,
           command: desc.command,
+          ...(stepDiff ? { diff: stepDiff } : {}),
           status: 'running',
           startedAt: Date.now()
         }

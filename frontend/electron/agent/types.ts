@@ -64,6 +64,23 @@ export interface AgentUsage {
   cost: number
 }
 
+export type AgentStepDiffLineKind = 'add' | 'del' | 'ctx' | 'meta'
+
+export interface AgentStepDiffLine {
+  kind: AgentStepDiffLineKind
+  text: string
+}
+
+/** 文件修改步骤的 diff 摘要（2026-12-25；任务面板展示“改了什么”） */
+export interface AgentStepDiff {
+  path?: string
+  lines: AgentStepDiffLine[]
+  added: number
+  deleted: number
+  /** 因记录行数上限被省略的行数（缺省 = 未截断） */
+  omitted?: number
+}
+
 export interface AgentStep {
   id: string
   kind: AgentStepKind
@@ -92,6 +109,8 @@ export interface AgentStep {
   attachments?: AgentAttachment[]
   /** 次要信息（参数摘要 / 结果首行 / 错误原因） */
   detail?: string
+  /** 文件修改步骤的 diff 摘要（edit_file / write_file；2026-12-25） */
+  diff?: AgentStepDiff
   status: AgentStepStatus
   startedAt: number
   endedAt?: number

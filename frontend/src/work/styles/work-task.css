@@ -2154,3 +2154,127 @@ button.task-attach-item:hover {
   gap: 8px;
   padding-left: 2px;
 }
+
+/* ---------------------------------------------------------------- 文件修改 diff（2026-12-25） */
+
+.task-diff {
+  margin: 4px 0 2px 22px;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 8px;
+  background: var(--ui-panel-faint);
+}
+
+.task-diff-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-diff-stat-add {
+  color: var(--ui-success);
+  font-weight: 600;
+}
+
+.task-diff-stat-del {
+  color: var(--ui-danger);
+  font-weight: 600;
+}
+
+.task-diff-count {
+  color: var(--ui-fg-faint);
+}
+
+.task-diff-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 50vh;
+  overflow-y: auto;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.task-diff-line {
+  display: flex;
+  gap: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  white-space: pre;
+}
+
+.task-diff-prefix {
+  flex: none;
+  width: 10px;
+  color: var(--ui-fg-faint);
+  user-select: none;
+}
+
+.task-diff-text {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.task-diff-line-add {
+  color: var(--ui-success);
+  background: color-mix(in srgb, var(--ui-success) 12%, transparent);
+}
+
+.task-diff-line-del {
+  color: var(--ui-danger);
+  background: color-mix(in srgb, var(--ui-danger) 12%, transparent);
+}
+
+.task-diff-line-ctx {
+  color: var(--ui-fg-dim);
+}
+
+.task-diff-line-meta {
+  color: var(--ui-fg-faint);
+  font-style: italic;
+}
+
+.task-diff-toggle {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-link);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.task-diff-toggle:hover {
+  text-decoration: underline;
+}
+
+.task-diff-omitted {
+  margin-top: 2px;
+  color: var(--ui-fg-faint);
+  font-size: 10.5px;
+}
+
+/* 折叠组分批展开按钮（2026-12-25） */
+.task-step-group-more {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 1px dashed var(--ui-border-soft);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-fg-dim);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.task-step-group-more:hover {
+  color: var(--ui-fg);
+  border-color: var(--ui-accent);
+  background: var(--ui-hover);
+}
