@@ -26,7 +26,8 @@ async function main(): Promise<void> {
   const session = createSession('t1', '搜一下今天的新闻', '', Date.now())
   const translator = new AgentEventTranslator({
     touch: () => undefined,
-    audit: () => undefined
+    audit: () => undefined,
+    trace: () => undefined
   })
   const emit = (event: unknown): void =>
     translator.onAgentEvent(session, event as AgentEvent)
@@ -89,7 +90,8 @@ async function main(): Promise<void> {
     priced.price = priceForModel('deepseek-flash')
     const costTranslator = new AgentEventTranslator({
       touch: () => undefined,
-      audit: () => undefined
+      audit: () => undefined,
+      trace: () => undefined
     })
     const at = Date.UTC(2026, 9, 26, 2, 0) // 周一 02:00 UTC = 高峰
     costTranslator.onAgentEvent(priced, { type: 'turn_start' } as AgentEvent)

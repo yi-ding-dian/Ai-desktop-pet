@@ -370,5 +370,9 @@ export const IPC_AGENT = {
   /** 主 → 工作窗：模型/余额更新（payload: AgentLlmStatus；10 分钟轮询） */
   LLM_STATUS: 'agent:llm-status',
   /** 任务记忆列表（invoke → AgentMemoryGroup[]；设置 → 记忆 页展示用） */
-  LIST_MEMORIES: 'agent:list-memories'
+  LIST_MEMORIES: 'agent:list-memories',
+  /** 任务全量轨迹（invoke(id) → AgentTraceRecord[]；agent-traces/<id>.jsonl，无记录返回 []） */
+  GET_TRACE: 'agent:get-trace',
+  /** 保存轨迹导出文件（invoke({suggestedName, content}) → {ok, path?, canceled?, error?}；系统保存对话框） */
+  SAVE_TRACE: 'agent:save-trace'
 } as const

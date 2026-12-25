@@ -1540,3 +1540,403 @@
 .task-status-planned {
   color: var(--ui-fg-dim);
 }
+
+/* ============================================================================
+ * 任务轨迹抽屉（2026-12-25）：每轮助手回复「轨迹」按钮打开，右侧滑出
+ * ========================================================================= */
+
+.trace-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.trace-drawer {
+  width: min(600px, 92vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-bg);
+  border-left: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow);
+  color: var(--ui-fg);
+}
+
+.trace-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--ui-border-soft);
+}
+
+.trace-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trace-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.trace-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.trace-close {
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-fg-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.trace-close:hover {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}
+
+.trace-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.trace-tab {
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-fg-dim);
+  font-family: var(--ui-font-sans);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.trace-tab:hover:not(:disabled) {
+  background: var(--ui-hover);
+}
+
+.trace-tab-on {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.trace-tab:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.trace-notice {
+  font-size: 11.5px;
+  color: var(--ui-fg-dim);
+  word-break: break-all;
+}
+
+.trace-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 18px;
+}
+
+.trace-empty {
+  padding: 24px 8px;
+  color: var(--ui-fg-dim);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.trace-round-sep {
+  margin-top: 6px;
+  padding: 5px 0 2px;
+  border-top: 1px dashed var(--ui-border-soft);
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.trace-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 9px;
+  background: var(--ui-panel-faint);
+}
+
+.trace-user {
+  border-color: transparent;
+  background: var(--ui-accent-soft);
+}
+
+.trace-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trace-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-fg);
+}
+
+.trace-item-meta {
+  color: var(--ui-fg-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.trace-item-sub {
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.trace-text {
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.trace-detail summary {
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.trace-detail summary:hover {
+  color: var(--ui-fg);
+}
+
+.trace-pre {
+  max-height: 260px;
+  margin: 5px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 7px;
+  background: var(--ui-code-bg);
+  color: var(--ui-fg);
+  font-family: var(--ui-font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+}
+
+.trace-pre-text {
+  background: var(--ui-panel);
+}
+
+.trace-chip {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 999px;
+  background: var(--ui-panel);
+  color: var(--ui-fg-dim);
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.trace-chip-bad {
+  border-color: color-mix(in srgb, var(--ui-danger) 40%, transparent);
+  color: var(--ui-danger);
+}
+
+.trace-error {
+  color: var(--ui-danger);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+}
+
+.trace-result-error .trace-item-title {
+  color: var(--ui-danger);
+}
+
+.trace-todo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--ui-fg);
+  font-size: 12px;
+}
+
+.trace-todo-list li {
+  line-height: 1.5;
+}
+
+.trace-round-end {
+  margin: 4px 0 2px;
+  padding: 4px 2px;
+  border-top: 1px dashed var(--ui-border-soft);
+  color: var(--ui-fg-faint);
+  font-size: 11px;
+}
+
+
+/* ---------------------------------------------------------------- 轨迹类型颜色区分（2026-12-25）
+ * 左侧色条 + 标题同色 + 思考/回复色块；颜色全部走主题变量，深浅主题自动适配。 */
+.trace-item {
+  border-left-width: 3px;
+  border-left-color: var(--ui-border-soft);
+}
+
+.trace-item.trace-user {
+  border-left-color: var(--ui-accent);
+}
+
+.trace-item.trace-user .trace-item-title {
+  color: var(--ui-accent);
+}
+
+.trace-item.trace-llm {
+  border-left-color: var(--ui-link);
+}
+
+.trace-item.trace-llm .trace-item-title {
+  color: var(--ui-link);
+}
+
+.trace-item.trace-tool {
+  border-left-color: var(--ui-success);
+}
+
+.trace-item.trace-tool .trace-item-title {
+  color: var(--ui-success);
+}
+
+.trace-item.trace-result {
+  border-left-color: var(--ui-success);
+}
+
+.trace-item.trace-result .trace-item-title {
+  color: var(--ui-success);
+}
+
+.trace-item.trace-result-error {
+  border-left-color: var(--ui-danger);
+}
+
+.trace-item.trace-question {
+  border-left-color: var(--ui-accent);
+}
+
+.trace-item.trace-question .trace-item-title {
+  color: var(--ui-accent);
+}
+
+.trace-item.trace-todo {
+  border-left-color: var(--ui-warm);
+}
+
+.trace-item.trace-todo .trace-item-title {
+  color: var(--ui-warm);
+}
+
+/* 思考 / 回复 色块 */
+.trace-kind-tag {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  vertical-align: 1px;
+}
+
+.trace-tag-think {
+  background: color-mix(in srgb, var(--ui-warm) 18%, transparent);
+  color: var(--ui-warm);
+}
+
+.trace-tag-reply {
+  background: color-mix(in srgb, var(--ui-link) 16%, transparent);
+  color: var(--ui-link);
+}
+
+.trace-detail-think {
+  padding-left: 7px;
+  border-left: 2px solid color-mix(in srgb, var(--ui-warm) 50%, transparent);
+}
+
+.trace-detail-think summary {
+  color: var(--ui-warm);
+}
+
+.trace-pre-think {
+  background: color-mix(in srgb, var(--ui-warm) 7%, var(--ui-code-bg));
+}
+
+.trace-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 7px;
+}
+
+.trace-block-reply {
+  border-left: 2px solid color-mix(in srgb, var(--ui-link) 50%, transparent);
+  background: color-mix(in srgb, var(--ui-link) 5%, transparent);
+}
+
+.trace-block-head {
+  line-height: 1;
+}
+
+.trace-pre-reply {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* 权限决策 chip 颜色：允许=绿 / 确认=黄 / 拒绝=红 */
+.trace-chip-allow {
+  border-color: color-mix(in srgb, var(--ui-success) 40%, transparent);
+  color: var(--ui-success);
+}
+
+.trace-chip-confirm {
+  border-color: color-mix(in srgb, var(--ui-warm) 45%, transparent);
+  color: var(--ui-warm);
+}
+
+/* 轨迹统计卡片（2026-12-25）：与任务面板「本轮统计」同样的完整信息 */
+.trace-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 9px;
+  background: var(--ui-panel);
+  color: var(--ui-fg-dim);
+  font-size: 11px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}

@@ -9,11 +9,13 @@ import {
   clipText,
   type Session
 } from './session'
-import type { AgentSourceItem, AgentStep, AgentTodoItem } from './types'
+import type { AgentSourceItem, AgentStep, AgentTodoItem, AgentTraceRecord } from './types'
 
 export interface EventHandlers {
   touch: (session: Session) => void
   audit: (event: string, data: Record<string, unknown>) => void
+  /** 全量轨迹落盘（2026-12-25；agent-traces/<taskId>.jsonl） */
+  trace: (taskId: string, record: AgentTraceRecord) => void
 }
 
 export class AgentEventTranslator {
@@ -25,6 +27,12 @@ export class AgentEventTranslator {
       case 'turn_start': {
         // 每次请求模型立刻给一个可见占位：等待首字时不至于像卡死
         session.turn += 1
+        this.handlers.trace(session.state.id, {
+          type: 'turn_start',
+          at: Date.now(),
+          round: session.round + 1,
+          turn: session.turn
+        })
         session.state.usage.calls += 1
         session.roundCalls += 1
         session.turnStartedAt = Date.now()
@@ -59,14 +67,60 @@ export class AgentEventTranslator {
         const message = event.message as {
           role?: string
           timestamp?: number
+          content?: unknown
+          stopReason?: string
+          errorMessage?: string
           usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }
         }
+        const isAssistant = message?.role === 'assistant'
         // 生成时长 = 本次模型请求开始 → 响应结束（不含工具执行/等待）
-        if (message?.role === 'assistant' && session.turnStartedAt > 0) {
-          session.roundGenMs += Date.now() - session.turnStartedAt
+        let durationMs = 0
+        if (isAssistant && session.turnStartedAt > 0) {
+          durationMs = Date.now() - session.turnStartedAt
+          session.roundGenMs += durationMs
           session.turnStartedAt = 0
         }
-        if (message?.role !== 'assistant' || !message.usage) break
+        // 轨迹（2026-12-25）：完整思考 / 回复正文 / usage / 耗时 / 错误
+        if (isAssistant) {
+          let thinking = ''
+          let text = ''
+          const blocks = Array.isArray(message.content) ? message.content : []
+          for (const block of blocks) {
+            const item = block as { type?: string; thinking?: string; text?: string } | null
+            if (!item) continue
+            if (item.type === 'thinking' && typeof item.thinking === 'string') thinking += item.thinking
+            else if (item.type === 'text' && typeof item.text === 'string') text += item.text
+          }
+          const usage = message.usage
+          const input = usage?.input ?? 0
+          const output = usage?.output ?? 0
+          const cacheRead = usage?.cacheRead ?? 0
+          const cacheWrite = usage?.cacheWrite ?? 0
+          let cost: number | undefined
+          if (session.price && usage) {
+            const at = typeof message.timestamp === 'number' ? message.timestamp : Date.now()
+            cost = estimateCost(session.price, { input, cacheRead, output }, at).total
+          }
+          this.handlers.trace(session.state.id, {
+            type: 'llm_response',
+            at: Date.now(),
+            round: session.round + 1,
+            turn: session.turn,
+            durationMs,
+            input,
+            output,
+            cacheRead,
+            cacheWrite: cacheWrite || undefined,
+            cost,
+            thinking: thinking || undefined,
+            text: text || undefined,
+            stopReason: message.stopReason,
+            errorMessage: message.errorMessage,
+            contextUsed: input + cacheRead + cacheWrite + output,
+            contextWindow: session.state.context?.window ?? 0
+          })
+        }
+        if (!isAssistant || !message.usage) break
         const input = message.usage.input ?? 0
         const output = message.usage.output ?? 0
         const cacheRead = message.usage.cacheRead ?? 0
@@ -127,6 +181,15 @@ export class AgentEventTranslator {
           name: event.toolName,
           args: JSON.stringify(event.args ?? {}).slice(0, 300)
         })
+        this.handlers.trace(session.state.id, {
+          type: 'tool_call',
+          at: Date.now(),
+          round: session.round + 1,
+          turn: session.turn,
+          toolCallId: event.toolCallId,
+          name: event.toolName,
+          args: event.args ?? {}
+        })
         const step: AgentStep = {
           id: event.toolCallId,
           kind: 'tool',
@@ -168,6 +231,18 @@ export class AgentEventTranslator {
         break
       }
       case 'tool_execution_end': {
+        // 轨迹（2026-12-25）：完整工具输出（不折叠空白、不截断）
+        this.handlers.trace(session.state.id, {
+          type: 'tool_result',
+          at: Date.now(),
+          round: session.round + 1,
+          turn: session.turn,
+          toolCallId: event.toolCallId,
+          name: event.toolName,
+          isError: event.isError,
+          durationMs: event.durationMs,
+          output: this.extractRawToolText(event)
+        })
         const step = session.state.steps.find((item) => item.id === event.toolCallId)
         if (step) {
           step.status = event.isError ? 'failed' : 'done'
@@ -232,6 +307,22 @@ export class AgentEventTranslator {
       .join(' ')
       .replace(/\s+/g, ' ')
       .trim()
+  }
+
+  /** 工具结果原文（轨迹全量用：保留换行/空白，不截断） */
+  private extractRawToolText(event: Extract<AgentEvent, { type: 'tool_execution_end' }>): string {
+    const content = event.result?.content
+    if (!Array.isArray(content)) {
+      try {
+        return typeof event.result === 'string' ? event.result : JSON.stringify(event.result ?? '')
+      } catch {
+        return String(event.result ?? '')
+      }
+    }
+    return content
+      .filter((block): block is { type: 'text'; text: string } => block?.type === 'text')
+      .map((block) => block.text)
+      .join('\n')
   }
 
   private appendStream(
@@ -332,6 +423,12 @@ export class AgentEventTranslator {
         endedAt: Date.now()
       })
     }
+    this.handlers.trace(session.state.id, {
+      type: 'todo',
+      at: Date.now(),
+      round: session.round + 1,
+      items: todos.map((item) => ({ text: item.text, status: item.status }))
+    })
     this.handlers.touch(session)
   }
 

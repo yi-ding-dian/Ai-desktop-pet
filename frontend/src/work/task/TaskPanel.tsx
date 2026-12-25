@@ -22,6 +22,7 @@ import type {
   AgentStep,
   AgentTaskDraftPayload,
   AgentTaskSummary,
+  AgentTraceRecord,
   ExecutionMode
 } from '../../../electron/ipc/channels'
 import { MAX_ATTACHMENTS, unsupportedReason } from '../../modules/chat/file-support'
@@ -46,6 +47,7 @@ import { useTaskWorkspace } from './useTaskWorkspace'
 import TaskStatusBar from './model-status/TaskStatusBar'
 import { useTaskStatus } from './model-status/useTaskStatus'
 import TaskContextMenu, { type TaskMenu } from './TaskContextMenu'
+import TraceDrawer from './TraceDrawer'
 
 const STATUS_TEXT: Record<AgentState['status'], string> = {
   idle: '待命',
@@ -156,6 +158,26 @@ export default function TaskPanel({
   } = useTaskFlow({ linkHover, onNotice: setFileNotice })
   /** 右键菜单（任务 = 删除；选中文字 = 复制） */
   const [menu, setMenu] = useState<TaskMenu | null>(null)
+  /** 轨迹抽屉（2026-12-25）：每轮助手回复旁「轨迹」按钮打开 */
+  const [traceView, setTraceView] = useState<{
+    taskId: string
+    turn: number
+    records: AgentTraceRecord[]
+  } | null>(null)
+  const openTrace = useCallback(
+    async (turn: number): Promise<void> => {
+      const id = state?.id
+      if (!id) return
+      let records: AgentTraceRecord[] = []
+      try {
+        records = (await agentBridge()?.getTrace(id)) ?? []
+      } catch {
+        records = []
+      }
+      setTraceView({ taskId: id, turn, records })
+    },
+    [state?.id]
+  )
   /** 已处理过的草稿 id（防止重渲染/重复事件把同一份文件启动两次） */
   const handledDraftRef = useRef<string | null>(null)
   /** 处理过草稿后保持 true：压住 getState/状态推送的「切到已有任务」，避免把草稿页藏掉 */
@@ -234,12 +256,13 @@ export default function TaskPanel({
     onError: setError
   })
 
-  // 切换任务：清掉上一条历史选中文本、附件和定位高亮
+  // 切换任务：清掉上一条历史选中文本、附件、轨迹抽屉和定位高亮
   useEffect(() => {
     resetHighlight()
     setReply('')
     clearAttachments()
     setFileNotice(null)
+    setTraceView(null)
   }, [state?.id, clearAttachments, resetHighlight])
 
   /** 切换任务后恢复「跟随到底」 */
@@ -491,6 +514,7 @@ export default function TaskPanel({
                 onLinkClick={onLinkClick}
                 onToggle={toggleExpanded}
                 onCopy={handleCopyStep}
+                onTrace={(turn) => void openTrace(turn)}
                 onCommandMenu={(command, x, y) =>
                   setMenu({ kind: 'command', text: command, x, y })
                 }
@@ -551,6 +575,16 @@ export default function TaskPanel({
           menu={menu}
           onClose={closeTaskMenu}
           onDeleteTask={(id) => void deleteTask(id)}
+        />
+      ) : null}
+
+      {traceView ? (
+        <TraceDrawer
+          key={`${traceView.taskId}-${traceView.turn}`}
+          taskId={traceView.taskId}
+          records={traceView.records}
+          targetTurn={traceView.turn}
+          onClose={() => setTraceView(null)}
         />
       ) : null}
     </div>

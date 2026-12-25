@@ -15,7 +15,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { app, shell } from 'electron'
 import type { Agent } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
@@ -46,7 +46,17 @@ import { AgentEventTranslator } from './events'
 import { fetchLlmKey } from './llm-key'
 import { callInternal, callInternalGet } from './internal-api'
 import { deletePastedImages } from '../file-picker'
-import { buildModeInstruction } from './prompt'
+import { buildAgentSystemPrompt, buildModeInstruction } from './prompt'
+import {
+  appendTrace,
+  buildTraceSummary,
+  deleteTrace,
+  hasTrace,
+  loadTrace,
+  maxRoundOf,
+  pruneTraces,
+  traceDir
+} from './trace'
 import {
   APPROVAL_TIMEOUT_MS,
   MAX_LIVE_AGENTS,
@@ -75,6 +85,7 @@ import type {
   AgentStartPayload,
   AgentState,
   AgentTaskSummary,
+  AgentTraceRecord,
   ExecutionMode
 } from './types'
 
@@ -102,7 +113,8 @@ export class AgentService {
   /** Agent 事件 → 步骤（思考/回复/工具/待办） */
   private readonly translator = new AgentEventTranslator({
     touch: (session) => this.touch(session),
-    audit: (event, data) => this.audit(event, data)
+    audit: (event, data) => this.audit(event, data),
+    trace: (taskId, record) => this.recordTrace(taskId, record)
   })
 
   // ---------------- 对外 API ----------------
@@ -195,6 +207,7 @@ export class AgentService {
     session.agent = null
     this.sessions.delete(id)
     deleteTranscript(id, this.transcriptRoot())
+    deleteTrace(this.traceRoot(), id)
     // 粘贴图片是主进程落盘的副本：任务删除后一并清理（仍被其他任务引用的保留）
     const stillReferenced = new Set<string>()
     for (const other of this.sessions.values()) {
@@ -217,6 +230,12 @@ export class AgentService {
   /** 开始新任务：校验通过即入队；有空槽位时立即启动 */
   start(payload: AgentStartPayload): { ok: boolean; error?: string } {
     this.ensureLoaded()
+    // 轨迹保留最近 50 个任务：新任务开始时顺带清理旧文件
+    try {
+      pruneTraces(this.traceRoot())
+    } catch {
+      /* 清理失败不影响任务 */
+    }
     const task = (payload?.task ?? '').trim()
     if (!task) return { ok: false, error: '任务描述不能为空' }
     if (task.length > 2000) return { ok: false, error: '任务描述过长（上限 2000 字）' }
@@ -304,6 +323,14 @@ export class AgentService {
     }
 
     session.round += 1
+    this.recordTrace(sessionId, {
+      type: 'follow_up',
+      at: Date.now(),
+      round: session.round + 1,
+      text: trimmed,
+      attachments: attachments.length > 0 ? attachments.map((item) => basename(item.path)) : undefined,
+      steer: session.running
+    })
     this.translator.pushStep(session, {
       id: `round-${session.round}`,
       kind: 'round',
@@ -352,6 +379,13 @@ export class AgentService {
     if (!switched.ok) return switched
     // 用户已经点过「按此执行」，这一次动手不再重复弹首次确认
     session.firstWriteConfirmed = true
+    session.round += 1
+    this.recordTrace(session.state.id, {
+      type: 'follow_up',
+      at: Date.now(),
+      round: session.round + 1,
+      text: '（用户点击「按此执行」→ 按计划开始执行）'
+    })
     return this.enqueueContinue(
       session,
       '用户已批准上面的计划。请按计划开始执行：先用 todo 更新进度，再逐步完成；完成后给出改了什么/怎么验证/剩余风险。'
@@ -385,6 +419,11 @@ export class AgentService {
     this.releaseExecution(session)
     this.pumpQueue()
     this.audit('cancel', { id: session.state.id, reason })
+    // 轨迹：取消也记一次任务汇总（排队/准备阶段取消没有 executeTurn finally）
+    if (hasTrace(this.traceRoot(), id)) {
+      const summary = buildTraceSummary(loadTrace(this.traceRoot(), id), Date.now(), 'cancelled')
+      if (summary) this.recordTrace(id, summary)
+    }
     if (session.state.id === this.activeId) this.push(true)
     this.pushTasks()
     this.scheduleSave()
@@ -419,6 +458,13 @@ export class AgentService {
         id: session.state.id,
         questionId: pending.id,
         answered: answer.length > 0
+      })
+      this.recordTrace(session.state.id, {
+        type: 'question_answer',
+        at: Date.now(),
+        round: session.round + 1,
+        id: pending.id,
+        answer: answer || null
       })
       if (session.state.id === this.activeId) this.push(true)
       this.pushTasks()
@@ -624,7 +670,28 @@ export class AgentService {
             reason: '这是本任务第一次动手修改文件；确认后本任务内写/改/删不再询问。'
           }
         }
-        if (decision.action === 'allow') return undefined
+        // 轨迹：每个工具调用的权限决策（自动放行 / 用户确认 / 拒绝）
+        const traceDecision = (
+          action: 'allow' | 'deny' | 'confirm',
+          allowed: boolean,
+          reason?: string
+        ): void => {
+          this.recordTrace(session.state.id, {
+            type: 'tool_decision',
+            at: Date.now(),
+            round: session.round + 1,
+            turn: session.turn,
+            toolCallId: toolCall.id,
+            name: toolCall.name,
+            action,
+            allowed,
+            reason
+          })
+        }
+        if (decision.action === 'allow') {
+          traceDecision('allow', true)
+          return undefined
+        }
         if (decision.action === 'deny') {
           this.audit('tool-denied', {
             id: session.state.id,
@@ -632,6 +699,7 @@ export class AgentService {
             mode: session.state.mode,
             reason: decision.reason
           })
+          traceDecision('deny', false, decision.reason)
           return { block: true, reason: decision.reason }
         }
         const desc = describeToolCall(toolCall.name, args, workspace)
@@ -653,8 +721,10 @@ export class AgentService {
             mode: session.state.mode,
             decision: 'confirmed'
           })
+          traceDecision('confirm', true, decision.reason)
           return undefined
         }
+        traceDecision('confirm', false, decision.reason ?? '用户拒绝了这次操作')
         return {
           block: true,
           reason: '用户拒绝了这次操作。不要原样重试，换方案或停下来问用户。'
@@ -690,6 +760,11 @@ export class AgentService {
         return { ok: false, error: '任务已被删除' }
       }
       this.installAgent(session, built)
+      // 轨迹轮次与已有文件对齐（重启后 round 重新计时会与旧记录撞号）
+      if (hasTrace(this.traceRoot(), session.state.id)) {
+        const maxRound = maxRoundOf(loadTrace(this.traceRoot(), session.state.id))
+        if (maxRound - 1 > session.round) session.round = maxRound - 1
+      }
       this.audit('resume', {
         id: session.state.id,
         messages: built.agent.state.messages.length,
@@ -720,6 +795,32 @@ export class AgentService {
         mode: session.state.mode,
         model: this.modelId,
         attachments: session.attachmentPaths.length
+      })
+      // 全量轨迹（2026-12-25）：任务开始记录系统提示词快照 + 用户首条消息
+      const traceSystemPrompt = buildAgentSystemPrompt(
+        new Date(),
+        session.state.mode,
+        buildMemoryIndexBlock(app.getPath('userData'), workspace)
+      )
+      this.recordTrace(session.state.id, {
+        type: 'task_start',
+        at: Date.now(),
+        round: 1,
+        task: session.state.task,
+        workspace,
+        model: this.modelId,
+        mode: session.state.mode,
+        systemPrompt: traceSystemPrompt
+      })
+      this.recordTrace(session.state.id, {
+        type: 'user_message',
+        at: Date.now(),
+        round: 1,
+        text: session.state.task,
+        attachments:
+          session.attachmentPaths.length > 0
+            ? session.attachmentPaths.map((path) => basename(path))
+            : undefined
       })
       const prompt = await buildPrompt(session.state.task, attachments, callInternal)
       await this.executeTurn(session, prompt.text, prompt.images)
@@ -797,7 +898,20 @@ export class AgentService {
       this.clearTaskTimer(session)
       // 本轮结束（含中止/失败）把模型上下文落盘：重启后据此续聊
       this.persistTranscript(session, agent)
+      const traceStartedAt = session.roundStartedAt || Date.now()
+      // 本轮统计在 finishRound 会清零：先快照给轨迹的 round_end（与面板「本轮统计」一致）
+      const roundStats = {
+        calls: session.roundCalls,
+        genMs: session.roundGenMs,
+        input: session.roundInput,
+        output: session.roundOutput,
+        cacheRead: session.roundCache,
+        cost: session.price ? session.roundCost : undefined,
+        contextUsed: session.state.context?.used,
+        contextWindow: session.state.context?.window
+      }
       this.finishRound(session)
+      this.closeTraceRound(session, Date.now() - traceStartedAt, roundStats)
       this.releaseExtraAgents()
       this.releaseExecution(session)
     }
@@ -975,6 +1089,14 @@ export class AgentService {
       }
       const id = randomUUID()
       session.pendingQuestion = { id, resolve }
+      this.recordTrace(session.state.id, {
+        type: 'question',
+        at: Date.now(),
+        round: session.round + 1,
+        id,
+        question,
+        options: [...options]
+      })
       session.state.question = {
         id,
         question,
@@ -1020,6 +1142,59 @@ export class AgentService {
   /** transcript 根目录（userData/agent-transcripts） */
   private transcriptRoot(): string {
     return transcriptDir(app.getPath('userData'))
+  }
+
+  /** 全量轨迹目录（userData/agent-traces；保留最近 50 个任务） */
+  private traceRoot(): string {
+    return traceDir(app.getPath('userData'))
+  }
+
+  /** 追加一条全量轨迹记录（失败只告警，不影响任务） */
+  private recordTrace(taskId: string, record: AgentTraceRecord): void {
+    try {
+      appendTrace(this.traceRoot(), taskId, record)
+    } catch (err) {
+      console.warn('[agent] 轨迹写入失败：', (err as Error).message)
+    }
+  }
+
+  /** 写本轮结束（round_end）；任务进入终态时再追加 task_summary */
+  private closeTraceRound(
+    session: Session,
+    durationMs: number,
+    stats?: {
+      calls: number
+      genMs: number
+      input: number
+      output: number
+      cacheRead: number
+      cost?: number
+      contextUsed?: number
+      contextWindow?: number
+    }
+  ): void {
+    const id = session.state.id
+    if (!hasTrace(this.traceRoot(), id)) return
+    this.recordTrace(id, {
+      type: 'round_end',
+      at: Date.now(),
+      round: session.round + 1,
+      turn: session.turn,
+      status: session.state.status,
+      durationMs: Math.max(0, durationMs),
+      error: session.state.error,
+      ...(stats ?? {})
+    })
+    const status = session.state.status
+    if (status === 'done' || status === 'failed' || status === 'cancelled' || status === 'planned') {
+      const summary = buildTraceSummary(loadTrace(this.traceRoot(), id))
+      if (summary) this.recordTrace(id, summary)
+    }
+  }
+
+  /** 读取任务的全量轨迹（无记录返回 []） */
+  getTrace(id: string): AgentTraceRecord[] {
+    return loadTrace(this.traceRoot(), id)
   }
 
   /** 进入结束态：用户没在看这个任务时标未读完成（点开/回到面板即清除） */

@@ -26,3 +26,4 @@ export type {
   MemoryScope,
   MemoryType
 } from '../../agent/types'
+export type { AgentTraceRecord } from '../../agent/types'

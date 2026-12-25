@@ -34,7 +34,8 @@
     "dist:win": "npm run build && electron-builder --win",
     "dist:win-nsis": "npm run build && electron-builder --win nsis",
     "dist:win-portable": "npm run build && electron-builder --win portable",
-    "test:agent-memory": "esbuild electron/agent/memory.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-memory.test.mjs && node out/tests/agent-memory.test.mjs"
+    "test:agent-memory": "esbuild electron/agent/memory.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-memory.test.mjs && node out/tests/agent-memory.test.mjs",
+    "test:agent-trace": "esbuild electron/agent/trace.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-trace.test.mjs && esbuild src/work/task/trace-markdown.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-trace-markdown.test.mjs && node out/tests/agent-trace.test.mjs && node out/tests/work-trace-markdown.test.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "^1.4.0",

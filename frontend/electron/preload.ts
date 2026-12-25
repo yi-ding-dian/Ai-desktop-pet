@@ -22,6 +22,7 @@ import {
   type AgentState,
   type AgentTaskDraftPayload,
   type AgentTaskSummary,
+  type AgentTraceRecord,
   type AgentWorkspaceCheck,
   type BackendReadyPayload,
   type BackendSnapshot,
@@ -659,6 +660,17 @@ const api: PetBridgeApi = {
 
     listMemories(): Promise<AgentMemoryGroup[]> {
       return ipcRenderer.invoke(IPC_AGENT.LIST_MEMORIES)
+    },
+
+    getTrace(id: string): Promise<AgentTraceRecord[]> {
+      return ipcRenderer.invoke(IPC_AGENT.GET_TRACE, id)
+    },
+
+    saveTrace(payload: {
+      suggestedName: string
+      content: string
+    }): Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.SAVE_TRACE, payload)
     },
 
     select(id: string): Promise<{ ok: boolean; error?: string }> {

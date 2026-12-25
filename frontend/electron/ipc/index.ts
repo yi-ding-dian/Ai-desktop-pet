@@ -14,7 +14,7 @@ import {
   powerMonitor,
   shell
 } from 'electron'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
 import { IPC, IPC_AGENT, IPC_EVENTS, type PetWindowEdge, type WindowDebugState } from './channels'
@@ -631,6 +631,40 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC_AGENT.PREVIEW, (_event, filePath: string) => readImagePreview(filePath))
   ipcMain.handle(IPC_AGENT.GET_TASKS, () => agentService.listTasks())
   ipcMain.handle(IPC_AGENT.LIST_MEMORIES, () => agentService.listMemories())
+  ipcMain.handle(IPC_AGENT.GET_TRACE, (_event, id: unknown) =>
+    agentService.getTrace(typeof id === 'string' ? id : '')
+  )
+  // 轨迹导出：内容由渲染层生成（JSONL / Markdown），这里只负责系统保存对话框 + 写文件
+  ipcMain.handle(
+    IPC_AGENT.SAVE_TRACE,
+    async (
+      event,
+      raw: { suggestedName?: unknown; content?: unknown } | null
+    ): Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }> => {
+      const content = typeof raw?.content === 'string' ? raw.content : ''
+      if (!content) return { ok: false, error: '没有可导出的轨迹内容' }
+      const rawName = typeof raw?.suggestedName === 'string' ? raw.suggestedName.trim() : ''
+      const suggestedName = rawName && !rawName.includes('/') && !rawName.includes('\\')
+        ? rawName
+        : 'task-trace.jsonl'
+      const isMarkdown = suggestedName.toLowerCase().endsWith('.md')
+      const win = BrowserWindow.fromWebContents(event.sender) ?? ctx.window
+      const result = await dialog.showSaveDialog(win, {
+        title: '导出任务轨迹',
+        defaultPath: suggestedName,
+        filters: isMarkdown
+          ? [{ name: 'Markdown', extensions: ['md'] }]
+          : [{ name: 'JSON Lines', extensions: ['jsonl', 'json'] }]
+      })
+      if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+      try {
+        writeFileSync(result.filePath, content, 'utf8')
+        return { ok: true, path: result.filePath }
+      } catch (err) {
+        return { ok: false, error: `保存失败：${(err as Error).message}` }
+      }
+    }
+  )
   ipcMain.handle(IPC_AGENT.SELECT, (_event, id: string) => agentService.select(id))
   ipcMain.on(IPC_AGENT.PANEL_ACTIVE, (_event, active: unknown) => {
     agentService.setPanelActive(active === true)

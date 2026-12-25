@@ -14,17 +14,20 @@ import { formatClockTime } from '../../shared/time'
 import { handleMarkdownClick } from '../../shared/link'
 import { TASK_START_ID } from '../input/input-history'
 
-/** 消息底部：时间 · token · 复制（与对话模式一致，时间常显、按钮悬浮浮现） */
+/** 消息底部：时间 · token · 复制 · 轨迹（与对话模式一致，时间常显、按钮悬浮浮现） */
 function MessageMeta({
   at,
   outputTokens,
   copied,
-  onCopy
+  onCopy,
+  onTrace
 }: {
   at: number
   outputTokens?: number
   copied: boolean
   onCopy: () => void
+  /** 助手回复专用：查看本轮轨迹（2026-12-25） */
+  onTrace?: () => void
 }): ReactElement {
   return (
     <div className="work-meta task-meta">
@@ -38,6 +41,11 @@ function MessageMeta({
         <button type="button" className="work-action" title="复制" onClick={onCopy}>
           {copied ? '已复制' : '复制'}
         </button>
+        {onTrace ? (
+          <button type="button" className="work-action" title="查看本轮轨迹" onClick={onTrace}>
+            轨迹
+          </button>
+        ) : null}
       </span>
     </div>
   )
@@ -371,6 +379,8 @@ export interface AgentFlowProps {
   onLinkClick?: (event: ReactMouseEvent<HTMLDivElement>) => void
   onToggle: (step: AgentStep) => void
   onCopy: (id: string, text: string) => void
+  /** 查看本轮完整轨迹（助手回复底部「轨迹」按钮；参数为该轮最后一次模型调用的 turn） */
+  onTrace?: (turn: number) => void
   onCommandMenu: (command: string, x: number, y: number) => void
   onApprove: (allow: boolean) => void
 }
@@ -400,6 +410,7 @@ export default function AgentFlow({
   onLinkClick,
   onToggle,
   onCopy,
+  onTrace,
   onCommandMenu,
   onApprove
 }: AgentFlowProps): ReactElement {
@@ -513,6 +524,11 @@ export default function AgentFlow({
                 }
                 copied={copiedId === step.id}
                 onCopy={() => onCopy(step.id, step.detail ?? '')}
+                onTrace={
+                  onTrace && typeof step.turn === 'number'
+                    ? () => onTrace(step.turn as number)
+                    : undefined
+                }
               />
             </div>
           )

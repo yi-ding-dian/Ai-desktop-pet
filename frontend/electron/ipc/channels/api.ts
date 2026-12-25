@@ -12,6 +12,7 @@ import type {
   AgentState,
   AgentTaskDraftPayload,
   AgentTaskSummary,
+  AgentTraceRecord,
   AgentWorkspaceCheck
 } from './agent'
 import type {
@@ -401,6 +402,13 @@ export interface PetBridgeApi {
     onLlmStatus(cb: (status: AgentLlmStatus) => void): () => void
     /** 任务记忆列表（设置 → 记忆 页：全局 + 所有项目分组） */
     listMemories(): Promise<AgentMemoryGroup[]>
+    /** 任务全量轨迹（agent-traces/<id>.jsonl；无记录返回 []） */
+    getTrace(id: string): Promise<AgentTraceRecord[]>
+    /** 保存轨迹导出文件（弹系统保存对话框写入文本；内容由渲染层生成 JSONL/Markdown） */
+    saveTrace(payload: {
+      suggestedName: string
+      content: string
+    }): Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>
   }
   work: {
     /** 打开工作窗（单例；已存在则 show + focus） */
