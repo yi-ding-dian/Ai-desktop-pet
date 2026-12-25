@@ -4,6 +4,7 @@
  */
 import type { ReactElement } from 'react'
 import type { AgentLlmStatus } from '../../../../electron/ipc/channels'
+import { getPetBridge } from '../../../shared/pet-bridge'
 import { formatCost, formatWorkspacePath } from '../../shared/format-value'
 import type { ThinkingNotice } from './useTaskStatus'
 
@@ -55,9 +56,21 @@ export default function TaskStatusBar({
   return (
     <div className="task-head-meta">
       {workspace ? (
-        <span className="task-workspace" title={workspace}>
+        <button
+          type="button"
+          className="task-workspace"
+          title={`${workspace}\n点击用默认程序打开`}
+          onClick={() => {
+            // 2026-12-25：点击工作区路径用系统默认程序（文件管理器）打开该文件夹
+            try {
+              void getPetBridge().system.openPath(workspace).catch(() => undefined)
+            } catch {
+              /* 旧 preload / bridge 缺失：忽略 */
+            }
+          }}
+        >
           {formatWorkspacePath(workspace)}
-        </span>
+        </button>
       ) : null}
       {llmStatus?.showModel && activeModel ? (
         <div className="task-thinking" ref={thinkingRef}>

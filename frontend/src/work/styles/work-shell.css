@@ -334,11 +334,15 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  /* 2026-12-25：窗口变窄时允许换行（meta 组自动折到下一行），避免单行挤压重叠 */
+  flex-wrap: wrap;
+  row-gap: 6px;
   gap: 12px;
   padding: 16px 24px 10px;
 }
 
 .task-head-main {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -356,10 +360,13 @@ body,
 /* 任务头部中间：模型 / 工作目录 / 本次费用 / 余额（2026-10-25） */
 
 .task-head-meta {
-  flex: 1 1 auto;
+  /* 2026-12-25：允许内部换行；基础宽度不够时整组折到第二行，再窄时逐项隐去 */
+  flex: 1 1 220px;
   min-width: 0;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  row-gap: 4px;
   gap: 12px;
   color: var(--ui-fg-faint);
   font-size: 11.5px;
@@ -493,6 +500,46 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* 2026-12-25：改为可点击按钮（用默认程序打开文件夹）：去掉按钮默认外观 */
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-workspace:hover {
+  color: var(--ui-fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 2026-12-25：顶栏窄窗分级收起（状态/模式/新任务永不被压） */
+@media (max-width: 860px) {
+  .task-head .task-cost {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .task-head .task-balance {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .task-head .task-thinking-level,
+  .task-head .task-thinking-caret {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .task-head .task-workspace {
+    display: none;
+  }
 }
 
 .task-balance {
