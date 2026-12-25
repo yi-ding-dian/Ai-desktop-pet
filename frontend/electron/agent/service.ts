@@ -320,6 +320,9 @@ export class AgentService {
     const mode = normalizeMode(payload?.mode)
     const session: Session = createSession(id, task, workspace, now, mode)
     session.attachmentPaths.push(...attachments.map((item) => item.path))
+    // 首轮附件元数据（2026-12-25）：展示用（任务开始区缩略图/文件名；重启后恢复）
+    session.attachments = attachments.map((item) => ({ ...item }))
+    if (session.attachments.length > 0) session.state.attachments = session.attachments
     session.roundStartedAt = now
     session.roundCalls = 0
     session.roundInput = 0
@@ -402,6 +405,10 @@ export class AgentService {
       id: `round-${session.round}`,
       kind: 'round',
       title: trimmed,
+      // 这一轮追问的附件（2026-12-25；steps 落盘，重启后可回看）
+      ...(attachments.length > 0
+        ? { attachments: attachments.map((item) => ({ ...item })) }
+        : {}),
       status: 'done',
       startedAt: Date.now(),
       endedAt: Date.now()
@@ -1520,6 +1527,7 @@ export class AgentService {
             usage: session.state.usage,
             sources: session.state.sources,
             attachmentPaths: session.attachmentPaths,
+            ...(session.attachments.length > 0 ? { attachments: session.attachments } : {}),
             summary: session.state.summary,
             error: session.state.error
           })

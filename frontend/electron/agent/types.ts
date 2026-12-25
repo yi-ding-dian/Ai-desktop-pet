@@ -88,6 +88,8 @@ export interface AgentStep {
   tokens?: { input: number; output: number }
   /** 面板主文案，如「修改 src/auth.ts」 */
   title: string
+  /** kind='round' 时：这一轮追问带的附件（2026-12-25；重启恢复后仍可展示） */
+  attachments?: AgentAttachment[]
   /** 次要信息（参数摘要 / 结果首行 / 错误原因） */
   detail?: string
   status: AgentStepStatus
@@ -205,6 +207,8 @@ export interface AgentState {
   question?: AgentQuestionRequest
   /** 任务结束时的模型总结 */
   summary?: string
+  /** 首轮任务附件（2026-12-25；展示用：缩略图/文件名；旧记录可能缺省） */
+  attachments?: AgentAttachment[]
   /** 失败原因（已脱敏） */
   error?: string
 }

@@ -106,6 +106,37 @@ function main(): void {
     assert.equal(session.hasTranscript, false)
   })
 
+  check('恢复：旧记录按 attachmentPaths 推导首轮附件展示（2026-12-25）', () => {
+    const session = restoreSession({
+      ...record('done'),
+      attachmentPaths: ['/tmp/shot.png', '/tmp/doc.pdf']
+    })
+    assert.deepEqual(session.attachments, [
+      { path: '/tmp/shot.png', name: 'shot.png', kind: 'image' },
+      { path: '/tmp/doc.pdf', name: 'doc.pdf', kind: 'other' }
+    ])
+    assert.deepEqual(session.state.attachments, session.attachments)
+  })
+
+  check('恢复：新记录的 attachments 元数据原样恢复', () => {
+    const attachments = [
+      { path: '/tmp/shot.png', name: 'shot.png', kind: 'image' as const, ref: '图片1' }
+    ]
+    const session = restoreSession({
+      ...record('done'),
+      attachmentPaths: ['/tmp/shot.png'],
+      attachments
+    })
+    assert.deepEqual(session.state.attachments, attachments)
+    assert.deepEqual(session.attachments, attachments)
+  })
+
+  check('新建会话：无附件时 state.attachments 缺省', () => {
+    const session = createSession('t3', '任务', '/tmp/ws', 100)
+    assert.equal(session.state.attachments, undefined)
+    assert.deepEqual(session.attachments, [])
+  })
+
   console.log('session.test 全部通过')
 }
 

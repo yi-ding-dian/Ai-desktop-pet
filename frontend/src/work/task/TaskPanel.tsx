@@ -526,6 +526,7 @@ export default function TaskPanel({
               <AgentFlow
                 task={state?.task}
                 workspace={state?.workspace}
+                attachments={state?.attachments}
                 flow={flow}
                 todos={state?.todos ?? []}
                 now={now}

@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import type {
+  AgentAttachment,
   AgentSourceItem,
   AgentStatus,
   AgentStep,
@@ -45,6 +46,8 @@ export interface PersistedSession {
   sources?: AgentSourceItem[]
   /** 用户附带过的文件原路径（重启后 read_file 仍需放行） */
   attachmentPaths?: string[]
+  /** 首轮任务附件元数据（2026-12-25；展示用，旧记录没有时按 attachmentPaths 兜底） */
+  attachments?: AgentAttachment[]
   summary?: string
   error?: string
 }

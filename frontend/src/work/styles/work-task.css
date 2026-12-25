@@ -658,10 +658,6 @@
   animation: task-locate-flash 1.3s ease;
 }
 
-.task-start-line.task-locate-flash {
-  border-radius: 8px;
-}
-
 @keyframes task-locate-flash {
   0%,
   100% {
@@ -819,7 +815,17 @@
   font: inherit;
   font-size: 14px;
   line-height: 1.7;
-  resize: vertical;
+  /* 2026-12-25：去掉右下角 resize 手柄（卡片整体才是输入框的视觉边界） */
+  resize: none;
+  outline: none;
+}
+
+/* 输入焦点由整张卡片（.task-hero-card:focus-within）统一高亮；
+ * 屏蔽全局 .pui-app :focus-visible 的 outline，否则卡片里会再套一圈矩形边框显得割裂 */
+.pui-app .task-hero-card textarea:focus-visible,
+.pui-app .task-hero-card input:focus-visible,
+.pui-window .task-hero-card textarea:focus-visible,
+.pui-window .task-hero-card input:focus-visible {
   outline: none;
 }
 
@@ -957,32 +963,7 @@
   gap: 14px;
 }
 
-/* 任务开头：任务名 + 工作区 */
-
-.task-start-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px dashed var(--ui-border-soft);
-  color: var(--ui-fg);
-  font-size: 13px;
-}
-
-.task-start-mark {
-  flex: none;
-  color: var(--ui-accent);
-}
-
-.task-start-ws {
-  margin-left: auto;
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ui-fg-faint);
-  font-size: 11px;
-}
+/* 任务开头（首轮任务）与追问轮统一为用户消息气泡，不再使用单独的 .task-start-line */
 
 /* 消息 */
 
@@ -2013,4 +1994,163 @@
 
 .trace-item.trace-compact .trace-item-title {
   color: var(--ui-warm);
+}
+
+/* ---------------------------------------------------------------- 任务附件只读展示（2026-12-25） */
+
+.task-attach-readonly {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 4px 18px;
+}
+
+.task-msg-user .task-attach-readonly {
+  margin: 0 0 4px 0;
+  justify-content: flex-end;
+}
+
+.task-attach-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  box-sizing: border-box;
+  padding: 3px 7px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 7px;
+  background: var(--ui-panel-faint);
+  color: var(--ui-fg-dim);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+button.task-attach-item {
+  font: inherit;
+  cursor: zoom-in;
+}
+
+button.task-attach-item:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-fg);
+}
+
+.task-attach-item.task-attach-missing {
+  cursor: default;
+}
+
+.task-attach-thumb {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  object-fit: cover;
+  border-radius: 5px;
+}
+
+.task-attach-icon {
+  flex: none;
+  font-size: 13px;
+}
+
+.task-attach-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-attach-missing-text {
+  flex: none;
+  color: var(--ui-danger);
+}
+
+.task-attach-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.66);
+  cursor: zoom-out;
+}
+
+.task-attach-lightbox img {
+  max-width: 92vw;
+  max-height: 90vh;
+  border-radius: 8px;
+  box-shadow: 0 12px 44px rgba(0, 0, 0, 0.45);
+}
+
+/* ---------------------------------------------------------------- 步骤流自动折叠（2026-12-25） */
+
+.task-flow-mode {
+  display: flex;
+  justify-content: flex-end;
+  margin: -6px 0 -4px;
+}
+
+.task-flow-mode-btn {
+  padding: 2px 9px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-fg-faint);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.task-flow-mode-btn:hover {
+  color: var(--ui-fg);
+  border-color: var(--ui-accent);
+}
+
+.task-step-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-step-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 8px;
+  background: var(--ui-panel-faint);
+  color: var(--ui-fg-dim);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-step-group-head:hover {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}
+
+.task-step-group-caret {
+  flex: none;
+  color: var(--ui-fg-faint);
+}
+
+.task-step-group-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-step-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 2px;
 }

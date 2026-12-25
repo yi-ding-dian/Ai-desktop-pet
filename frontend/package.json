@@ -16,6 +16,7 @@
     "test:teaching-geometry": "esbuild electron/teaching/geometry.test.ts --bundle --platform=node --format=esm --outfile=out/tests/teaching-geometry.test.mjs && node out/tests/teaching-geometry.test.mjs",
     "test:frameless-geometry": "esbuild electron/window/frameless-geometry.test.ts --bundle --platform=node --format=esm --outfile=out/tests/frameless-geometry.test.mjs && node out/tests/frameless-geometry.test.mjs",
     "test:work-navigator": "esbuild src/work/navigator.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-navigator.test.mjs && node out/tests/work-navigator.test.mjs",
+    "test:work-task-flow": "esbuild src/work/task/agent-flow/flow-segments.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-task-flow.test.mjs && node out/tests/work-task-flow.test.mjs",
     "test:work-store": "esbuild src/work/store.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-store.test.mjs && node out/tests/work-store.test.mjs",
     "test:work-history": "esbuild src/work/task/input/input-history.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-task-history.test.mjs && esbuild src/work/input/chat-history.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-chat-history.test.mjs && node out/tests/work-task-history.test.mjs && node out/tests/work-chat-history.test.mjs",
     "test:work-time": "esbuild src/work/shared/time.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-time.test.mjs && node out/tests/work-time.test.mjs",

@@ -2,6 +2,7 @@
 import type { Agent } from '@earendil-works/pi-agent-core'
 import type { TokenPrice } from './pricing'
 import type {
+  AgentAttachment,
   AgentQuestionRequest,
   AgentState,
   AgentStep,
@@ -76,6 +77,8 @@ export interface Session {
   turnTokens: Map<number, { input: number; output: number }>
   /** 用户附上的文件原路径（read_file 只读放行） */
   attachmentPaths: string[]
+  /** 首轮任务附件元数据（2026-12-25；展示用） */
+  attachments: AgentAttachment[]
   /** 当前模型单价（null = 未知模型，不做费用估算） */
   price: TokenPrice | null
   /** 本轮已估算费用（人民币元） */
@@ -127,6 +130,19 @@ export function emptyState(): AgentState {
     resumable: false,
     sources: []
   }
+}
+
+/** 从旧记录的文件路径推断附件元数据（只需展示文件名/是否图片；ref 丢失） */
+function legacyAttachmentsFromPaths(paths: string[]): AgentAttachment[] {
+  const imageExts = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
+  return paths
+    .filter((path) => typeof path === 'string' && path.length > 0)
+    .map((path) => {
+      const name = path.split(/[\\/]/).pop() || path
+      const dot = name.lastIndexOf('.')
+      const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : ''
+      return { path, name, kind: imageExts.has(ext) ? 'image' : 'other' } as AgentAttachment
+    })
 }
 
 /** 把持久化/旧渲染侧传来的模式归一化（未知值回退标准）。 */
@@ -192,6 +208,7 @@ export function createSession(
     turn: 0,
     turnTokens: new Map(),
     attachmentPaths: [],
+    attachments: [],
     price: null,
     roundCost: 0,
     roundStartedAt: now,
@@ -238,6 +255,8 @@ export function restoreSession(record: {
   summary?: string
   error?: string
   attachmentPaths?: string[]
+  /** 首轮附件元数据（2026-12-25；旧记录没有时按 attachmentPaths 兜底） */
+  attachments?: AgentAttachment[]
 }): Session {
   const mode = normalizeMode(record.mode)
   const interrupted =
@@ -256,6 +275,13 @@ export function restoreSession(record: {
     if (match) restoredRound = Math.max(restoredRound, Number(match[1]))
     if (typeof step.turn === 'number') restoredTurn = Math.max(restoredTurn, step.turn)
   }
+  // 首轮附件元数据（2026-12-25）：新记录直接带；旧记录没有则用 attachmentPaths 兜底展示
+  const restoredAttachments: AgentAttachment[] =
+    Array.isArray(record.attachments) && record.attachments.length > 0
+      ? record.attachments.map((item) => ({ ...item }))
+      : legacyAttachmentsFromPaths(
+          Array.isArray(record.attachmentPaths) ? record.attachmentPaths : []
+        )
   return {
     state: {
       id: record.id,
@@ -273,6 +299,7 @@ export function restoreSession(record: {
       usage: { ...zeroUsage(), ...(record.usage ?? {}) },
       resumable: false,
       sources: Array.isArray(record.sources) ? record.sources : [],
+      ...(restoredAttachments.length > 0 ? { attachments: restoredAttachments } : {}),
       summary: record.summary,
       error: interrupted
         ? record.status === 'queued'
@@ -288,6 +315,7 @@ export function restoreSession(record: {
     turn: restoredTurn,
     turnTokens: new Map(),
     attachmentPaths: Array.isArray(record.attachmentPaths) ? [...record.attachmentPaths] : [],
+    attachments: restoredAttachments,
     price: null,
     roundCost: 0,
     roundStartedAt: 0,

@@ -2,17 +2,30 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type ReactElement
 } from 'react'
 import { copyCodeFromClick, renderMarkdownWithCitations } from '../../../board/markdown'
-import type { AgentState, AgentStep, AgentTodoItem } from '../../../../electron/ipc/channels'
+import type {
+  AgentAttachment,
+  AgentState,
+  AgentStep,
+  AgentTodoItem
+} from '../../../../electron/ipc/channels'
 import { formatCost, formatTokens } from '../../shared/format-value'
 import { formatClockTime } from '../../shared/time'
 import { handleMarkdownClick } from '../../shared/link'
 import { TASK_START_ID } from '../input/input-history'
+import TaskAttachments from './TaskAttachments'
+import {
+  buildFlowSegments,
+  FOLDABLE_STEP_KINDS,
+  lastTurnOf,
+  summarizeFlowGroup
+} from './flow-segments'
 
 /** 消息底部：时间 · token · 复制 · 轨迹（与对话模式一致，时间常显、按钮悬浮浮现） */
 function MessageMeta({
@@ -354,6 +367,8 @@ function QuestionCard({
 export interface AgentFlowProps {
   task?: string
   workspace?: string
+  /** 首轮任务附件（2026-12-25；任务开始区只读展示：图片缩略图/文件名） */
+  attachments?: AgentAttachment[]
   flow: AgentStep[]
   todos: AgentTodoItem[]
   now: number
@@ -388,6 +403,7 @@ export interface AgentFlowProps {
 export default function AgentFlow({
   task,
   workspace,
+  attachments,
   flow,
   todos,
   now,
@@ -429,122 +445,217 @@ export default function AgentFlow({
       (step) => step.kind === 'text' && (step.detail ?? '').trim() === summaryText
     )
 
+  // 步骤流自动折叠（2026-12-25）：精简模式默认开（记住到 localStorage）；旧过程自动收成摘要组，
+  // 用户可手动展开组，或切到「过程：完整」看全部步骤。
+  const [stepsDetail, setStepsDetail] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('pet.work.taskStepsDetail') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    // 切换任务时收起手动展开的折叠组
+    setExpandedGroups({})
+  }, [startedAt, task])
+  const isActive =
+    status === 'running' || status === 'waiting' || status === 'preparing' || status === 'queued'
+  const activeTurn = useMemo(() => (isActive ? lastTurnOf(flow) : null), [flow, isActive])
+  const segments = useMemo(
+    () => buildFlowSegments(flow, { detail: stepsDetail, active: isActive, activeTurn }),
+    [flow, stepsDetail, isActive, activeTurn]
+  )
+  const hasFoldableProcess = useMemo(
+    () => flow.some((step) => FOLDABLE_STEP_KINDS.has(step.kind)),
+    [flow]
+  )
+  const toggleStepsDetail = (): void => {
+    setStepsDetail((previous) => {
+      const next = !previous
+      try {
+        localStorage.setItem('pet.work.taskStepsDetail', next ? '1' : '0')
+      } catch {
+        /* 存储不可用：仅本次生效 */
+      }
+      return next
+    })
+  }
+
+  /** 渲染单个步骤（折叠组内外共用；2026-12-25 从 flow.map 抽出） */
+  const renderStep = (step: AgentStep): ReactElement | null => {
+    if (step.kind === 'round') {
+      return (
+        <div
+          className={`task-msg task-msg-user${flashId === step.id ? ' task-locate-flash' : ''}`}
+          data-step-id={step.id}
+          data-copy-text={step.title}
+          key={step.id}
+        >
+          {step.attachments && step.attachments.length > 0 ? (
+            <TaskAttachments files={step.attachments} />
+          ) : null}
+          <div className="task-bubble">{step.title}</div>
+          <MessageMeta
+            at={step.startedAt}
+            copied={copiedId === step.id}
+            onCopy={() => onCopy(step.id, step.title)}
+          />
+        </div>
+      )
+    }
+    if (step.kind === 'thinking') {
+      return (
+        <ThinkingBlock
+          key={step.id}
+          step={step}
+          now={now}
+          open={expanded[step.id] ?? step.status === 'running'}
+          onToggle={() => onToggle(step)}
+        />
+      )
+    }
+    if (step.kind === 'tool') {
+      return (
+        <ToolRow
+          key={step.id}
+          step={step}
+          now={now}
+          open={expanded[step.id] ?? false}
+          onToggle={() => onToggle(step)}
+          onCommandMenu={onCommandMenu}
+        />
+      )
+    }
+    if (step.kind === 'stats') {
+      return <RoundStats key={step.id} step={step} showCost={showCost} />
+    }
+    if (step.kind === 'notice') {
+      return (
+        <div className="task-notice" key={step.id}>
+          <span className="task-notice-icon" aria-hidden="true">
+            ✦
+          </span>
+          <span className="task-notice-title">{step.title}</span>
+          {step.detail ? <span className="task-notice-detail">{step.detail}</span> : null}
+        </div>
+      )
+    }
+    if (step.kind === 'text') {
+      return (
+        <div
+          className="task-msg task-msg-assistant"
+          key={step.id}
+          data-copy-text={step.detail ?? ''}
+        >
+          {step.detail ? (
+            <div
+              className="md-body work-markdown task-md"
+              onClick={handleMdClick}
+              dangerouslySetInnerHTML={{
+                __html: renderMarkdownWithCitations(step.detail)
+              }}
+            />
+          ) : null}
+          {step.status === 'running' ? (
+            <div className="task-streaming">
+              <span className="task-spinner" aria-hidden="true" />
+              <span>生成中…</span>
+            </div>
+          ) : null}
+          <MessageMeta
+            at={step.startedAt}
+            outputTokens={
+              step.tokens
+                ? step.tokens.output
+                : step.status === 'running'
+                  ? undefined
+                  : -1
+            }
+            copied={copiedId === step.id}
+            onCopy={() => onCopy(step.id, step.detail ?? '')}
+            onTrace={
+              onTrace && typeof step.turn === 'number'
+                ? () => onTrace(step.turn as number)
+                : undefined
+            }
+          />
+        </div>
+      )
+    }
+    return null
+  }
+
   return (
     <div className="task-flow">
       {task ? (
+        // 首轮任务与追问轮统一为用户消息气泡（右对齐；2026-12-25 用户反馈）
         <div
-          className={`task-start-line${flashId === TASK_START_ID ? ' task-locate-flash' : ''}`}
+          className={`task-msg task-msg-user${
+            flashId === TASK_START_ID ? ' task-locate-flash' : ''
+          }`}
           data-step-id={TASK_START_ID}
+          data-copy-text={task}
           title={workspace}
         >
-          <span className="task-start-mark" aria-hidden="true">
-            ✦
-          </span>
-          <span>{task}</span>
-          <span className="task-start-ws">{workspace}</span>
+          {attachments && attachments.length > 0 ? (
+            <TaskAttachments files={attachments} />
+          ) : null}
+          <div className="task-bubble">{task}</div>
+          {startedAt ? (
+            <MessageMeta
+              at={startedAt}
+              copied={copiedId === TASK_START_ID}
+              onCopy={() => onCopy(TASK_START_ID, task)}
+            />
+          ) : null}
         </div>
       ) : null}
 
       {todos.length > 0 ? <TodoList items={todos} /> : null}
 
-      {flow.map((step) => {
-        if (step.kind === 'round') {
-          return (
-            <div
-              className={`task-msg task-msg-user${flashId === step.id ? ' task-locate-flash' : ''}`}
-              data-step-id={step.id}
-              data-copy-text={step.title}
-              key={step.id}
+      {hasFoldableProcess ? (
+        <div className="task-flow-mode">
+          <button
+            type="button"
+            className="task-flow-mode-btn"
+            title={
+              stepsDetail
+                ? '当前显示完整过程；点击切回精简（旧步骤自动折叠，可展开分组）'
+                : '当前精简显示：只展开当前轮，旧过程自动折叠；点击显示完整过程'
+            }
+            onClick={toggleStepsDetail}
+          >
+            过程：{stepsDetail ? '完整' : '精简'}
+          </button>
+        </div>
+      ) : null}
+
+      {segments.map((segment) => {
+        if (segment.type === 'step') return renderStep(segment.step)
+        const open = expandedGroups[segment.key] === true
+        return (
+          <div className="task-step-group" key={segment.key}>
+            <button
+              type="button"
+              className="task-step-group-head"
+              aria-expanded={open}
+              onClick={() =>
+                setExpandedGroups((current) => ({ ...current, [segment.key]: !open }))
+              }
             >
-              <div className="task-bubble">{step.title}</div>
-              <MessageMeta
-                at={step.startedAt}
-                copied={copiedId === step.id}
-                onCopy={() => onCopy(step.id, step.title)}
-              />
-            </div>
-          )
-        }
-        if (step.kind === 'thinking') {
-          return (
-            <ThinkingBlock
-              key={step.id}
-              step={step}
-              now={now}
-              open={expanded[step.id] ?? step.status === 'running'}
-              onToggle={() => onToggle(step)}
-            />
-          )
-        }
-        if (step.kind === 'tool') {
-          return (
-            <ToolRow
-              key={step.id}
-              step={step}
-              now={now}
-              open={expanded[step.id] ?? false}
-              onToggle={() => onToggle(step)}
-              onCommandMenu={onCommandMenu}
-            />
-          )
-        }
-        if (step.kind === 'stats') {
-          return <RoundStats key={step.id} step={step} showCost={showCost} />
-        }
-        if (step.kind === 'notice') {
-          return (
-            <div className="task-notice" key={step.id}>
-              <span className="task-notice-icon" aria-hidden="true">
-                ✦
+              <span className="task-step-group-caret" aria-hidden="true">
+                {open ? '▾' : '▸'}
               </span>
-              <span className="task-notice-title">{step.title}</span>
-              {step.detail ? <span className="task-notice-detail">{step.detail}</span> : null}
-            </div>
-          )
-        }
-        if (step.kind === 'text') {
-          return (
-            <div
-              className="task-msg task-msg-assistant"
-              key={step.id}
-              data-copy-text={step.detail ?? ''}
-            >
-              {step.detail ? (
-                <div
-                  className="md-body work-markdown task-md"
-                  onClick={handleMdClick}
-                  dangerouslySetInnerHTML={{
-                    __html: renderMarkdownWithCitations(step.detail)
-                  }}
-                />
-              ) : null}
-              {step.status === 'running' ? (
-                <div className="task-streaming">
-                  <span className="task-spinner" aria-hidden="true" />
-                  <span>生成中…</span>
-                </div>
-              ) : null}
-              <MessageMeta
-                at={step.startedAt}
-                outputTokens={
-                  step.tokens
-                    ? step.tokens.output
-                    : step.status === 'running'
-                      ? undefined
-                      : -1
-                }
-                copied={copiedId === step.id}
-                onCopy={() => onCopy(step.id, step.detail ?? '')}
-                onTrace={
-                  onTrace && typeof step.turn === 'number'
-                    ? () => onTrace(step.turn as number)
-                    : undefined
-                }
-              />
-            </div>
-          )
-        }
-        return null
+              <span className="task-step-group-label">{summarizeFlowGroup(segment.steps)}</span>
+            </button>
+            {open ? (
+              <div className="task-step-group-body">
+                {segment.steps.map((step) => renderStep(step))}
+              </div>
+            ) : null}
+          </div>
+        )
       })}
 
       {approval ? (
