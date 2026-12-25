@@ -322,7 +322,6 @@ export default function WorkApp(): ReactElement {
   }, [userMessages])
   const streaming = state.streamingId !== null
   const activeConversation = conversations.find((item) => item.id === activeConversationId)
-  const activeTitle = activeConversation?.title ?? '新对话'
   const draftConversation = activeConversation === undefined
 
   // 订阅镜像 + 就绪握手 + 首次历史回填
@@ -372,18 +371,24 @@ export default function WorkApp(): ReactElement {
         saved = null
       }
       const inList = saved !== null && (items?.some((item) => item.id === saved) ?? false)
-      // 启动默认打开「宠物会话」（2026-10-27）：宠物窗固定复用 pet-primary，
-      // 普通对话是用户手动新建/切换才进入，不再让上次的临时会话抢默认入口。
+      // 进入会话默认打开「最近会话」（2026-12-25）：排除宠物会话后取 updatedAt 最新的一条；
+      // 没有普通会话时依次回退上次会话 / 宠物会话 / 新建草稿（宠物会话不再抢默认入口）。
+      const latest = (items ?? [])
+        .filter((item) => item.kind !== 'pet')
+        .reduce<WorkConversationSummary | null>((best, item) => {
+          if (best === null) return item
+          return (item.updatedAt || item.createdAt) > (best.updatedAt || best.createdAt)
+            ? item
+            : best
+        }, null)
       const petSession = items?.find((item) => item.kind === 'pet')
-      const fallbackId = petSession?.id ?? items?.[0]?.id ?? null
       const id =
+        latest?.id ??
+        (inList ? (saved as string) : null) ??
         petSession?.id ??
-        (inList
-          ? (saved as string)
-          : (fallbackId ??
-            (items === null ? saved : null) ??
-            globalThis.crypto?.randomUUID?.() ??
-            `c_${Date.now().toString(36)}`))
+        (items === null ? saved : null) ??
+        globalThis.crypto?.randomUUID?.() ??
+        `c_${Date.now().toString(36)}`
       activateConversation(id)
       dispatch({ type: 'reset' })
       await requestHistory(id)
@@ -546,23 +551,6 @@ export default function WorkApp(): ReactElement {
             onDeleteMany={(ids) => void deleteConversations(ids)}
           />
           <div className="conv-main">
-            <header className="task-head task-head-slim">
-              <div className="task-head-main">
-                <span className="conv-title" title={activeTitle}>
-                  {activeTitle}
-                </span>
-                {streaming ? (
-                  <span className="conv-streaming">回复中…</span>
-                ) : streamingIds.size > 0 ? (
-                  <span className="conv-streaming">{streamingIds.size} 个对话回复中…</span>
-                ) : null}
-              </div>
-              <div className="task-head-actions">
-                <button type="button" className="task-btn" onClick={newConversation}>
-                  新对话
-                </button>
-              </div>
-            </header>
             <div className="work-body">
               <div className="work-scroll pui-scroll" ref={scrollRef} onScroll={handleScroll}>
                 <MessageList

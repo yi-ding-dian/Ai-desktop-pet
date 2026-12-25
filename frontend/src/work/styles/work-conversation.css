@@ -14,22 +14,6 @@
   flex-direction: column;
 }
 
-.conv-title {
-  overflow: hidden;
-  max-width: 60%;
-  color: var(--ui-fg);
-  font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.conv-streaming {
-  flex: none;
-  color: var(--ui-fg-faint);
-  font-size: 11px;
-}
-
 .conv-item-actions {
   display: none;
   flex: none;
@@ -90,19 +74,6 @@
   color: var(--ui-accent);
   font-size: 10px;
   line-height: 1.6;
-}
-
-/* 对话标题栏：标题可占满剩余宽度（之前 max-width:60% 在内容自适应容器里会被压成“宠…”） */
-
-.conv-main .task-head-main {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.conv-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
 }
 
 /* ---------------------------------------------------------------- 会话/任务「管理」模式（2026-10-26）
