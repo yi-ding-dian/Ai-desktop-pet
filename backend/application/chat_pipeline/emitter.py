@@ -23,6 +23,19 @@ async def send_notice(
         logger.debug("notice 发送失败（忽略）：code={}", code)
 
 
+async def send_tool_step(
+    sink: ReplySink, message_id: str, step: dict[str, Any]
+) -> None:
+    """推一条工具步骤事件（2026-12-25）；旧 sink / 测试替身没有 tool_step 时静默跳过。"""
+    fn = getattr(sink, "tool_step", None)
+    if fn is None:
+        return
+    try:
+        await fn(message_id, step)
+    except Exception:  # 步骤是旁路信息，失败不应影响本轮
+        logger.debug("tool_step 发送失败（忽略）：name={}", step.get("name"))
+
+
 async def emit_parts(
     sink: ReplySink,
     message_id: str,

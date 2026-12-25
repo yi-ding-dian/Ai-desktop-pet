@@ -409,6 +409,20 @@ export interface ReplyEndData {
   message_id: string
   full_text: string
   interrupted?: boolean | null
+  /** 本轮统计（2026-12-25；对话模式：calls/durationMs/genMs/input/output/cacheRead/cost/contextUsed/contextWindow） */
+  stats?: Record<string, unknown> | null
+  session_id?: string
+}
+
+/** 对话过程里的工具步骤（2026-12-25；先 running 后 done/failed，同 id 覆盖） */
+export interface ToolStepData {
+  message_id?: string
+  id: string
+  name: string
+  title: string
+  status: 'running' | 'done' | 'failed' | string
+  duration_ms?: number | null
+  detail?: string | null
   session_id?: string
 }
 
@@ -590,6 +604,8 @@ export interface ServerEventMap {
   /** 二进制音频帧（§3.5）：载荷为 {header, payload}（WsClient 二进制派发），信封模型仅为占位 */
   audio: AudioFramePacket
   reply_end: ReplyEndData
+  /** 工具步骤（2026-12-25）：对话过程里的工具执行进度（工作窗对话模式实时展示） */
+  tool_step: ToolStepData
   /** 工具调用（§4.7 工具机制）：reply_end 之后推送，前端按 name 执行（如 open_settings 开设置窗） */
   tool_call: ToolCallData
   proactive: ProactiveData

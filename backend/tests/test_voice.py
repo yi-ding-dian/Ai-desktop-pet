@@ -46,7 +46,12 @@ class RecordingSink:
         )
 
     async def reply_end(
-        self, message_id: str, full_text: str, *, interrupted: bool = False
+        self,
+        message_id: str,
+        full_text: str,
+        *,
+        interrupted: bool = False,
+        stats: dict[str, Any] | None = None,
     ) -> None:
         self.timeline.append(
             ("event", ("reply_end", {"message_id": message_id, "full_text": full_text,

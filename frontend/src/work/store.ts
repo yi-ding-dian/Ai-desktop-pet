@@ -7,7 +7,9 @@
 import type {
   WorkHistoryMessage,
   WorkMirrorEvent,
-  WorkSourceItem
+  WorkRoundStats,
+  WorkSourceItem,
+  WorkToolStep
 } from '../../electron/ipc/channels'
 
 export interface WorkMessage {
@@ -28,6 +30,10 @@ export interface WorkMessage {
   interrupted?: boolean
   /** 本轮联网搜索的结构化来源（悬浮卡片；历史回填没有） */
   sources?: WorkSourceItem[]
+  /** 本轮统计（2026-12-25；reply_end 携带；历史回填没有） */
+  stats?: WorkRoundStats
+  /** 本轮工具步骤（tool_step 事件累积；历史回填没有） */
+  steps?: WorkToolStep[]
 }
 
 export interface WorkNotice {
@@ -209,6 +215,16 @@ function applyMirror(state: WorkState, event: WorkMirrorEvent): WorkState {
             : undefined)
       }))
     }
+    case 'tool_step': {
+      const base = ensureAssistant(state, event.messageId)
+      return patchAssistant(base, event.messageId, (message) => {
+        const steps = message.steps ? [...message.steps] : []
+        const index = steps.findIndex((item) => item.id === event.step.id)
+        if (index >= 0) steps[index] = { ...steps[index], ...event.step }
+        else steps.push(event.step)
+        return { ...message, steps }
+      })
+    }
     case 'reply_end': {
       const base = ensureAssistant(state, event.messageId)
       const patched = patchAssistant(base, event.messageId, (message) => ({
@@ -216,6 +232,7 @@ function applyMirror(state: WorkState, event: WorkMirrorEvent): WorkState {
         text: event.fullText || message.text,
         status: 'done',
         interrupted: event.interrupted,
+        ...(event.stats ? { stats: event.stats } : {}),
         thinkingMs:
           message.thinkingMs ??
           (message.reasoning.length > 0

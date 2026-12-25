@@ -9,18 +9,24 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import datetime, timezone
 import uuid
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from loguru import logger
 
-from backend.application.chat_pipeline.emitter import emit_parts, send_notice
+from backend.application.chat_pipeline.emitter import emit_parts, send_notice, send_tool_step
 from backend.application.chat_pipeline.prompts import (
     TEACHING_HINT,
     PromptBuilder,
     insert_system_hints,
     is_speakable,
     stored_user_text,
+)
+from backend.application.chat_pipeline.pricing import (
+    context_window_for_model,
+    estimate_cost,
+    price_for_model,
 )
 from backend.application.chat_pipeline.stream import StreamRunner
 from backend.application.chat_pipeline.tools import (
@@ -44,7 +50,7 @@ from backend.modules.files import (
     estimate_messages_tokens,
     read_attachments,
 )
-from backend.modules.llm.provider import ChatMessage, LLMProvider
+from backend.modules.llm.provider import ChatMessage, LLMProvider, TokenUsage
 from backend.modules.tools import ToolRegistry, ToolSpec, match_forced_tool
 from backend.modules.voice.splitter import SentenceSplitter
 from backend.shared.errors import LlmError
@@ -84,6 +90,8 @@ class ChatPipeline:
     ) -> None:
         self._provider = provider
         self._tools = tools
+        # 2026-12-25：轮次统计的模型名/价格/上下文窗口来源（与提示词共用同一个活配置回调）
+        self._config = config
         # 提示词/记忆/限额的组装全部下沉到 PromptBuilder（每轮动态读取活配置）
         self._prompts = PromptBuilder(
             memories=memories,
@@ -109,6 +117,66 @@ class ChatPipeline:
         message_id = f"m_{uuid.uuid4().hex}"
         # 回复开始时间：助手消息落库时用它作 created_at，保证实时与历史回填的时间一致
         reply_created_at = int(time.time() * 1000)
+        # 本轮统计（2026-12-25）：模型调用次数 / 生成时长 / token / 缓存命中 / 费用 / 上下文
+        turn_started_mono = time.monotonic()
+        stats_calls = 0
+        stats_gen_ms = 0.0
+        stats_input = 0
+        stats_output = 0
+        stats_cache = 0
+        stats_cost = 0.0
+        stats_cost_known = False
+        stats_context_used = 0
+        stats_context_window = 0
+        stats_model = ""
+        stats_price = None
+        try:
+            if self._config is not None:
+                cfg = self._config()
+                stats_model = cfg.llm.model if cfg is not None else ""
+            stats_price = price_for_model(stats_model)
+            stats_context_window = context_window_for_model(stats_model)
+        except Exception:
+            stats_model = ""
+
+        def accumulate_usage(usage: TokenUsage | None, elapsed_ms: float) -> None:
+            nonlocal stats_calls, stats_gen_ms, stats_input, stats_output, stats_cache
+            nonlocal stats_cost, stats_cost_known, stats_context_used, stats_context_window
+            stats_calls += 1
+            stats_gen_ms += max(0.0, elapsed_ms)
+            if usage is None:
+                return
+            stats_input += usage.input
+            stats_output += usage.output
+            stats_cache += usage.cache_read
+            if stats_price is not None:
+                stats_cost += estimate_cost(
+                    stats_price,
+                    input=usage.input,
+                    cache_read=usage.cache_read,
+                    output=usage.output,
+                    at=datetime.now(timezone.utc),
+                )
+                stats_cost_known = True
+            stats_context_used = usage.prompt_tokens + usage.output
+
+        def build_stats() -> dict[str, Any] | None:
+            if stats_calls <= 0:
+                return None
+            result: dict[str, Any] = {
+                "calls": stats_calls,
+                "durationMs": int((time.monotonic() - turn_started_mono) * 1000),
+                "genMs": int(stats_gen_ms),
+                "input": stats_input,
+                "output": stats_output,
+                "cacheRead": stats_cache,
+                "contextUsed": stats_context_used,
+            }
+            if stats_context_window:
+                result["contextWindow"] = stats_context_window
+            if stats_cost_known:
+                result["cost"] = round(stats_cost, 6)
+            return result
         # 工作模式单轮选项（None = 旧行为：允许搜索、普通回复）
         search = True if options is None else options.search
         teaching = bool(options is not None and options.teaching)
@@ -118,6 +186,8 @@ class ChatPipeline:
         last_emotion: str | None = None  # 本轮最后出现的情绪（随 assistant 消息落库）
         reply_started = False
         llm_error: LlmError | None = None
+        #: 本轮（含工具回传后的第二轮续写）最后的上游 finish_reason（2026-12-25）
+        finish_reason: str = ""
         # 工具机制（§4.7）：本轮待派发的调用 [(tool_id, name, args)]；tool_acc 为分片归组
         tool_calls_to_emit: list[tuple[str, str, dict[str, Any]]] = []
         tool_acc: dict[int, dict[str, Any]] = {}
@@ -347,9 +417,12 @@ class ChatPipeline:
                     emit=emit_and_track,
                     reasoning=lambda text: sink.reasoning(message_id, text),
                 )
+                call_started = time.monotonic()
                 llm_error = await runner.consume_with_fallback(
                     messages, request_opts, use_tools=use_tools
                 )
+                finish_reason = runner.finish_reason
+                accumulate_usage(runner.usage, (time.monotonic() - call_started) * 1000)
                 if llm_error is not None:
                     # 失败已业务化、已脱敏；先把缓冲收尾，再统一走失败收尾（下方）
                     logger.warning(
@@ -369,8 +442,11 @@ class ChatPipeline:
                     "已强制 tool_choice={}，但模型仍未返回该工具调用", forced_tool
                 )
             # 执行方分流：backend 型工具在 reply_end 前执行，结果稍后以 notice 推送
+            async def on_tool_step(step: dict[str, Any]) -> None:
+                await send_tool_step(sink, message_id, step)
+
             frontend_calls, backend_results = await execute_tool_calls(
-                self._tools, tool_calls_to_emit, user_text
+                self._tools, tool_calls_to_emit, user_text, on_step=on_tool_step
             )
             if (frontend_calls or backend_results) and not clean_parts:
                 ack_text = compose_tool_ack(self._tools, frontend_calls, backend_results)
@@ -453,10 +529,16 @@ class ChatPipeline:
                 )
                 # 第二轮不带 tools。
                 follow_up_opts: dict[str, Any] = {}
+                follow_started = time.monotonic()
+                follow_usage: TokenUsage | None = None
                 try:
                     async for chunk in self._provider.stream_chat(
                         follow_up, **follow_up_opts
                     ):
+                        if chunk.finish_reason:
+                            finish_reason = chunk.finish_reason
+                        if chunk.usage is not None:
+                            follow_usage = chunk.usage
                         if chunk.reasoning:
                             await sink.reasoning(message_id, chunk.reasoning)
                         if not chunk.text:
@@ -468,6 +550,8 @@ class ChatPipeline:
                     logger.warning(
                         "搜索结果续写失败（{}）：{}", exc.code, exc.message
                     )
+                finally:
+                    accumulate_usage(follow_usage, (time.monotonic() - follow_started) * 1000)
 
             if not emotion_seen:
                 # 容忍模型不输出情绪标签：默认 neutral、不报错
@@ -493,7 +577,7 @@ class ChatPipeline:
                     saved_client_id=message_id,
                     created_at=reply_created_at,
                 )
-            await sink.reply_end(message_id, full_text)
+            await sink.reply_end(message_id, full_text, stats=build_stats())
             # 派发工具调用（§4.7）：协议约定在 reply_end 之后推送
             for tool_id, tool_name, tool_args in frontend_calls:
                 await sink.tool_call(tool_id, tool_name, tool_args)
@@ -505,6 +589,23 @@ class ChatPipeline:
                     str(result.get("message") or "已经办好啦～"),
                     "info" if result.get("ok") else "warn",
                 )
+            # 输出被长度截断（2026-12-25）：finish_reason=length——思考太久把输出额度用光时
+            # 正文会为空，给一条提示而不是静默空回复
+            if llm_error is None and finish_reason == "length":
+                if full_text:
+                    await send_notice(
+                        sink,
+                        "reply_truncated",
+                        "这次回复达到输出长度上限，后面的内容被截断了～可以让我接着说。",
+                        "warn",
+                    )
+                else:
+                    await send_notice(
+                        sink,
+                        "reply_empty_truncated",
+                        "这次思考太久，输出长度都花在思考上了，没来得及写正文～可以再问一次，或把问题说得更具体些。",
+                        "warn",
+                    )
             if forced_tool_missed and llm_error is None:
                 missed_code, missed_text = forced_tool_missed_notice(forced_tool)
                 await send_notice(sink, missed_code, missed_text, "warn")
@@ -529,7 +630,9 @@ class ChatPipeline:
                         created_at=reply_created_at,
                     )
                 try:
-                    await sink.reply_end(message_id, partial, interrupted=True)
+                    await sink.reply_end(
+                        message_id, partial, interrupted=True, stats=build_stats()
+                    )
                     await sink.state("idle")
                 except Exception:  # 连接可能已断开，收尾失败不影响取消语义
                     logger.debug("中断收尾事件发送失败（连接可能已断开）")

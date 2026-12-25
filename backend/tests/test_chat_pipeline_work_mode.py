@@ -43,7 +43,12 @@ class Sink:
         self.events.append(("emotion", {"emotion": emotion}))
 
     async def reply_end(
-        self, message_id: str, full_text: str, *, interrupted: bool = False
+        self,
+        message_id: str,
+        full_text: str,
+        *,
+        interrupted: bool = False,
+        stats: dict[str, Any] | None = None,
     ) -> None:
         self.events.append(("reply_end", {"full_text": full_text}))
 

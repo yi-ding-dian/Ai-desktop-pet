@@ -43,8 +43,17 @@ class ReplySink(Protocol):
     async def emotion(self, message_id: str, emotion: str, intensity: float) -> None: ...
 
     async def reply_end(
-        self, message_id: str, full_text: str, *, interrupted: bool = False
+        self,
+        message_id: str,
+        full_text: str,
+        *,
+        interrupted: bool = False,
+        stats: dict[str, Any] | None = None,
     ) -> None: ...
+
+    async def tool_step(self, message_id: str, step: dict[str, Any]) -> None:
+        """对话过程里的工具步骤（running → done/failed；工作窗对话模式实时展示）。"""
+        ...
 
     async def tool_call(self, tool_id: str, name: str, args: dict) -> None:
         """本轮模型请求的工具调用（§4.7）：前端执行（如 open_settings → 开设置窗）。"""

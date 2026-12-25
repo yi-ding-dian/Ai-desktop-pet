@@ -1,18 +1,22 @@
 /** 时间常显；复制/删除按钮由 CSS 在消息悬浮时显现。 */
 import type { ReactElement } from 'react'
 import type { WorkMessage } from '../store'
+import { formatTokens } from '../shared/format-value'
 import { formatMessageTime } from './format'
 
 export default function MessageMeta({
   message,
   align,
   copied,
+  outputTokens,
   onCopy,
   onDelete
 }: {
   message: WorkMessage
   align: 'start' | 'end'
   copied: boolean
+  /** 本轮输出 token（助手消息底部展示；2026-12-25） */
+  outputTokens?: number
   onCopy: (message: WorkMessage) => void
   onDelete: (message: WorkMessage) => void
 }): ReactElement {
@@ -21,6 +25,9 @@ export default function MessageMeta({
   return (
     <div className={`work-meta${align === 'end' ? ' work-meta-end' : ''}`}>
       <span className="work-time">{formatMessageTime(message.createdAt)}</span>
+      {typeof outputTokens === 'number' ? (
+        <span className="work-tokens">输出 {formatTokens(outputTokens)} tokens</span>
+      ) : null}
       <span className="work-actions">
         <button
           type="button"

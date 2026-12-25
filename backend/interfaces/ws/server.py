@@ -92,12 +92,23 @@ class ConnectionContext:
         )
 
     async def reply_end(
-        self, message_id: str, full_text: str, *, interrupted: bool = False
+        self,
+        message_id: str,
+        full_text: str,
+        *,
+        interrupted: bool = False,
+        stats: dict[str, Any] | None = None,
     ) -> None:
         data: dict[str, Any] = {"message_id": message_id, "full_text": full_text}
         if interrupted:
             data["interrupted"] = True
+        if stats:
+            data["stats"] = stats
         await self.send_event("reply_end", data)
+
+    async def tool_step(self, message_id: str, step: dict[str, Any]) -> None:
+        """ReplySink 端口：对话过程里的工具步骤（2026-12-25；running → done/failed）。"""
+        await self.send_event("tool_step", {"message_id": message_id, **step})
 
     async def tool_call(self, tool_id: str, name: str, args: dict) -> None:
         """ReplySink 端口：本轮工具调用（§4.7；快通道命中或模型 tool_calls）。
@@ -292,7 +303,12 @@ class SessionReplySink:
             )
 
     async def reply_end(
-        self, message_id: str, full_text: str, *, interrupted: bool = False
+        self,
+        message_id: str,
+        full_text: str,
+        *,
+        interrupted: bool = False,
+        stats: dict[str, Any] | None = None,
     ) -> None:
         data: dict[str, Any] = {
             "message_id": message_id,
@@ -301,7 +317,14 @@ class SessionReplySink:
         }
         if interrupted:
             data["interrupted"] = True
+        if stats:
+            data["stats"] = stats
         await self._ctx.send_event("reply_end", data)
+
+    async def tool_step(self, message_id: str, step: dict[str, Any]) -> None:
+        await self._ctx.send_event(
+            "tool_step", {"message_id": message_id, **step, "session_id": self._sid}
+        )
 
     async def tool_call(self, tool_id: str, name: str, args: dict) -> None:
         # 后台对话不触发前端工具（避免替用户打开设置/工作台等）

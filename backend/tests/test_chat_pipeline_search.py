@@ -59,7 +59,7 @@ class Sink:
     async def emotion(self, message_id: str, emotion: str, intensity: float) -> None:
         self.events.append(("emotion", {"emotion": emotion}))
 
-    async def reply_end(self, message_id: str, full_text: str, *, interrupted: bool = False) -> None:
+    async def reply_end(self, message_id: str, full_text: str, *, interrupted: bool = False, stats: dict[str, Any] | None = None) -> None:
         self.events.append(("reply_end", {"full_text": full_text, "interrupted": interrupted}))
 
     async def tool_call(self, tool_id: str, name: str, args: dict) -> None:

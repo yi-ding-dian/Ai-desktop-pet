@@ -47,6 +47,22 @@ class ToolCallDelta:
 
 
 @dataclass(frozen=True)
+class TokenUsage:
+    """一次模型调用的 token 用量（2026-12-25；对话模式轮次统计用）。
+
+    ``input`` = 未命中缓存的输入；``cache_read`` = 缓存命中输入；``output`` = 输出。
+    """
+
+    input: int = 0
+    output: int = 0
+    cache_read: int = 0
+
+    @property
+    def prompt_tokens(self) -> int:
+        return self.input + self.cache_read
+
+
+@dataclass(frozen=True)
 class Chunk:
     """流式返回的增量片段。finished=True 表示流结束。
 
@@ -61,6 +77,11 @@ class Chunk:
     finished: bool = False
     tool_delta: ToolCallDelta | None = None
     reasoning: str = ""
+    #: 上游 finish_reason（2026-12-25；仅在 finished 帧携带）：stop / length / tool_calls 等；
+    #: ``length`` 表示输出达到长度上限被截断（含思考耗尽额度的空正文场景）
+    finish_reason: str = ""
+    #: 本次调用的 token 用量（2026-12-25；provider 拿到 usage 时在 finished 帧携带）
+    usage: TokenUsage | None = None
 
 
 @dataclass(frozen=True)

@@ -23,7 +23,7 @@ from backend.modules.llm.openai_compat import (
     _extract_tool_deltas,
     _translate,
 )
-from backend.modules.llm.provider import ChatMessage, ToolCallDelta
+from backend.modules.llm.provider import ChatMessage, TokenUsage, ToolCallDelta
 from backend.shared.errors import LlmError, LlmErrorCode
 
 KEY = "test-key-0123456789abcdef"
@@ -34,10 +34,14 @@ def make_chunk(
     content: str | None = None,
     reasoning: str | None = None,
     tool_calls: list[Any] | None = None,
+    finish_reason: str | None = None,
+    usage: Any = None,
 ) -> Any:
     """构造形如 SDK ChatCompletionChunk 的假 chunk（delta 同时带各类字段）。"""
     delta = SimpleNamespace(content=content, reasoning_content=reasoning, tool_calls=tool_calls)
-    return SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
+    return SimpleNamespace(
+        choices=[SimpleNamespace(delta=delta, finish_reason=finish_reason)], usage=usage
+    )
 
 
 def make_tool_call(
@@ -170,7 +174,8 @@ def test_request_params_passed_to_sdk() -> None:
     assert req["messages"] == [{"role": "user", "content": "hi"}]
     assert req["stream"] is True
     assert req["temperature"] == 0.5
-    assert req["max_tokens"] == 128
+    # 2026-12-25：默认不发送 max_tokens（交给模型默认上限，避免长思考吃光 768 额度导致空正文）
+    assert "max_tokens" not in req
 
 
 def test_image_message_becomes_multimodal_content() -> None:
@@ -213,6 +218,83 @@ def test_opts_override_sampling_params() -> None:
     asyncio.run(_run())
     assert client.requests[0]["temperature"] == 0.1
     assert client.requests[0]["max_tokens"] == 42
+
+
+def test_usage_extracted_into_finished_chunk() -> None:
+    """流式 usage 解析（2026-12-25）：兼容 DeepSeek 缓存字段与 OpenAI details.cached_tokens。"""
+    usage = SimpleNamespace(
+        prompt_tokens=1000,
+        completion_tokens=200,
+        prompt_cache_hit_tokens=600,
+        prompt_cache_miss_tokens=400,
+    )
+    client = FakeClient([make_chunk(content="ok"), make_chunk(usage=usage, finish_reason="stop")])
+    chunks = collect(make_provider(client))
+    assert chunks[-1].usage == TokenUsage(input=400, output=200, cache_read=600)
+    assert chunks[-1].usage.prompt_tokens == 1000
+
+    usage2 = SimpleNamespace(
+        prompt_tokens=500,
+        completion_tokens=50,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=300),
+    )
+    client2 = FakeClient([make_chunk(content="ok"), make_chunk(usage=usage2)])
+    assert collect(make_provider(client2))[-1].usage == TokenUsage(
+        input=200, output=50, cache_read=300
+    )
+
+
+def test_stream_options_default_and_bad_request_retry() -> None:
+    """默认请求带 include_usage；端点 400 拒绝时自动去掉重试一次（2026-12-25）。"""
+    client = FakeClient([make_chunk(content="ok")])
+    collect(make_provider(client))
+    assert client.requests[0]["stream_options"] == {"include_usage": True}
+
+    client2 = FakeClient([make_chunk(content="ok")])
+    collect(make_provider(client2), stream_options=None)
+    assert "stream_options" not in client2.requests[0]
+
+    class _FakeBadRequest(openai.BadRequestError):
+        def __init__(self) -> None:
+            Exception.__init__(self, "stream_options not supported")
+            self.status_code = 400
+            self.response = None
+            self.body = None
+
+    class RetryClient(FakeClient):
+        def __init__(self, chunks: list[Any]) -> None:
+            super().__init__(chunks)
+            self.calls = 0
+
+        async def create(self, **request: Any) -> Any:
+            self.requests.append(request)
+            self.calls += 1
+            if self.calls == 1:
+                raise _FakeBadRequest()
+            chunks = self._chunks
+
+            async def _stream() -> Any:
+                for chunk in chunks:
+                    yield chunk
+
+            return _stream()
+
+    retry_client = RetryClient([make_chunk(content="ok")])
+    chunks = collect(make_provider(retry_client))
+    assert len(retry_client.requests) == 2
+    assert "stream_options" in retry_client.requests[0]
+    assert "stream_options" not in retry_client.requests[1]
+    assert [c.text for c in chunks if c.text] == ["ok"]
+
+
+def test_finish_reason_passed_through_finished_chunk() -> None:
+    """上游 finish_reason 透传到结束帧（2026-12-25；用于识别 length 截断）。"""
+    client = FakeClient([make_chunk(content="ok"), make_chunk(finish_reason="length")])
+    chunks = collect(make_provider(client))
+    assert chunks[-1].finished is True
+    assert chunks[-1].finish_reason == "length"
+    client2 = FakeClient([make_chunk(content="ok")])
+    assert collect(make_provider(client2))[-1].finish_reason == ""
 
 
 # ---------------------------------------------------------------- 工具调用（§4.7）

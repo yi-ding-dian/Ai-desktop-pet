@@ -33,6 +33,29 @@ export interface WorkSendResultPayload {
   reason?: string
 }
 
+/** 对话模式一轮统计（2026-12-25；reply_end.stats，与任务模式「本轮统计」同口径） */
+export interface WorkRoundStats {
+  calls: number
+  durationMs: number
+  genMs: number
+  input: number
+  output: number
+  cacheRead: number
+  cost?: number
+  contextUsed?: number
+  contextWindow?: number
+}
+
+/** 对话过程里的工具步骤（tool_step 事件；先 running 后 done/failed，同 id 覆盖） */
+export interface WorkToolStep {
+  id: string
+  name: string
+  title: string
+  status: 'running' | 'done' | 'failed'
+  durationMs?: number
+  detail?: string
+}
+
 /** 对话镜像事件（宠物窗 → 主 → 工作窗） */
 export type WorkMirrorEvent =
   | { kind: 'user_message'; localId: string; text: string; sentAt: number; sessionId?: string }
@@ -53,8 +76,11 @@ export type WorkMirrorEvent =
       messageId: string
       fullText: string
       interrupted: boolean
+      /** 本轮统计（2026-12-25；旧后端没有该字段） */
+      stats?: WorkRoundStats
       sessionId?: string
     }
+  | { kind: 'tool_step'; messageId: string; step: WorkToolStep; sessionId?: string }
   | { kind: 'state'; state: string; sessionId?: string }
   | {
       kind: 'emotion'

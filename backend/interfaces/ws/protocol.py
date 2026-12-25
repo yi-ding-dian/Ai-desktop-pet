@@ -376,6 +376,25 @@ class ReplyEndData(EventData):
     message_id: str
     full_text: str = ""
     interrupted: bool | None = None
+    #: 本轮统计（2026-12-25；对话模式）：calls / durationMs / genMs / input / output /
+    #: cacheRead / cost / contextUsed / contextWindow（旧后端没有该字段 → None）
+    stats: dict[str, Any] | None = None
+    session_id: str | None = None
+
+
+class ToolStepData(EventData):
+    """对话过程里的工具步骤（2026-12-25；工作窗对话模式实时展示）。
+
+    一次工具调用先发 running、执行完发 done/failed（同 id 覆盖更新）。
+    """
+
+    message_id: str = ""
+    id: str = ""
+    name: str = ""
+    title: str = ""
+    status: str = "running"
+    duration_ms: int | None = None
+    detail: str | None = None
     session_id: str | None = None
 
 
@@ -664,6 +683,7 @@ SERVER_EVENT_MODELS: dict[str, type[EventData]] = {
     "emotion": EmotionData,
     "audio": AudioData,
     "reply_end": ReplyEndData,
+    "tool_step": ToolStepData,
     "tool_call": ToolCallData,
     "proactive": ProactiveData,
     "reminders": RemindersData,

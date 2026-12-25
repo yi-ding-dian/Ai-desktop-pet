@@ -23,6 +23,7 @@ import type {
   WorkHistoryRequestPayload,
   WorkMirrorEvent,
   WorkRenameConversationRequestPayload,
+  WorkRoundStats,
   WorkSendRequestPayload
 } from '../../../electron/ipc/channels'
 import { sendUserMessage, subscribeSentUserMessages } from '../teaching'
@@ -37,6 +38,38 @@ import {
 
 /** 合批窗口（ms）：token/reasoning 高频事件按此合并后走一次 IPC */
 const FLUSH_MS = 25
+
+/** 后端 reply_end.stats → 镜像事件统计（字段不全/非法则忽略；2026-12-25） */
+function toRoundStats(raw: unknown): WorkRoundStats | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = raw as Record<string, unknown>
+  const num = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) ? value : undefined
+  const calls = num(record.calls)
+  const durationMs = num(record.durationMs)
+  const genMs = num(record.genMs)
+  const input = num(record.input)
+  const output = num(record.output)
+  const cacheRead = num(record.cacheRead)
+  if (
+    calls === undefined ||
+    durationMs === undefined ||
+    genMs === undefined ||
+    input === undefined ||
+    output === undefined ||
+    cacheRead === undefined
+  ) {
+    return undefined
+  }
+  const stats: WorkRoundStats = { calls, durationMs, genMs, input, output, cacheRead }
+  const cost = num(record.cost)
+  if (cost !== undefined) stats.cost = cost
+  const contextUsed = num(record.contextUsed)
+  if (contextUsed !== undefined) stats.contextUsed = contextUsed
+  const contextWindow = num(record.contextWindow)
+  if (contextWindow !== undefined) stats.contextWindow = contextWindow
+  return stats
+}
 
 interface StreamSnapshot {
   text: string
@@ -399,18 +432,44 @@ export function setupWorkPetSide(client: WsClient): () => void {
     })
   })
 
-  const offReplyEnd = client.on('reply_end', ({ message_id, full_text, interrupted, session_id }) => {
-    flush()
-    currentStream.delete(message_id)
-    emitNow({
-      kind: 'reply_end',
-      messageId: message_id,
-      fullText: full_text ?? '',
-      interrupted: Boolean(interrupted),
-      sessionId: session_id ?? messageSessions.get(message_id)
-    })
-    messageSessions.delete(message_id)
-  })
+  const offReplyEnd = client.on(
+    'reply_end',
+    ({ message_id, full_text, interrupted, session_id, stats }) => {
+      flush()
+      currentStream.delete(message_id)
+      const roundStats = toRoundStats(stats)
+      emitNow({
+        kind: 'reply_end',
+        messageId: message_id,
+        fullText: full_text ?? '',
+        interrupted: Boolean(interrupted),
+        ...(roundStats ? { stats: roundStats } : {}),
+        sessionId: session_id ?? messageSessions.get(message_id)
+      })
+      messageSessions.delete(message_id)
+    }
+  )
+
+  // 工具步骤（2026-12-25）：对话过程里的联网搜索/提醒/记忆本等工具执行进度
+  const offToolStep = client.on(
+    'tool_step',
+    ({ message_id, id, name, title, status, duration_ms, detail, session_id }) => {
+      if (!message_id) return
+      emitNow({
+        kind: 'tool_step',
+        messageId: message_id,
+        step: {
+          id: String(id ?? ''),
+          name: String(name ?? ''),
+          title: String(title ?? name ?? ''),
+          status: status === 'done' || status === 'failed' ? status : 'running',
+          ...(typeof duration_ms === 'number' ? { durationMs: duration_ms } : {}),
+          ...(typeof detail === 'string' && detail ? { detail } : {})
+        },
+        sessionId: session_id ?? messageSessions.get(message_id)
+      })
+    }
+  )
 
   const offState = client.on('state', ({ state, session_id }) => {
     emitNow({ kind: 'state', state, sessionId: session_id ?? lastSentSessionId })
@@ -556,6 +615,7 @@ export function setupWorkPetSide(client: WsClient): () => void {
     offReasoning()
     offToken()
     offReplyEnd()
+    offToolStep()
     offState()
     offEmotion()
     offNotice()

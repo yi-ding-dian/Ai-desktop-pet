@@ -51,14 +51,30 @@ class FakeSink:
         )
 
     async def reply_end(
-        self, message_id: str, full_text: str, *, interrupted: bool = False
+        self,
+        message_id: str,
+        full_text: str,
+        *,
+        interrupted: bool = False,
+        stats: dict[str, Any] | None = None,
     ) -> None:
         self.events.append(
-            ("reply_end", {"message_id": message_id, "full_text": full_text, "interrupted": interrupted})
+            (
+                "reply_end",
+                {
+                    "message_id": message_id,
+                    "full_text": full_text,
+                    "interrupted": interrupted,
+                    "stats": stats,
+                },
+            )
         )
 
     async def error(self, code: str, message: str) -> None:
         self.events.append(("error", {"code": code, "message": message}))
+
+    async def notice(self, code: str, message: str, level: str = "info") -> None:
+        self.events.append(("notice", {"code": code, "message": message, "level": level}))
 
     def types(self) -> list[str]:
         return [t for t, _ in self.events]
@@ -372,3 +388,84 @@ def test_unknown_emotion_tag_filtered_out() -> None:
     sink, _ = run_turn(EchoLLMProvider(reply="嗨<emo:excited>！<emo:happy>真好", delay=0.0))
     assert [d["emotion"] for d in sink.data_of("emotion")] == ["happy"]
     assert sink.data_of("reply_end")[0]["full_text"] == "嗨！真好"
+
+
+
+def test_finish_reason_length_sends_truncation_notice() -> None:
+    """finish_reason=length（2026-12-25）：空正文提示思考耗尽长度，有正文提示被截断。"""
+
+    class LengthProvider:
+        def __init__(self, text: str) -> None:
+            self._text = text
+
+        async def stream_chat(self, messages: Any, **opts: Any):
+            if self._text:
+                yield Chunk(text=self._text)
+            yield Chunk(text="", finished=True, finish_reason="length")
+
+    sessions = SessionManager()
+    sink_empty = FakeSink()
+    session_empty = sessions.start("len-empty")
+    asyncio.run(
+        ChatPipeline(provider=LengthProvider("")).run_turn(
+            sink_empty, session=session_empty, user_text="沙箱是什么"
+        )
+    )
+    assert any(n["code"] == "reply_empty_truncated" for n in sink_empty.data_of("notice"))
+
+    sink_part = FakeSink()
+    session_part = sessions.start("len-part")
+    asyncio.run(
+        ChatPipeline(provider=LengthProvider("说一半")).run_turn(
+            sink_part, session=session_part, user_text="讲讲沙箱"
+        )
+    )
+    assert any(n["code"] == "reply_truncated" for n in sink_part.data_of("notice"))
+
+    sink_stop = FakeSink()
+    session_stop = sessions.start("len-stop")
+    asyncio.run(
+        ChatPipeline(provider=ScriptedProvider(["正常回答"])).run_turn(
+            sink_stop, session=session_stop, user_text="嗨"
+        )
+    )
+    assert sink_stop.data_of("notice") == []
+
+
+def test_reply_end_carries_round_stats() -> None:
+    """对话模式轮次统计（2026-12-25）：usage / 调用次数 / 生成时长 / 上下文 / 费用。"""
+    from types import SimpleNamespace
+
+    from backend.modules.llm.provider import TokenUsage
+    from backend.shared.config import AppConfig
+
+    class UsageProvider:
+        async def stream_chat(self, messages: Any, **opts: Any):
+            yield Chunk(text="你好<emo:happy>")
+            yield Chunk(
+                text="",
+                finished=True,
+                finish_reason="stop",
+                usage=TokenUsage(input=100, output=20, cache_read=50),
+            )
+
+    sink, _ = run_turn(UsageProvider())
+    stats = sink.data_of("reply_end")[0]["stats"]
+    assert stats["calls"] == 1
+    assert (stats["input"], stats["output"], stats["cacheRead"]) == (100, 20, 50)
+    assert stats["contextUsed"] == 170
+    assert stats["genMs"] >= 0 and stats["durationMs"] >= 0
+    assert "contextWindow" not in stats and "cost" not in stats
+
+    # 带模型配置：上下文窗口与费用估算
+    sessions = SessionManager()
+    session = sessions.start("stats-cfg")
+    sink2 = FakeSink()
+    pipeline = ChatPipeline(
+        provider=UsageProvider(),
+        config=lambda: AppConfig.model_validate({"llm": {"model": "deepseek-flash"}}),
+    )
+    asyncio.run(pipeline.run_turn(sink2, session=session, user_text="嗨"))
+    stats2 = sink2.data_of("reply_end")[0]["stats"]
+    assert stats2["contextWindow"] == 1_000_000
+    assert isinstance(stats2["cost"], float) and stats2["cost"] > 0

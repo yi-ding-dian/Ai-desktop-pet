@@ -77,7 +77,12 @@ class ToolSink:
         )
 
     async def reply_end(
-        self, message_id: str, full_text: str, *, interrupted: bool = False
+        self,
+        message_id: str,
+        full_text: str,
+        *,
+        interrupted: bool = False,
+        stats: dict[str, Any] | None = None,
     ) -> None:
         self.events.append(
             ("reply_end", {"message_id": message_id, "full_text": full_text, "interrupted": interrupted})
@@ -94,6 +99,9 @@ class ToolSink:
 
     async def send_binary(self, frame: bytes) -> None:
         self.frames.append(frame)
+
+    async def tool_step(self, message_id: str, step: dict[str, Any]) -> None:
+        self.events.append(("tool_step", {"message_id": message_id, **step}))
 
     def types(self) -> list[str]:
         return [t for t, _ in self.events]
@@ -155,7 +163,8 @@ def test_directive_fast_path_skips_llm_and_emits_tool_call() -> None:
 
     assert provider.seen_messages == []  # 快通道：provider 零调用
     assert sink.types() == [
-        "state", "reply_start", "token", "emotion", "reply_end", "tool_call", "state",
+        "state", "reply_start", "token", "emotion", "tool_step", "tool_step",
+        "reply_end", "tool_call", "state",
     ]
     assert sink.events[0][1]["state"] == "thinking"
     assert sink.events[-1][1]["state"] == "idle"
@@ -288,7 +297,8 @@ def test_model_tool_call_without_content_uses_tool_ack() -> None:
 
     ack = "已经帮你办好啦～"
     assert sink.types() == [
-        "state", "reply_start", "token", "emotion", "reply_end", "tool_call", "state",
+        "state", "reply_start", "tool_step", "tool_step", "token", "emotion",
+        "reply_end", "tool_call", "state",
     ]
     assert [d["text"] for d in sink.data_of("token")] == [ack]  # 补话进 token（TTS 可播报）
     assert sink.data_of("reply_end")[0]["full_text"] == ack
@@ -721,3 +731,68 @@ def test_backend_tool_receives_user_text_when_needed() -> None:
         )
     )
     assert backend[0][1]["message"] == "user_text=忘掉博客"
+
+
+def test_tool_steps_emitted_for_fast_path_and_model_calls() -> None:
+    """工具步骤事件（2026-12-25）：快通道与模型 tool_calls 都发 running → done。"""
+    registry = build_default_registry()
+    sink, _ = run_turn(FakeLLMProvider(), tools=registry, user_text="打开设置")
+    steps = sink.data_of("tool_step")
+    assert [s["status"] for s in steps] == ["running", "done"]
+    assert steps[0]["name"] == "open_settings" and steps[0]["title"] == "打开设置"
+    assert "duration_ms" not in steps[0] and "duration_ms" in steps[1]
+
+    sink2, _ = run_turn(
+        FakeLLMProvider(
+            pieces=["好嘞"],
+            tool_deltas=[ToolCallDelta(index=0, id="c1", name="open_settings", arguments="{}")],
+        ),
+        tools=registry,
+        user_text="把配置界面调出来呗",
+    )
+    steps2 = sink2.data_of("tool_step")
+    assert [s["status"] for s in steps2] == ["running", "done"]
+    assert steps2[0]["id"] == "c1"
+
+
+def test_execute_tool_calls_emits_backend_steps() -> None:
+    """backend 工具步骤：标题带参数摘要，失败 → failed，含耗时（2026-12-25）。"""
+    from backend.application.chat_pipeline.tools import execute_tool_calls
+    from backend.modules.tools import ToolRegistry, ToolSpec
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpec(
+            name="web_search",
+            description="搜索",
+            parameters={"type": "object"},
+            executor="backend",
+            handler=lambda args: {"ok": True, "message": "3 条结果"},
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="bad_tool",
+            description="失败工具",
+            parameters={"type": "object"},
+            executor="backend",
+            handler=lambda args: {"ok": False, "message": "不行"},
+        )
+    )
+    steps: list[dict[str, Any]] = []
+
+    async def on_step(step: dict[str, Any]) -> None:
+        steps.append(step)
+
+    asyncio.run(
+        execute_tool_calls(
+            registry,
+            [("c1", "web_search", {"query": "今日天气"}), ("c2", "bad_tool", {})],
+            "查天气",
+            on_step=on_step,
+        )
+    )
+    assert [s["status"] for s in steps] == ["running", "done", "running", "failed"]
+    assert steps[0]["title"] == "联网搜索「今日天气」"
+    assert "duration_ms" not in steps[0] and "duration_ms" in steps[1]
+    assert steps[3]["detail"] == "不行"

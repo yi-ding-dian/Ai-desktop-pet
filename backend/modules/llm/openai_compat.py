@@ -25,7 +25,7 @@ from typing import Any, AsyncIterator, Callable, Sequence
 import openai
 from loguru import logger  # noqa: F401  （预留：需要时可记录请求元信息，注意脱敏）
 
-from backend.modules.llm.provider import ChatMessage, Chunk, ProbeResult, ToolCallDelta
+from backend.modules.llm.provider import ChatMessage, Chunk, ProbeResult, TokenUsage, ToolCallDelta
 from backend.shared.errors import LlmError, LlmErrorCode
 from backend.shared.secrets import get_llm_key, redact, register_secret
 
@@ -100,6 +100,45 @@ def _extract_reasoning(chunk: Any) -> str:
         return ""
     reasoning = getattr(delta, "reasoning_content", None)
     return reasoning or ""
+
+
+def _extract_usage(raw: Any) -> TokenUsage | None:
+    """从流式 chunk 的 ``usage`` 取出 token 用量（2026-12-25）。
+
+    兼容 DeepSeek 字段（``prompt_cache_hit_tokens`` / ``prompt_cache_miss_tokens``）与
+    OpenAI 风格（``prompt_tokens_details.cached_tokens``）；拿不到返回 None。
+    """
+    usage = getattr(raw, "usage", None)
+    if usage is None:
+        return None
+
+    def field(name: str) -> Any:
+        if isinstance(usage, dict):
+            return usage.get(name)
+        return getattr(usage, name, None)
+
+    prompt = int(field("prompt_tokens") or 0)
+    output = int(field("completion_tokens") or 0)
+    if prompt <= 0 and output <= 0:
+        return None
+    hit = field("prompt_cache_hit_tokens")
+    miss = field("prompt_cache_miss_tokens")
+    details = field("prompt_tokens_details")
+    cached = None
+    if details is not None:
+        cached = details.get("cached_tokens") if isinstance(details, dict) else getattr(details, "cached_tokens", None)
+    cache_read = int(hit) if hit is not None else int(cached or 0)
+    input_miss = int(miss) if miss is not None else max(prompt - cache_read, 0)
+    return TokenUsage(input=max(0, input_miss), output=max(0, output), cache_read=max(0, cache_read))
+
+
+def _extract_finish_reason(raw: Any) -> str:
+    """取流式 chunk 的 ``choices[0].finish_reason``（停止原因；缺省为空串）。"""
+    choices = getattr(raw, "choices", None)
+    if not choices:
+        return ""
+    reason = getattr(choices[0], "finish_reason", None)
+    return reason if isinstance(reason, str) else ""
 
 
 def _extract_tool_deltas(raw: Any) -> list[ToolCallDelta]:
@@ -191,7 +230,9 @@ class OpenAICompatProvider:
         """
         - key_provider：惰性取 key 的回调（缺省走 shared.secrets 读取链）；
           用回调而非固定值，保证"设置面板更新 key 后下一次请求即生效"；
-        - max_tokens：推理型模型思考也消耗 token，默认 768，避免被思考吃光导致空回复。
+        - max_tokens：仅作为兼容保留（2026-12-25 起 stream_chat 默认不再发送该字段，
+          交给模型/服务端的默认输出上限——此前默认 768 会被长思考吃光导致空正文）；
+          只有调用方在 opts 里显式传 max_tokens 时才发送。
         """
         self._base_url = base_url
         self._model = model
@@ -227,10 +268,19 @@ class OpenAICompatProvider:
             "model": opts.pop("model", self._model),
             "messages": [_message_payload(m) for m in messages],
             "stream": True,
-            "max_tokens": opts.pop("max_tokens", self._max_tokens),
         }
         if temperature is not None:
             request["temperature"] = temperature
+        # 2026-12-25：默认不发送 max_tokens（交给模型默认上限，避免长思考吃光 768 额度导致空正文）；
+        # 调用方显式传 max_tokens 时才带（如测试连接 / 记忆提取等短任务）
+        max_tokens = opts.pop("max_tokens", None)
+        if max_tokens is not None:
+            request["max_tokens"] = max_tokens
+        # 2026-12-25：默认带 stream_options.include_usage 拿流式 token 用量（轮次统计用）；
+        # 调用方传 stream_options=None/False 可关闭；端点不支持时下方自动去掉重试
+        stream_options = opts.pop("stream_options", {"include_usage": True})
+        if stream_options:
+            request["stream_options"] = stream_options
         if tools:
             request["tools"] = tools
             if tool_choice is not None:
@@ -238,8 +288,24 @@ class OpenAICompatProvider:
         try:
             client = self._open_client(key, base_url=base_url)
             async with client:  # 请求结束即关闭连接池
-                stream = await client.chat.completions.create(**request)
+                try:
+                    stream = await client.chat.completions.create(**request)
+                except openai.BadRequestError:
+                    # 2026-12-25：部分兼容端点不支持 stream_options.include_usage → 去掉重试一次
+                    if "stream_options" not in request:
+                        raise
+                    logger.debug("stream_options 被拒，去掉 include_usage 重试")
+                    request.pop("stream_options", None)
+                    stream = await client.chat.completions.create(**request)
+                finish_reason = ""
+                usage: TokenUsage | None = None
                 async for raw in stream:
+                    reason = _extract_finish_reason(raw)
+                    if reason:
+                        finish_reason = reason
+                    extracted_usage = _extract_usage(raw)
+                    if extracted_usage is not None:
+                        usage = extracted_usage
                     text = _extract_content(raw)
                     reasoning = _extract_reasoning(raw)
                     tool_deltas = _extract_tool_deltas(raw)
@@ -257,7 +323,7 @@ class OpenAICompatProvider:
                         yield Chunk(text=text)
         except openai.OpenAIError as exc:
             raise _translate(exc, timeout=self._timeout) from exc
-        yield Chunk(text="", finished=True)
+        yield Chunk(text="", finished=True, finish_reason=finish_reason, usage=usage)
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """文本向量化（协议预留）：记忆模块（P3，§4.3）接入时实现。"""

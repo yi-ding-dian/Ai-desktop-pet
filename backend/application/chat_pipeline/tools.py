@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import inspect
 import json
+import time
 import uuid
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from loguru import logger
 
@@ -83,10 +84,78 @@ def select_tool_defs(registry: ToolRegistry, *, search: bool) -> list[dict[str, 
     return tool_defs
 
 
+#: 工具名 → 中文步骤标题（2026-12-25；对话模式步骤展示用；未知工具原样显示名字）
+TOOL_TITLES: dict[str, str] = {
+    "open_settings": "打开设置",
+    "open_work": "打开工作模式",
+    "web_search": "联网搜索",
+    "web_fetch": "抓取网页",
+    "disk_report": "磁盘巡检",
+    "clean_disk": "清理磁盘",
+    "create_reminder": "设置提醒",
+    "list_reminders": "查看提醒",
+    "cancel_reminder": "取消提醒",
+    "save_item": "添加记忆本条目",
+    "list_items": "查看记忆本",
+    "rename_item": "重命名记忆本条目",
+    "open_item": "打开记忆本条目",
+    "run_program": "运行程序",
+    "delete_item": "删除记忆本条目",
+    "delete_path": "删除文件",
+    "inspect_system": "系统巡检",
+}
+
+
+def tool_step_title(name: str, args: dict[str, Any]) -> str:
+    base = TOOL_TITLES.get(name, name)
+    query = args.get("query") or args.get("url") or args.get("name") or args.get("text")
+    if isinstance(query, str) and query.strip():
+        return f"{base}「{query.strip().replace(chr(10), ' ')[:40]}」"
+    return base
+
+
+def tool_step_detail(args: dict[str, Any]) -> str:
+    try:
+        text = json.dumps(args, ensure_ascii=False)
+    except Exception:
+        text = str(args)
+    return text[:300]
+
+
+async def _emit_tool_step(
+    on_step: Callable[[dict[str, Any]], Awaitable[None]] | None,
+    *,
+    tool_id: str,
+    name: str,
+    title: str,
+    status: str,
+    started: float,
+    detail: str | None = None,
+) -> None:
+    if on_step is None:
+        return
+    step: dict[str, Any] = {
+        "id": tool_id,
+        "name": name,
+        "title": title,
+        "status": status,
+    }
+    if status != "running":
+        step["duration_ms"] = int((time.monotonic() - started) * 1000)
+    if detail:
+        step["detail"] = detail[:300]
+    try:
+        await on_step(step)
+    except Exception:
+        logger.debug("工具步骤回调异常（忽略）：{}", name)
+
+
 async def execute_tool_calls(
     registry: ToolRegistry | None,
     calls: list[tuple[str, str, dict[str, Any]]],
     user_text: str,
+    *,
+    on_step: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> tuple[
     list[tuple[str, str, dict[str, Any]]], list[tuple[str, dict[str, Any]]]
 ]:
@@ -100,9 +169,18 @@ async def execute_tool_calls(
     frontend_calls: list[tuple[str, str, dict[str, Any]]] = []
     backend_results: list[tuple[str, dict[str, Any]]] = []
     for tool_id, name, args in calls:
+        started = time.monotonic()
+        title = tool_step_title(name, args)
+        detail = tool_step_detail(args)
+        await _emit_tool_step(
+            on_step, tool_id=tool_id, name=name, title=title, status="running", started=started
+        )
         spec = registry.get(name) if registry is not None else None
         if spec is None:
             frontend_calls.append((tool_id, name, args))
+            await _emit_tool_step(
+                on_step, tool_id=tool_id, name=name, title=title, status="done", started=started, detail=detail
+            )
             continue
 
         if spec.prepare is not None:
@@ -122,6 +200,15 @@ async def execute_tool_calls(
                         },
                     )
                 )
+                await _emit_tool_step(
+                    on_step,
+                    tool_id=tool_id,
+                    name=name,
+                    title=title,
+                    status="failed",
+                    started=started,
+                    detail="前置解析异常",
+                )
                 continue
             if not isinstance(prepared, dict) or not prepared.get("ok"):
                 result = prepared if isinstance(prepared, dict) else {}
@@ -137,6 +224,15 @@ async def execute_tool_calls(
                         },
                     )
                 )
+                await _emit_tool_step(
+                    on_step,
+                    tool_id=tool_id,
+                    name=name,
+                    title=title,
+                    status="failed",
+                    started=started,
+                    detail=str(result.get("message") or "前置校验未通过"),
+                )
                 continue
             prepared_args = prepared.get("args")
             if isinstance(prepared_args, dict):
@@ -144,6 +240,9 @@ async def execute_tool_calls(
 
         if spec.executor != "backend":
             frontend_calls.append((tool_id, name, args))
+            await _emit_tool_step(
+                on_step, tool_id=tool_id, name=name, title=title, status="done", started=started, detail=detail
+            )
             continue
         result = await run_backend_tool(spec, args, user_text)
         if spec.feedback and result.get("model_content"):
@@ -151,6 +250,15 @@ async def execute_tool_calls(
             result["_tool_call_id"] = tool_id
             result["_tool_args"] = args
         backend_results.append((name, result))
+        await _emit_tool_step(
+            on_step,
+            tool_id=tool_id,
+            name=name,
+            title=title,
+            status="done" if result.get("ok") else "failed",
+            started=started,
+            detail=str(result.get("message") or detail),
+        )
     return frontend_calls, backend_results
 
 

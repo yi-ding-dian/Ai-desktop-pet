@@ -8,7 +8,7 @@ from loguru import logger
 
 from backend.application.chat_pipeline.tools import mark_tools_unsupported
 from backend.modules.chat.emotion import EmotionTagParser, Part
-from backend.modules.llm.provider import ChatMessage, LLMProvider
+from backend.modules.llm.provider import ChatMessage, LLMProvider, TokenUsage
 from backend.shared.errors import LlmError, LlmErrorCode
 
 
@@ -35,11 +35,21 @@ class StreamRunner:
         self._tool_acc = tool_acc
         self._emit = emit
         self._reasoning = reasoning
+        #: 最后一次流的上游 finish_reason（2026-12-25；空串=上游未给/未开始）
+        self.finish_reason: str = ""
+        #: 最后一次流的 token 用量（2026-12-25；上游未返回 usage 时为 None）
+        self.usage: TokenUsage | None = None
 
     async def consume(self, messages: list[ChatMessage], **opts: Any) -> str | None:
         """消费一次流；返回本轮最后出现的合法情绪（无则 None）。"""
         last_emotion: str | None = None
+        self.finish_reason = ""
+        self.usage = None
         async for chunk in self._provider.stream_chat(messages, **opts):
+            if chunk.finish_reason:
+                self.finish_reason = chunk.finish_reason
+            if chunk.usage is not None:
+                self.usage = chunk.usage
             if chunk.reasoning:
                 await self._reasoning(chunk.reasoning)
             if chunk.text:

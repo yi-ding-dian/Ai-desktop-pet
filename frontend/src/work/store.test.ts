@@ -170,6 +170,74 @@ check(
 const reset = workReducer(loaded, { type: 'reset' })
 check('reset 回到空态', reset.messages.length === 0 && reset.streamingId === null)
 
+// ---------------------------------------------------------------- 工具步骤与轮次统计（2026-12-25）
+
+let traced: WorkState = workReducer(EMPTY_WORK_STATE, {
+  type: 'mirror',
+  event: { kind: 'user_message', localId: 'u2', text: '查天气', sentAt: now }
+})
+traced = workReducer(traced, {
+  type: 'mirror',
+  event: { kind: 'reply_start', messageId: 'm2' }
+})
+traced = workReducer(traced, {
+  type: 'mirror',
+  event: {
+    kind: 'tool_step',
+    messageId: 'm2',
+    step: { id: 'c1', name: 'web_search', title: '联网搜索「今日天气」', status: 'running' }
+  }
+})
+traced = workReducer(traced, {
+  type: 'mirror',
+  event: {
+    kind: 'tool_step',
+    messageId: 'm2',
+    step: {
+      id: 'c1',
+      name: 'web_search',
+      title: '联网搜索「今日天气」',
+      status: 'done',
+      durationMs: 120
+    }
+  }
+})
+const tracedMsg = traced.messages.find((m) => m.id === 'm2')
+check(
+  'tool_step 同 id 覆盖更新（running → done）',
+  tracedMsg?.steps?.length === 1 &&
+    tracedMsg.steps[0].status === 'done' &&
+    tracedMsg.steps[0].durationMs === 120
+)
+
+traced = workReducer(traced, {
+  type: 'mirror',
+  event: {
+    kind: 'reply_end',
+    messageId: 'm2',
+    fullText: '今天晴',
+    interrupted: false,
+    stats: {
+      calls: 1,
+      durationMs: 1500,
+      genMs: 1200,
+      input: 100,
+      output: 40,
+      cacheRead: 50,
+      cost: 0.001,
+      contextUsed: 190,
+      contextWindow: 1_000_000
+    }
+  }
+})
+const statsMsg = traced.messages.find((m) => m.id === 'm2')
+check(
+  'reply_end 保存轮次统计',
+  statsMsg?.stats?.calls === 1 &&
+    statsMsg.stats.output === 40 &&
+    statsMsg.stats.contextWindow === 1_000_000
+)
+
 console.log(`\n=== work store 离线测试：${pass} 通过 / ${failures.length} 失败 ===`)
 if (failures.length > 0) {
   failures.forEach((f) => console.error(`  ✗ ${f}`))
