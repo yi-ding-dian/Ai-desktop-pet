@@ -27,12 +27,15 @@ export type LlmStatusListener = (status: AgentLlmStatus) => void
 export function emptyLlmStatus(): AgentLlmStatus {
   return {
     model: '',
+    baseUrl: '',
     configured: false,
     showBalance: false,
     showModel: false,
     showCost: false,
     thinkingLevel: 'high',
     thinkingLevels: [],
+    profiles: [],
+    activeProfile: '',
     balanceSupported: false,
     currency: '',
     total: null,
@@ -58,14 +61,34 @@ export function mergeLlmStatus(
   payload: Partial<AgentLlmStatus>,
   now: number
 ): AgentLlmStatus {
+  const profiles = Array.isArray(payload.profiles)
+    ? payload.profiles
+        .map((item) =>
+          item && typeof item === 'object' ? (item as unknown as Record<string, unknown>) : null
+        )
+        .filter(
+          (item): item is Record<string, unknown> =>
+            item !== null && typeof item.id === 'string' && item.id.length > 0
+        )
+        .map((item) => ({
+          id: String(item.id),
+          name: text(item.name) || String(item.id),
+          model: text(item.model),
+          baseUrl: text(item.baseUrl),
+          configured: item.configured === true
+        }))
+    : previous.profiles
   const next: AgentLlmStatus = {
     ...previous,
     model: text(payload.model) || previous.model,
+    baseUrl: text(payload.baseUrl) || previous.baseUrl,
     configured: payload.configured === true,
     showBalance: payload.showBalance === true,
     showModel: payload.showModel === true,
     showCost: payload.showCost === true,
     thinkingLevel: text(payload.thinkingLevel) || previous.thinkingLevel,
+    profiles,
+    activeProfile: text(payload.activeProfile) || previous.activeProfile,
     balanceSupported: payload.balanceSupported === true,
     code: text(payload.code),
     message: text(payload.message)
@@ -207,6 +230,59 @@ export class LlmStatusMonitor {
       return { ok: true }
     } catch (err) {
       return { ok: false, error: (err as Error).message || '保存思考强度失败' }
+    }
+  }
+
+  /** 切换当前配置的模型（2026-12-25；写回 config.toml 当前档案；新任务/对话下一轮生效）。 */
+  async setModel(model: string): Promise<{ ok: boolean; error?: string }> {
+    const next = model.trim()
+    if (!next) return { ok: false, error: '模型名不能为空' }
+    return this.postLlmSwitch({ model: next })
+  }
+
+  /** 切换当前生效的 LLM 配置档案（模型/服务商/Key 一起换；2026-12-25）。 */
+  async setProfile(profileId: string): Promise<{ ok: boolean; error?: string }> {
+    const id = profileId.trim()
+    if (!id) return { ok: false, error: '配置 id 不能为空' }
+    return this.postLlmSwitch({ profileId: id })
+  }
+
+  /** 内部端点 /internal/llm-switch：校验 + 写盘 + 后端热更（含对话/搜索的 runtime）。 */
+  private async postLlmSwitch(
+    body: Record<string, string>
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const { url, token } = internalEndpoint('/internal/llm-switch')
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Pet-Internal-Token': token
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      })
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean
+        error?: string
+        message?: string
+        model?: string
+        activeProfile?: string
+      }
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || data.message || `HTTP ${response.status}`)
+      }
+      // 立即反映模型/档案（余额等由随后 refresh 校准）
+      if (data.model) {
+        const model = data.model
+        this.status = { ...this.status, model, thinkingLevels: thinkingLevelsForModel(model) }
+      }
+      if (data.activeProfile) this.status = { ...this.status, activeProfile: data.activeProfile }
+      this.emit()
+      void this.refresh(true)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: (err as Error).message || '切换失败' }
     }
   }
 

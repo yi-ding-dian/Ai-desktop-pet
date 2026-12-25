@@ -31,6 +31,10 @@ export interface TaskStatusControls {
   balanceStale: boolean
   refreshLlmStatus: () => Promise<void>
   chooseThinkingLevel: (level: string) => Promise<void>
+  /** 切换当前配置的模型（2026-12-25；新任务生效、对话下一轮生效） */
+  chooseModel: (model: string) => Promise<void>
+  /** 切换当前生效的 LLM 配置档案 */
+  chooseProfile: (profileId: string) => Promise<void>
   toggleThinking: () => void
   onLlmStatus: (status: AgentLlmStatus) => void
 }
@@ -123,6 +127,55 @@ export function useTaskStatus(state: AgentState | null): TaskStatusControls {
 
   const toggleThinking = useCallback((): void => setThinkingOpen((open) => !open), [])
 
+  /** 切换当前配置的模型（2026-12-25）：写回当前 LLM 配置档案，新任务生效/对话下一轮生效 */
+  const chooseModel = useCallback(
+    async (model: string): Promise<void> => {
+      const api = agentBridge()
+      const current = llmStatus?.model
+      const next = model.trim()
+      setThinkingOpen(false)
+      if (!api || savingThinking || !next || next === current) return
+      setSavingThinking(true)
+      try {
+        const result = await api.setModel(next)
+        if (!result.ok) showThinkingNotice(result.error ?? '切换模型失败', true)
+        else showThinkingNotice('已切换模型：新任务生效（对话下一轮生效）')
+      } catch (err) {
+        showThinkingNotice(errorText(err), true)
+      } finally {
+        setSavingThinking(false)
+      }
+    },
+    [llmStatus?.model, savingThinking, showThinkingNotice]
+  )
+
+  /** 切换当前生效的 LLM 配置档案（模型/服务商/Key 一起换；2026-12-25） */
+  const chooseProfile = useCallback(
+    async (profileId: string): Promise<void> => {
+      const api = agentBridge()
+      const current = llmStatus?.activeProfile
+      const target = llmStatus?.profiles?.find((item) => item.id === profileId)
+      setThinkingOpen(false)
+      if (!api || savingThinking || !profileId || profileId === current) return
+      setSavingThinking(true)
+      try {
+        const result = await api.setProfile(profileId)
+        if (!result.ok) {
+          showThinkingNotice(result.error ?? '切换配置失败', true)
+        } else if (target && target.configured === false) {
+          showThinkingNotice('已切换，但该配置还没有 API Key，请到设置 → LLM 填写', true)
+        } else {
+          showThinkingNotice('已切换配置：新任务生效（对话下一轮生效）')
+        }
+      } catch (err) {
+        showThinkingNotice(errorText(err), true)
+      } finally {
+        setSavingThinking(false)
+      }
+    },
+    [llmStatus?.activeProfile, llmStatus?.profiles, savingThinking, showThinkingNotice]
+  )
+
   const activeModel = state?.model || llmStatus?.model || ''
   const modelTitle = state?.model ? '当前任务使用的模型' : '当前配置的模型'
   const taskCost = state?.usage.cost ?? 0
@@ -176,6 +229,8 @@ export function useTaskStatus(state: AgentState | null): TaskStatusControls {
     balanceStale,
     refreshLlmStatus,
     chooseThinkingLevel,
+    chooseModel,
+    chooseProfile,
     toggleThinking,
     onLlmStatus: setLlmStatus
   }

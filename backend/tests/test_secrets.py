@@ -156,3 +156,53 @@ def test_file_permission_corrected_on_rewrite(file_only: None) -> None:
 def test_empty_key_rejected() -> None:
     with pytest.raises(ValueError):
         secrets.set_llm_key("   ")
+
+
+# ---------------------------------------------------------------- 多配置档案 Key（2026-12-25）
+
+
+@pytest.fixture
+def profiles_file_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """默认与非默认档案都强制走兜底文件（不触碰真实 keyring）。"""
+    monkeypatch.setattr(secrets, "_keyring_get", lambda: None)
+    monkeypatch.setattr(secrets, "_keyring_set", lambda key: False)
+    monkeypatch.setattr(secrets, "_profile_keyring_get", lambda profile_id: None)
+    monkeypatch.setattr(secrets, "_profile_keyring_set", lambda profile_id, key: False)
+    monkeypatch.setattr(secrets, "_profile_keyring_delete", lambda profile_id: None)
+
+
+def test_profile_key_default_delegates_to_legacy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(secrets.ENV_KEY_NAME, ENV_KEY)
+    assert secrets.get_llm_key_for_profile("default") == ENV_KEY
+    assert secrets.get_llm_key_for_profile("") == ENV_KEY
+    assert secrets.get_llm_key_for_profile(None) == ENV_KEY
+
+
+def test_profile_key_roundtrip_isolated_from_default(profiles_file_only: None) -> None:
+    secrets.set_llm_key(FILE_KEY)
+    secrets.set_llm_key_for_profile("p_colleague", RING_KEY)
+
+    assert secrets.get_llm_key() == FILE_KEY  # default 不受影响
+    assert secrets.get_llm_key_for_profile("default") == FILE_KEY
+    assert secrets.get_llm_key_for_profile("p_colleague") == RING_KEY
+    # 落盘文件里两套分开存，且 default 字段仍在
+    data = json.loads(secrets.secret_file_path().read_text(encoding="utf-8"))
+    assert data["llm_api_key"] == FILE_KEY
+    assert data["profiles"]["p_colleague"] == RING_KEY
+
+
+def test_profile_key_delete(profiles_file_only: None) -> None:
+    secrets.set_llm_key_for_profile("p2", RING_KEY)
+    assert secrets.get_llm_key_for_profile("p2") == RING_KEY
+    secrets.delete_llm_key_for_profile("p2")
+    assert secrets.get_llm_key_for_profile("p2") is None
+    # default 不允许被删
+    secrets.set_llm_key(FILE_KEY)
+    secrets.delete_llm_key_for_profile("default")
+    assert secrets.get_llm_key() == FILE_KEY
+
+
+def test_profile_key_env_has_priority(monkeypatch: pytest.MonkeyPatch, profiles_file_only: None) -> None:
+    secrets.set_llm_key_for_profile("p2", RING_KEY)
+    monkeypatch.setenv(secrets.ENV_KEY_NAME, ENV_KEY)
+    assert secrets.get_llm_key_for_profile("p2") == ENV_KEY

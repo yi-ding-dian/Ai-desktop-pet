@@ -155,6 +155,8 @@ class TestLlmData(EventData):
     base_url: str | None = None
     model: str | None = None
     key: str | None = None
+    #: 用哪个配置档案已保存的 key（2026-12-25；缺省 = 当前生效档案）
+    profile_id: str | None = None
 
 
 class LoadHistoryData(EventData):

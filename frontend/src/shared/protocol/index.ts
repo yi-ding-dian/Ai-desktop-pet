@@ -117,6 +117,8 @@ export interface TestLlmData {
   base_url: string
   model: string
   key?: string | null
+  /** 用哪个配置档案已保存的 key（2026-12-25；缺省 = 当前生效档案） */
+  profile_id?: string | null
 }
 
 /** 拉取历史消息（气泡回填）；session_id 缺省 = 当前连接会话 */

@@ -42,7 +42,7 @@ from backend.modules.tools import ToolRegistry, build_default_registry
 from backend.modules.voice.tts import TTSProvider, create_tts_provider
 from backend.shared.config import AppConfig
 from backend.shared.errors import TtsError, TtsErrorCode
-from backend.shared.secrets import get_llm_key
+from backend.shared.secrets import get_active_llm_key
 
 if TYPE_CHECKING:  # 仅类型注解（运行时经鸭子类型调用，避免多余 import 环）
     from backend.application.memory_service import MemoryService
@@ -58,7 +58,7 @@ def create_llm_provider(config: AppConfig) -> OpenAICompatProvider:
         model=config.llm.model,
         temperature=config.llm.temperature,
         max_tokens=config.llm.max_tokens,
-        key_provider=get_llm_key,
+        key_provider=get_active_llm_key,
     )
 
 

@@ -91,6 +91,7 @@ def _body(**overrides: object) -> dict[str, object]:
     base: dict[str, object] = {
         "configured": True,
         "model": "deepseek-flash",
+        "baseUrl": "https://api.deepseek.com/v1",
         "showBalance": True,
         "showModel": True,
         "showCost": True,
@@ -137,6 +138,7 @@ def test_custom_endpoint_skips_balance(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_httpx(monkeypatch, seen=seen)
     body = _client().get("/internal/llm-status", headers=_HEADER).json()
     assert body == _body(
+        baseUrl="https://my-proxy.example.com/v1",
         balanceSupported=False,
         code="custom_endpoint",
         message="自定义端点不支持查询余额",

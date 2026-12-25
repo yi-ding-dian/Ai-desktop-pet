@@ -26,9 +26,10 @@ from backend.shared.paths import ensure_data_dir, get_data_dir
 
 ENV_KEY_NAME = "PET_LLM_KEY"  # 环境变量名（最高优先级）
 KEYRING_SERVICE = "ai-desktop-pet"  # keyring 服务名
-KEYRING_USERNAME = "llm_api_key"  # keyring 用户名（同一服务下可扩展多个条目）
+KEYRING_USERNAME = "llm_api_key"  # 默认档案的 keyring 用户名；其它档案用 "llm_api_key:<id>"
 SECRET_FILE_NAME = "llm_secret.json"  # 兜底文件（PET_DATA_DIR 下，权限 600）
 _SECRET_FILE_MODE = 0o600
+DEFAULT_PROFILE_ID = "default"
 
 
 def secret_file_path() -> Path:
@@ -74,11 +75,51 @@ def redact(text: str) -> str:
 
 
 def get_llm_key() -> str | None:
-    """按优先级读取 LLM API key；读到的 key 自动登记进脱敏集合，未配置返回 None。"""
+    """按优先级读取默认档案的 LLM API key；读到的 key 自动登记进脱敏集合，未配置返回 None。"""
     key = _from_env() or _from_keyring() or _from_file()
     if key:
         register_secret(key)
     return key
+
+
+def get_llm_key_for_profile(profile_id: str | None) -> str | None:
+    """按档案读取 LLM API key（2026-12-25）。
+
+    - 空 / ``default``：走旧的读取链（env > keyring ``llm_api_key`` > 文件）；
+    - 其它档案：env（若设置，最高优先级）> keyring ``llm_api_key:<id>`` > 文件 ``profiles.<id>``。
+    """
+    pid = (profile_id or "").strip()
+    if not pid or pid == DEFAULT_PROFILE_ID:
+        return get_llm_key()
+    value = (
+        _from_env()
+        or (_profile_keyring_get(pid) or "").strip()
+        or (_from_file_profile(pid) or "").strip()
+    )
+    key = value or None
+    if key:
+        register_secret(key)
+    return key
+
+
+def active_profile_id() -> str:
+    """当前生效的 LLM 档案 id（读 config；失败/缺失回退 default）。"""
+    try:
+        from backend.shared.config import load_config
+
+        llm = getattr(load_config(), "llm", None)
+        pid = getattr(llm, "active_profile", None)
+        return str(pid).strip() if pid else DEFAULT_PROFILE_ID
+    except Exception:
+        return DEFAULT_PROFILE_ID
+
+
+def get_active_llm_key() -> str | None:
+    """当前生效档案的 LLM API key（对话/搜索/任务共用；profile 切换后下一次请求生效）。"""
+    pid = active_profile_id()
+    if pid == DEFAULT_PROFILE_ID:
+        return get_llm_key()
+    return get_llm_key_for_profile(pid)
 
 
 def has_llm_key() -> bool:
@@ -107,6 +148,41 @@ def _keyring_get() -> str | None:
         return None
 
 
+def _profile_username(profile_id: str) -> str:
+    return f"{KEYRING_USERNAME}:{profile_id}"
+
+
+def _profile_keyring_get(profile_id: str) -> str | None:
+    """非默认档案的 keyring 读取（异常视为不可用）。"""
+    try:
+        import keyring
+
+        return keyring.get_password(KEYRING_SERVICE, _profile_username(profile_id))
+    except Exception:
+        return None
+
+
+def _profile_keyring_set(profile_id: str, key: str) -> bool:
+    """非默认档案的 keyring 写入；失败返回 False 由上层回退文件。"""
+    try:
+        import keyring
+
+        keyring.set_password(KEYRING_SERVICE, _profile_username(profile_id), key)
+        return True
+    except Exception:
+        return False
+
+
+def _profile_keyring_delete(profile_id: str) -> None:
+    """删除非默认档案的 keyring 条目（失败忽略）。"""
+    try:
+        import keyring
+
+        keyring.delete_password(KEYRING_SERVICE, _profile_username(profile_id))
+    except Exception:
+        pass
+
+
 def _keyring_set(key: str) -> bool:
     """keyring 写入原语（独立函数便于测试替换）；失败返回 False 由上层回退文件。"""
     try:
@@ -118,22 +194,73 @@ def _keyring_set(key: str) -> bool:
         return False
 
 
-def _from_file() -> str | None:
-    """读兜底文件；不存在 / 损坏时返回 None（损坏不影响主流程，仅记不了日志——这里不引入日志依赖）。"""
+def _load_secret_data() -> dict:
+    """读兜底 JSON（损坏/不存在视为空 dict）。"""
     path = secret_file_path()
     try:
-        raw = path.read_text(encoding="utf-8")
-        value = str(json.loads(raw).get("llm_api_key") or "").strip()
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
     except (OSError, ValueError):
-        return None
+        return {}
+
+
+def _from_file() -> str | None:
+    """读兜底文件（默认档案）；不存在 / 损坏时返回 None。"""
+    value = str(_load_secret_data().get("llm_api_key") or "").strip()
     return value or None
+
+
+def _from_file_profile(profile_id: str) -> str | None:
+    """读兜底文件里某个非默认档案的 key。"""
+    profiles = _load_secret_data().get("profiles")
+    if not isinstance(profiles, dict):
+        return None
+    value = str(profiles.get(profile_id) or "").strip()
+    return value or None
+
+
+def _write_file(key: str) -> Path:
+    return _write_secret_data_update(lambda data: data.__setitem__("llm_api_key", key))
+
+
+def _write_file_profile(profile_id: str, key: str) -> Path:
+    def update(data: dict) -> None:
+        profiles = data.get("profiles")
+        if not isinstance(profiles, dict):
+            profiles = {}
+        profiles[profile_id] = key
+        data["profiles"] = profiles
+
+    return _write_secret_data_update(update)
+
+
+def _write_secret_data_update(mutate) -> Path:
+    """读旧数据 → 改 → 600 权限写回（保留其它档案的 key）。"""
+    data = _load_secret_data()
+    mutate(data)
+    path = ensure_data_dir() / SECRET_FILE_NAME
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _SECRET_FILE_MODE)
+    try:
+        f = os.fdopen(fd, "w", encoding="utf-8")
+    except Exception:
+        os.close(fd)  # fdopen 失败时 fd 未被接管，需自行关闭
+        raise
+    with f:  # 成功接管后由文件对象负责关闭
+        json.dump(data, f, ensure_ascii=False)
+    os.chmod(path, _SECRET_FILE_MODE)  # 文件可能先前以更宽权限存在，强制校正
+    return path
 
 
 # —— 写入 ——
 
 
+def _write_keyring(key: str) -> bool:
+    """写 keyring；不可用 / 失败返回 False（由调用方回退到文件）。"""
+    return _keyring_set(key)
+
+
 def set_llm_key(key: str) -> str:
-    """持久化 key（keyring 优先，失败落 600 文件）；返回落点描述，供调用方记日志。
+    """持久化默认档案的 key（keyring 优先，失败落 600 文件）；返回落点描述，供调用方记日志。
 
     返回值形如 ``"keyring"`` 或 ``"file:<路径>"``（不含 key 本身）。
     """
@@ -147,27 +274,35 @@ def set_llm_key(key: str) -> str:
     return f"file:{_write_file(key)}"
 
 
-def _write_keyring(key: str) -> bool:
-    """写 keyring；不可用 / 失败返回 False（由调用方回退到文件）。"""
-    return _keyring_set(key)
+def set_llm_key_for_profile(profile_id: str | None, key: str) -> str:
+    """持久化指定档案的 key（default 走旧条目；其它档案落 keyring 独立条目 / 兜底文件）。"""
+    pid = (profile_id or "").strip() or DEFAULT_PROFILE_ID
+    key = (key or "").strip()
+    if not key:
+        raise ValueError("key 不能为空")
+    register_secret(key)
+    if pid == DEFAULT_PROFILE_ID:
+        return set_llm_key(key)
+    if _profile_keyring_set(pid, key):
+        return "keyring"
+    return f"file:{_write_file_profile(pid, key)}"
 
 
-def _write_file(key: str) -> Path:
-    """写 600 权限的兜底文件（创建即 600，已存在则校正权限）。
+def delete_llm_key_for_profile(profile_id: str | None) -> None:
+    """删除某个非默认档案的 key（default 不删；删除档案时调用）。"""
+    pid = (profile_id or "").strip()
+    if not pid or pid == DEFAULT_PROFILE_ID:
+        return
+    _profile_keyring_delete(pid)
 
-    平台差异（Windows）：`os.open` 的 mode 与 `os.chmod` 在 Windows 上**只影响"只读"属性**，
-    没有 POSIX 权限位（st_mode 恒 0o666）——即"文件权限 600"这条保护在 Windows 上并不成立，
-    文件对同机其他用户是可读的。Windows 上真正的保护来自 keyring（凭据管理器，按用户加密），
-    本文件只是 keyring 不可用时的兜底；要更强保护需自行加 ACL（当前未做，属已知边界）。
-    """
-    path = ensure_data_dir() / SECRET_FILE_NAME
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _SECRET_FILE_MODE)
+    def update(data: dict) -> None:
+        profiles = data.get("profiles")
+        if isinstance(profiles, dict):
+            profiles.pop(pid, None)
+
+    if not secret_file_path().exists():
+        return
     try:
-        f = os.fdopen(fd, "w", encoding="utf-8")
-    except Exception:
-        os.close(fd)  # fdopen 失败时 fd 未被接管，需自行关闭
-        raise
-    with f:  # 成功接管后由文件对象负责关闭
-        json.dump({"llm_api_key": key}, f, ensure_ascii=False)
-    os.chmod(path, _SECRET_FILE_MODE)  # 文件可能先前以更宽权限存在，强制校正
-    return path
+        _write_secret_data_update(update)
+    except OSError:
+        pass

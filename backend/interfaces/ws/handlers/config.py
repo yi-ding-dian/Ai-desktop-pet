@@ -51,7 +51,10 @@ def register_config_handlers(
         assert settings is not None
         data = cast(TestLlmData, msg.data)
         payload = await settings.test_llm(
-            base_url=data.base_url, model=data.model, key=data.key
+            base_url=data.base_url,
+            model=data.model,
+            key=data.key,
+            profile_id=data.profile_id,
         )
         await ctx.send_event("llm_test_result", payload, reply_to=msg.envelope.id)
 

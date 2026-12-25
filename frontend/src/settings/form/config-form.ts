@@ -17,6 +17,15 @@ import { formatQuietHours, parseQuietHours } from './quiet-hours'
 import { isPetScale } from '../../shared/pet-scale'
 
 /** 表单值（UI 双向绑定；字符串字段保持"用户输入原样"，比较/提交时再 trim） */
+export interface LlmProfileForm {
+  id: string
+  name: string
+  baseUrl: string
+  model: string
+  /** 该档案已保存 key 的掩码（只读展示；快照回填） */
+  keyMasked: string
+}
+
 export interface FormValues {
   llmBaseUrl: string
   llmModel: string
@@ -24,6 +33,12 @@ export interface FormValues {
   llmKeyInput: string
   /** 服务端给出的 key 掩码（只读展示，如 sk-****f3a9 / (未配置)） */
   llmKeyMasked: string
+  /** LLM 配置档案列表（2026-12-25；全部档案都在这，当前档案以 llmProfileName/llmBaseUrl/llmModel 的草稿值为准） */
+  llmProfiles: LlmProfileForm[]
+  /** 当前选中的配置档案 id（保存时作为 active_profile 生效） */
+  llmActiveProfile: string
+  /** 当前档案的显示名 */
+  llmProfileName: string
   petName: string
   /** 宠物缩放档位（'0.8'/'0.9'/'1.0'/'1.1'/'1.2'；下拉选择，见 PetPanel） */
   petScale: string
@@ -70,6 +85,11 @@ export const EMPTY_FORM: FormValues = {
   llmModel: '',
   llmKeyInput: '',
   llmKeyMasked: '',
+  llmProfiles: [
+    { id: 'default', name: '默认配置', baseUrl: '', model: 'deepseek-flash', keyMasked: '' }
+  ],
+  llmActiveProfile: 'default',
+  llmProfileName: '默认配置',
   petName: '',
   petScale: '1.0',
   bubbleIdleSeconds: '30',
@@ -148,6 +168,54 @@ function readKeyMask(config: ConfigData, llm: Record<string, unknown> | undefine
   return ''
 }
 
+/** 读 LLM 配置档案列表（快照 → 表单）；缺失/空时按当前 base_url/model 造默认档案 */
+function readLlmProfiles(
+  llm: Record<string, unknown> | undefined,
+  fallbackBaseUrl: string,
+  fallbackModel: string,
+  fallbackMask: string
+): LlmProfileForm[] {
+  const raw = Array.isArray(llm?.profiles) ? (llm?.profiles as unknown[]) : []
+  const list: LlmProfileForm[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const p = item as Record<string, unknown>
+    const id = asString(p.id) ?? ''
+    if (!id) continue
+    list.push({
+      id,
+      name: asString(p.name) ?? id,
+      baseUrl: asString(p.base_url) ?? '',
+      model: asString(p.model) ?? 'deepseek-flash',
+      keyMasked: asString(p.api_key) ?? ''
+    })
+  }
+  if (list.length === 0) {
+    list.push({
+      id: 'default',
+      name: '默认配置',
+      baseUrl: fallbackBaseUrl,
+      model: fallbackModel || 'deepseek-flash',
+      keyMasked: fallbackMask
+    })
+  }
+  return list
+}
+
+/** 把表单里当前档案的草稿值（名称/base/model）同步回档案数组（切换/保存时用） */
+export function syncLlmProfilesWithForm(form: FormValues): LlmProfileForm[] {
+  return form.llmProfiles.map((profile) =>
+    profile.id === form.llmActiveProfile
+      ? {
+          ...profile,
+          name: form.llmProfileName.trim() || profile.name,
+          baseUrl: form.llmBaseUrl.trim(),
+          model: form.llmModel.trim()
+        }
+      : profile
+  )
+}
+
 // ------------------------------------------------------------------ 快照 → 表单
 
 /** config 快照（后端 `config` 事件）→ 表单值 */
@@ -161,11 +229,28 @@ export function snapshotToForm(config: ConfigData): FormValues {
   const search = asObject(config.search)
   const agent = asObject(config.agent)
 
+  // LLM 多配置档案（2026-12-25）：旧快照没有 profiles 时按当前 base_url/model 造一个 default
+  const fallbackMask = readKeyMask(config, llm)
+  const llmProfiles = readLlmProfiles(
+    llm,
+    asString(llm?.base_url) ?? '',
+    asString(llm?.model) ?? 'deepseek-flash',
+    fallbackMask
+  )
+  const activeRaw = asString(llm?.active_profile) ?? ''
+  const activeProfile =
+    llmProfiles.find((item) => item.id === activeRaw) ??
+    llmProfiles.find((item) => item.id === 'default') ??
+    llmProfiles[0]
+
   return {
-    llmBaseUrl: asString(llm?.base_url) ?? '',
-    llmModel: asString(llm?.model) ?? '',
+    llmBaseUrl: asString(llm?.base_url) ?? activeProfile.baseUrl,
+    llmModel: asString(llm?.model) ?? activeProfile.model,
     llmKeyInput: '', // 永远不回填明文/掩码到输入框（掩码单独字段展示）
-    llmKeyMasked: readKeyMask(config, llm),
+    llmKeyMasked: activeProfile.keyMasked || fallbackMask,
+    llmProfiles,
+    llmActiveProfile: activeProfile.id,
+    llmProfileName: activeProfile.name,
     petName: asString(pet?.name) ?? '',
     petScale: asScaleText(pet?.scale) ?? '1.0',
     bubbleIdleSeconds: asNumberText(pet?.bubble_idle_seconds) ?? '30',
@@ -212,10 +297,29 @@ export function buildPatch(
   const patch: Record<string, unknown> = {}
 
   const llm: Record<string, unknown> = {}
-  if (form.llmBaseUrl.trim() !== baseline.llmBaseUrl.trim()) llm.base_url = form.llmBaseUrl.trim()
-  if (form.llmModel.trim() !== baseline.llmModel.trim()) llm.model = form.llmModel.trim()
+  const currentProfiles = syncLlmProfilesWithForm(form)
+  const baseProfiles = syncLlmProfilesWithForm(baseline)
+  const profilesChanged = JSON.stringify(currentProfiles) !== JSON.stringify(baseProfiles)
   const newKey = form.llmKeyInput.trim()
-  if (newKey) llm.api_key = newKey // key 专用字段：空 = 不修改
+  const llmChanged =
+    profilesChanged ||
+    form.llmActiveProfile !== baseline.llmActiveProfile ||
+    form.llmBaseUrl.trim() !== baseline.llmBaseUrl.trim() ||
+    form.llmModel.trim() !== baseline.llmModel.trim() ||
+    newKey.length > 0
+  if (llmChanged) {
+    // 多配置（2026-12-25）：发送完整档案列表 + 当前生效档案 + 主字段镜像（不含 key 掩码字段）
+    llm.profiles = currentProfiles.map((profile) => ({
+      id: profile.id,
+      name: profile.name,
+      base_url: profile.baseUrl,
+      model: profile.model
+    }))
+    llm.active_profile = form.llmActiveProfile
+    llm.base_url = form.llmBaseUrl.trim()
+    llm.model = form.llmModel.trim()
+    if (newKey) llm.api_key = newKey // key 专用字段：空 = 不修改当前档案的 key
+  }
   if (Object.keys(llm).length > 0) patch.llm = llm
 
   const petPatch: Record<string, unknown> = {}

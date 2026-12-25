@@ -706,6 +706,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC_AGENT.SET_THINKING_LEVEL, (_event, level: unknown) =>
     llmStatusMonitor.setThinkingLevel(typeof level === 'string' ? level : '')
   )
+  ipcMain.handle(IPC_AGENT.SET_LLM_MODEL, (_event, model: unknown) =>
+    llmStatusMonitor.setModel(typeof model === 'string' ? model : '')
+  )
+  ipcMain.handle(IPC_AGENT.SET_LLM_PROFILE, (_event, profileId: unknown) =>
+    llmStatusMonitor.setProfile(typeof profileId === 'string' ? profileId : '')
+  )
 
   // 默认工作区（config.toml [agent]）；配置无效时 invoke 直接 reject，任务页展示原因
   ipcMain.handle(IPC_AGENT.GET_DEFAULT_WORKSPACE, () => resolveDefaultWorkspace())

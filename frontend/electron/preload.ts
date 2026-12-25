@@ -745,6 +745,14 @@ const api: PetBridgeApi = {
       return ipcRenderer.invoke(IPC_AGENT.SET_THINKING_LEVEL, level)
     },
 
+    setModel(model: string): Promise<{ ok: boolean; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.SET_LLM_MODEL, model)
+    },
+
+    setProfile(profileId: string): Promise<{ ok: boolean; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.SET_LLM_PROFILE, profileId)
+    },
+
     onLlmStatus(cb: (status: AgentLlmStatus) => void): () => void {
       const listener = (_event: Electron.IpcRendererEvent, status: AgentLlmStatus): void =>
         cb(status)

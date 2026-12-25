@@ -27,7 +27,7 @@ from backend.modules.search.provider import (
     SearchResult,
 )
 from backend.shared.config import SearchConfig
-from backend.shared.secrets import get_llm_key
+from backend.shared.secrets import get_active_llm_key
 
 #: Search / Fetch 各自 5 QPS；留一点余量，避免卡在边界
 _MIN_INTERVAL_SECONDS = 0.21
@@ -58,7 +58,7 @@ class DeepSeekSearchProvider(SearchProvider):
         self,
         config: Callable[[], SearchConfig],
         *,
-        key_provider: Callable[[], str | None] = get_llm_key,
+        key_provider: Callable[[], str | None] = get_active_llm_key,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._config = config

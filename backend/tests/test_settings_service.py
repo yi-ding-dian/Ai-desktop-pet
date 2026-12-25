@@ -389,3 +389,142 @@ def test_test_llm_omits_models_when_unavailable_and_defaults_to_current() -> Non
         assert fake.calls == [{"base_url": None, "model": None, "api_key": None}]
 
     asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- LLM 多配置档案（2026-12-25）
+
+
+def test_apply_patch_llm_profiles_add_switch_delete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """新增/切换/删除配置档案：key 按档案隔离、快照回映射码、删除档案清理 key。"""
+    monkeypatch.setattr(secrets, "_profile_keyring_get", lambda profile_id: None)
+    monkeypatch.setattr(secrets, "_profile_keyring_set", lambda profile_id, key: False)
+    monkeypatch.setattr(secrets, "_profile_keyring_delete", lambda profile_id: None)
+    default_key = "sk-default-key-12345678"
+    colleague_key = "sk-colleague-key-87654321"
+
+    async def scenario() -> None:
+        service, runtime = make_service()
+        await service.apply_patch({"llm": {"api_key": default_key}})
+
+        models = [
+            {
+                "id": "default",
+                "name": "我的 DeepSeek",
+                "base_url": "https://api.deepseek.com/v1",
+                "model": "deepseek-flash",
+            },
+            {
+                "id": "p_colleague",
+                "name": "同事 Key · v4-pro",
+                "base_url": "https://api.deepseek.com/v1",
+                "model": "deepseek-v4-pro",
+            },
+        ]
+        snapshot = await service.apply_patch(
+            {
+                "llm": {
+                    "profiles": models,
+                    "active_profile": "p_colleague",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "model": "deepseek-v4-pro",
+                    "api_key": colleague_key,
+                }
+            }
+        )
+        # 快照：当前生效档案 + 各档案掩码，绝不回明文
+        assert snapshot["llm"]["active_profile"] == "p_colleague"
+        assert snapshot["llm"]["model"] == "deepseek-v4-pro"
+        assert snapshot["llm"]["api_key"] == secrets.mask_secret(colleague_key)
+        masks = {item["id"]: item["api_key"] for item in snapshot["llm"]["profiles"]}
+        assert masks == {
+            "default": secrets.mask_secret(default_key),
+            "p_colleague": secrets.mask_secret(colleague_key),
+        }
+        assert colleague_key not in json.dumps(snapshot, ensure_ascii=False)
+        assert default_key not in json.dumps(snapshot, ensure_ascii=False)
+        # key 按档案隔离；运行时 provider 用新模型
+        assert secrets.get_llm_key_for_profile("p_colleague") == colleague_key
+        assert secrets.get_llm_key() == default_key
+        assert runtime.llm.current._model == "deepseek-v4-pro"  # noqa: SLF001
+        # 配置文件里有档案但没有 key
+        raw = (tmp_path / "config.toml").read_text(encoding="utf-8")
+        assert "p_colleague" in raw and colleague_key not in raw
+
+        # 切回 default（不改档案列表，只切 active + 主字段）
+        snapshot = await service.apply_patch(
+            {
+                "llm": {
+                    "active_profile": "default",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "model": "deepseek-flash",
+                }
+            }
+        )
+        assert snapshot["llm"]["active_profile"] == "default"
+        assert snapshot["llm"]["api_key"] == secrets.mask_secret(default_key)
+        assert runtime.llm.current._model == "deepseek-flash"  # noqa: SLF001
+
+        # 删除 p_colleague：档案移除 + 它的 key 一并清理
+        snapshot = await service.apply_patch(
+            {
+                "llm": {
+                    "profiles": [models[0]],
+                    "active_profile": "default",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "model": "deepseek-flash",
+                }
+            }
+        )
+        assert [item["id"] for item in snapshot["llm"]["profiles"]] == ["default"]
+        assert secrets.get_llm_key_for_profile("p_colleague") is None
+        assert secrets.get_llm_key() == default_key
+
+    asyncio.run(scenario())
+
+
+def test_test_llm_defaults_to_profile_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """test_llm 缺省 key 用指定档案（缺省当前生效档案）已保存的 key。"""
+    monkeypatch.setattr(secrets, "_profile_keyring_get", lambda profile_id: None)
+    monkeypatch.setattr(secrets, "_profile_keyring_set", lambda profile_id, key: False)
+    monkeypatch.setattr(secrets, "_profile_keyring_delete", lambda profile_id: None)
+
+    async def scenario() -> None:
+        service, runtime = make_service()
+        await service.apply_patch({"llm": {"api_key": "sk-default-key-12345678"}})
+        await service.apply_patch(
+            {
+                "llm": {
+                    "profiles": [
+                        {
+                            "id": "default",
+                            "name": "默认",
+                            "base_url": "https://api.deepseek.com/v1",
+                            "model": "deepseek-flash",
+                        },
+                        {
+                            "id": "p2",
+                            "name": "二号",
+                            "base_url": "https://api.deepseek.com/v1",
+                            "model": "deepseek-v4-pro",
+                        },
+                    ],
+                    "active_profile": "p2",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "model": "deepseek-v4-pro",
+                    "api_key": "sk-profile2-key-abcdef12",
+                }
+            }
+        )
+        fake = FakeProbeProvider(ProbeResult(ok=True, message="ok"))
+        runtime.llm.swap(fake)  # type: ignore[arg-type]
+
+        await service.test_llm()  # 缺省：当前生效档案 p2 的 key
+        assert fake.calls[-1]["api_key"] == "sk-profile2-key-abcdef12"
+
+        await service.test_llm(profile_id="default")  # 指定 default 档案的 key
+        assert fake.calls[-1]["api_key"] == "sk-default-key-12345678"
+
+        await service.test_llm(profile_id="p2", key="explicit-key-xyz")
+        assert fake.calls[-1]["api_key"] == "explicit-key-xyz"
+
+    asyncio.run(scenario())

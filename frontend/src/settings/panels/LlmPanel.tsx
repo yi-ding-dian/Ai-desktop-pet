@@ -16,6 +16,7 @@ import { Button } from '../../shared/ui'
 import Section from '../components/section'
 import { Field, SelectField, TextField } from '../components/fields'
 import { findProvider, LLM_PROVIDER_PRESETS, matchProviderId } from '../form/llm-providers'
+import { syncLlmProfilesWithForm, type LlmProfileForm } from '../form/config-form'
 import type { TestResult } from '../hooks/useSettingsController'
 import type { PanelProps } from './panel-props'
 
@@ -70,18 +71,122 @@ export default function LlmPanel({
   // 模型选项：测试成功 → 下拉；当前值不在列表时补一项（避免值丢失）
   const modelOptions = useMemo(() => {
     const base = (models ?? []).map((m) => ({ value: m, label: m }))
+    if (!form.llmModel && base.length === 0) return base
     if (form.llmModel && !base.some((o) => o.value === form.llmModel)) {
       return [{ value: form.llmModel, label: `${form.llmModel}（当前）` }, ...base]
     }
     return base
   }, [models, form.llmModel])
 
+  // ---- 多配置档案（2026-12-25）：下拉选择即“当前编辑/保存后生效”的配置
+  const syncedProfiles = useMemo(
+    () => syncLlmProfilesWithForm(form),
+    [form.llmProfiles, form.llmActiveProfile, form.llmProfileName, form.llmBaseUrl, form.llmModel]
+  )
+  const profileOptions = useMemo(
+    () =>
+      syncedProfiles.map((profile) => {
+        // 预设服务商：显示模型名；自定义服务商（内网网关等）：显示 API 地址（2026-12-25 用户建议）
+        const providerId = matchProviderId(profile.baseUrl)
+        const suffix =
+          providerId === null || providerId === 'custom'
+            ? profile.baseUrl.trim() || '未设地址'
+            : profile.model || '未设模型'
+        return {
+          value: profile.id,
+          label: `${profile.name || '未命名'} · ${suffix}`
+        }
+      }),
+    [syncedProfiles]
+  )
+
+  /** 载入某个档案到表单镜像字段（名称/地址/模型/掩码） */
+  const loadProfile = (profile: LlmProfileForm): void => {
+    setField('llmActiveProfile', profile.id)
+    setField('llmProfileName', profile.name)
+    setField('llmBaseUrl', profile.baseUrl)
+    setField('llmModel', profile.model)
+    setField('llmKeyMasked', profile.keyMasked)
+    setField('llmKeyInput', '')
+    setEditingKey(false)
+  }
+
+  const switchProfile = (id: string): void => {
+    if (id === form.llmActiveProfile) return
+    const synced = syncLlmProfilesWithForm(form)
+    const target = synced.find((profile) => profile.id === id)
+    if (!target) return
+    setField('llmProfiles', synced)
+    loadProfile(target)
+  }
+
+  const addProfile = (): void => {
+    const synced = syncLlmProfilesWithForm(form)
+    const existing = new Set(synced.map((profile) => profile.id))
+    let id = `p_${Date.now().toString(36)}`
+    while (existing.has(id)) id = `${id}x`
+    let name = '新配置'
+    let suffix = 2
+    while (synced.some((profile) => profile.name === name)) {
+      name = `新配置 ${suffix}`
+      suffix += 1
+    }
+    const draft: LlmProfileForm = {
+      id,
+      name,
+      // 复制当前配置的地址/模型作起点（Key 不复制，需单独填）
+      baseUrl: form.llmBaseUrl.trim() || 'https://api.deepseek.com/v1',
+      model: form.llmModel.trim() || 'deepseek-flash',
+      keyMasked: ''
+    }
+    setField('llmProfiles', [...synced, draft])
+    loadProfile(draft)
+  }
+
+  const removeProfile = (): void => {
+    if (form.llmActiveProfile === 'default') return
+    const synced = syncLlmProfilesWithForm(form)
+    const remaining = synced.filter((profile) => profile.id !== form.llmActiveProfile)
+    if (remaining.length === 0) return
+    const fallback = remaining.find((profile) => profile.id === 'default') ?? remaining[0]
+    setField('llmProfiles', remaining)
+    loadProfile(fallback)
+  }
+
   return (
-    <Section title="LLM" desc="对话模型（OpenAI 兼容接口）。密钥保存在本机钥匙串，不写入配置文件。">
+    <Section
+      title="LLM"
+      desc="对话模型（OpenAI 兼容接口）。可保存多个配置随时切换；密钥保存在本机钥匙串，不写入配置文件。"
+    >
+      <Field
+        label="配置"
+        hint="多个模型/Key 配置（如自己的 Key、同事的 Key）随时切换；选中的配置点保存后生效（对话与任务共用；已有任务保持原模型，新任务生效）"
+      >
+        <div className="pui-row">
+          <SelectField
+            value={form.llmActiveProfile}
+            onValueChange={switchProfile}
+            options={profileOptions}
+          />
+          <Button onClick={addProfile}>新增</Button>
+          {form.llmActiveProfile !== 'default' ? (
+            <Button onClick={removeProfile}>删除</Button>
+          ) : null}
+        </div>
+      </Field>
+
+      <Field label="配置名称" hint="给这个配置起个好认的名字（如「我的 DeepSeek」「同事 Key · v4-pro」）">
+        <TextField
+          value={form.llmProfileName}
+          onValueChange={(v) => setField('llmProfileName', v)}
+          placeholder="默认配置"
+        />
+      </Field>
+
       <div className={guide ? 'set-guide-focus' : undefined}>
         <Field
           label={guide ? '① 选择服务商' : '服务商'}
-          hint={guide ? '选一个服务商，地址与模型会自动填好（本地部署选倒数第二项）' : '换服务商时选择即可（会覆盖 API 地址与模型）'}
+          hint={guide ? '选一个服务商，地址与模型会自动填好（本地部署选倒数第二项）' : '换服务商时选择即可（会覆盖当前配置的 API 地址与模型）'}
         >
           <SelectField
             value={providerId ?? 'none'}
@@ -118,7 +223,7 @@ export default function LlmPanel({
         label="API Key"
         hint={
           <>
-            留空 = 不修改已保存的 Key；新 Key 保存后立即生效
+            留空 = 不修改当前配置已保存的 Key；新 Key 保存后立即生效
             {preset?.keyUrl ? (
               <>
                 {' · '}

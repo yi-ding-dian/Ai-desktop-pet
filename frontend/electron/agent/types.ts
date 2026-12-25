@@ -235,9 +235,21 @@ export interface AgentTaskSummary {
  * 余额只对 DeepSeek 官方端点可用；自定义端点或未配置 Key 时
  * ``balanceSupported=false``，主进程保留上一次成功值并在 ``code/message`` 里说明原因。
  */
+/** LLM 配置档案（任务页顶部模型切换菜单用；不含 Key，2026-12-25） */
+export interface AgentLlmProfileOption {
+  id: string
+  name: string
+  model: string
+  baseUrl: string
+  /** 该档案是否已保存 API Key */
+  configured: boolean
+}
+
 export interface AgentLlmStatus {
   /** 配置里的模型名（任务运行中应优先用 AgentState.model） */
   model: string
+  /** 当前配置的 API 地址（模型候选/配置显示用） */
+  baseUrl: string
   configured: boolean
   /** 任务页顶部显示项（设置 → 任务；默认全部关闭） */
   showBalance: boolean
@@ -247,6 +259,10 @@ export interface AgentLlmStatus {
   thinkingLevel: string
   /** 当前模型支持的思考强度（顶部菜单只列这些） */
   thinkingLevels: string[]
+  /** 可用 LLM 配置档案列表（顶部切换配置用） */
+  profiles: AgentLlmProfileOption[]
+  /** 当前生效配置档案 id */
+  activeProfile: string
   balanceSupported: boolean
   currency: string
   total: number | null

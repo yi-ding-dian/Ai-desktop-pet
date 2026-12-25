@@ -369,6 +369,10 @@ export const IPC_AGENT = {
   REFRESH_LLM_STATUS: 'agent:refresh-llm-status',
   /** 切换下次新任务的思考强度（invoke（low|high|max）→ {ok, error?}） */
   SET_THINKING_LEVEL: 'agent:set-thinking-level',
+  /** 切换当前配置的模型（invoke(model) → {ok, error?}；2026-12-25；写回当前 LLM 档案） */
+  SET_LLM_MODEL: 'agent:set-llm-model',
+  /** 切换当前生效的 LLM 配置档案（invoke(profileId) → {ok, error?}；模型/服务商/Key 一起换） */
+  SET_LLM_PROFILE: 'agent:set-llm-profile',
   /** 主 → 工作窗：模型/余额更新（payload: AgentLlmStatus；10 分钟轮询） */
   LLM_STATUS: 'agent:llm-status',
   /** 任务记忆列表（invoke → AgentMemoryGroup[]；设置 → 记忆 页展示用） */

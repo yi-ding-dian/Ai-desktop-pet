@@ -43,7 +43,7 @@ from backend.modules.search import DeepSeekSearchProvider
 from backend.shared.config import load_config
 from backend.shared.db import connect_db, get_db_path
 from backend.shared.logging import setup_logging
-from backend.shared.secrets import get_llm_key, mask_secret
+from backend.shared.secrets import get_active_llm_key, mask_secret
 
 HOST = "127.0.0.1"
 READY_PREFIX = "PET_READY "
@@ -104,7 +104,7 @@ def main() -> int:
         "LLM 装配：base_url={} model={} key={}",
         app_config.llm.base_url or "(未配置，聊天时引导去设置)",
         app_config.llm.model,
-        mask_secret(get_llm_key()),  # 只记掩码，绝不记明文
+        mask_secret(get_active_llm_key()),  # 只记掩码，绝不记明文
     )
 
     pipeline = ChatPipeline(
@@ -183,6 +183,8 @@ def main() -> int:
         internal_token=(os.environ.get("PET_INTERNAL_TOKEN") or "").strip() or None,
         # 任务模式的联网搜索 / 抓取复用同一份 SearchService（开关即「设置 → 搜索」）
         search=search_service,
+        # 任务页顶部切换 LLM 配置/模型（/internal/llm-switch）复用设置服务：校验 + 写盘 + 热更
+        settings=settings,
     )
 
     config = uvicorn.Config(

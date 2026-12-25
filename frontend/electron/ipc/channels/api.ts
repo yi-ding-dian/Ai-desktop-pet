@@ -400,6 +400,10 @@ export interface PetBridgeApi {
     refreshLlmStatus(): Promise<AgentLlmStatus>
     /** 切换下次新任务的思考强度 */
     setThinkingLevel(level: 'low' | 'high' | 'max'): Promise<{ ok: boolean; error?: string }>
+    /** 切换当前配置的模型（写回当前 LLM 配置档案；新任务/对话下一轮生效） */
+    setModel(model: string): Promise<{ ok: boolean; error?: string }>
+    /** 切换当前生效的 LLM 配置档案（模型/服务商/Key 一起换） */
+    setProfile(profileId: string): Promise<{ ok: boolean; error?: string }>
     /** 订阅模型/余额更新；返回取消订阅函数 */
     onLlmStatus(cb: (status: AgentLlmStatus) => void): () => void
     /** 任务记忆列表（设置 → 记忆 页：全局 + 所有项目分组） */

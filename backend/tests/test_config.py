@@ -297,3 +297,104 @@ def test_search_config_defaults_validation_and_missing_section(tmp_path: Path) -
     assert "[search]" in text
     assert "enabled = false" in text
     assert load_config(path).search.enabled is False
+
+
+# ---------------------------------------------------------------- LLM 多配置档案（2026-12-25）
+
+
+def test_llm_profiles_default_migration() -> None:
+    """旧配置（无 profiles）：自动补 default 档案，active=default，主字段与档案一致。"""
+    cfg = AppConfig()
+    assert [p.id for p in cfg.llm.profiles] == ["default"]
+    assert cfg.llm.active_profile == "default"
+    assert cfg.llm.profiles[0].base_url == cfg.llm.base_url
+    assert cfg.llm.profiles[0].model == cfg.llm.model
+
+    cfg2 = AppConfig.model_validate(
+        {"llm": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-v4-pro"}}
+    )
+    assert cfg2.llm.profiles[0].base_url == "https://api.deepseek.com/v1"
+    assert cfg2.llm.profiles[0].model == "deepseek-v4-pro"
+
+
+def test_llm_profiles_validation() -> None:
+    """profiles 校验：id 重复/非法、名称与模型为空、base_url 非法都拒绝。"""
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate(
+            {
+                "llm": {
+                    "active_profile": "a",
+                    "profiles": [
+                        {"id": "a", "name": "A", "base_url": "", "model": "m"},
+                        {"id": "a", "name": "B", "base_url": "", "model": "m"},
+                    ],
+                }
+            }
+        )
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate(
+            {"llm": {"profiles": [{"id": "bad id!", "name": "A", "model": "m"}]}}
+        )
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate(
+            {"llm": {"profiles": [{"id": "p1", "name": "   ", "model": "m"}]}}
+        )
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate(
+            {"llm": {"profiles": [{"id": "p1", "name": "A", "base_url": "ftp://x", "model": "m"}]}}
+        )
+
+
+def test_llm_profiles_save_and_load_roundtrip(tmp_path: Path) -> None:
+    """两个档案 + active 切换：save_config 写盘后 load_config 读回一致（tomlkit 能写数组表）。"""
+    cfg = AppConfig.model_validate(
+        {
+            "llm": {
+                "active_profile": "p_colleague",
+                "profiles": [
+                    {
+                        "id": "default",
+                        "name": "我的 DeepSeek",
+                        "base_url": "https://api.deepseek.com/v1",
+                        "model": "deepseek-flash",
+                    },
+                    {
+                        "id": "p_colleague",
+                        "name": "同事 Key · v4-pro",
+                        "base_url": "https://api.deepseek.com/v1",
+                        "model": "deepseek-v4-pro",
+                    },
+                ],
+            }
+        }
+    )
+    assert cfg.llm.model == "deepseek-v4-pro"  # 主字段同步当前档案
+    assert cfg.llm.base_url == "https://api.deepseek.com/v1"
+
+    path = tmp_path / "config.toml"
+    save_config(cfg, path)
+    text = path.read_text(encoding="utf-8")
+    assert "p_colleague" in text
+    assert "deepseek-v4-pro" in text
+
+    back = load_config(path)
+    assert back.llm.active_profile == "p_colleague"
+    assert [p.id for p in back.llm.profiles] == ["default", "p_colleague"]
+    assert [p.name for p in back.llm.profiles] == ["我的 DeepSeek", "同事 Key · v4-pro"]
+    assert back.llm.model == "deepseek-v4-pro"
+
+
+def test_llm_profiles_invalid_active_falls_back() -> None:
+    cfg = AppConfig.model_validate(
+        {
+            "llm": {
+                "active_profile": "missing",
+                "profiles": [
+                    {"id": "default", "name": "默认", "base_url": "", "model": "m1"},
+                    {"id": "p2", "name": "二号", "base_url": "", "model": "m2"},
+                ],
+            }
+        }
+    )
+    assert cfg.llm.active_profile == "default"
+    assert cfg.llm.model == "m1"

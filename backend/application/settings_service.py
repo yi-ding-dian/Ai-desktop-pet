@@ -24,7 +24,12 @@ from pydantic import ValidationError
 
 from backend.application.runtime import Runtime
 from backend.shared.config import AppConfig, save_config
-from backend.shared.secrets import get_llm_key, mask_secret, set_llm_key
+from backend.shared.secrets import (
+    delete_llm_key_for_profile,
+    get_llm_key_for_profile,
+    mask_secret,
+    set_llm_key_for_profile,
+)
 
 #: patch 允许出现的配置域（与设置面板分区一致，§7.6.1；reminders 暂只在配置文件/热更可用）
 _ALLOWED_SECTIONS = (
@@ -71,9 +76,16 @@ class SettingsService:
         ``llm.key``（别名）；两者都只含掩码，**绝不回明文**。
         """
         data = self._runtime.config.model_dump(mode="json")
-        masked = mask_secret(get_llm_key())
+        active_id = str(data.get("llm", {}).get("active_profile") or "default")
+        masked = mask_secret(get_llm_key_for_profile(active_id))
         data["llm"]["api_key"] = masked
         data["llm"]["key"] = masked
+        # 每个配置档案的 key 掩码（2026-12-25：多配置切换时按档案展示各自掩码）
+        profiles = data["llm"].get("profiles")
+        if isinstance(profiles, list):
+            for item in profiles:
+                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                    item["api_key"] = mask_secret(get_llm_key_for_profile(item["id"]))
         return data
 
     # ---------------------------------------------------------------- set_config
@@ -86,16 +98,28 @@ class SettingsService:
         - 写盘 / 装配的意外异常向上抛（dispatcher 兜底为 INTERNAL）；
         - 单项装配失败（如未知 TTS provider）由 Runtime 内部降级，不算失败。
         """
+        old_profiles = {item.id for item in self._runtime.config.llm.profiles}
         new_config = self._merge_and_validate(patch)
         new_key = _extract_key(patch)
         if new_key is not None:
-            where = set_llm_key(new_key)  # 落 keyring（不可用时自动落 600 权限文件）
-            logger.info("LLM key 已更新（落点：{}，明文不落日志）", where)
+            # key 写到当前生效档案（设置窗选中的配置保存后即生效）
+            where = set_llm_key_for_profile(new_config.llm.active_profile, new_key)
+            logger.info(
+                "LLM key 已更新（档案：{}，落点：{}，明文不落日志）",
+                new_config.llm.active_profile,
+                where,
+            )
+        # 被删除档案的 key 一并清理（default 不删）
+        new_ids = {item.id for item in new_config.llm.profiles}
+        for removed in sorted(old_profiles - new_ids):
+            if removed != "default":
+                delete_llm_key_for_profile(removed)
         save_config(new_config, self._config_path)
         await self._runtime.apply(new_config)
         logger.info(
-            "配置已保存并热重装配：llm.model={} pet.name={}",
+            "配置已保存并热重装配：llm.model={} profile={} pet.name={}",
             new_config.llm.model,
+            new_config.llm.active_profile,
             new_config.pet.name,
         )
         return self.snapshot()
@@ -108,13 +132,18 @@ class SettingsService:
         base_url: str | None = None,
         model: str | None = None,
         key: str | None = None,
+        profile_id: str | None = None,
     ) -> dict[str, Any]:
         """测试连接（§3.2 ``test_llm`` → §3.3 ``llm_test_result`` 载荷）。
 
-        base_url / model 缺省用当前配置；key 缺省用读取链（keyring 为主）。
+        base_url / model 缺省用当前配置；key 缺省用指定档案（profile_id，缺省当前生效档案）已保存的 key。
         """
+        api_key = key
+        if api_key is None or not str(api_key).strip():
+            pid = profile_id or self._runtime.config.llm.active_profile
+            api_key = get_llm_key_for_profile(pid)
         result = await self._runtime.llm.probe(
-            base_url=base_url, model=model, api_key=key
+            base_url=base_url, model=model, api_key=api_key
         )
         payload: dict[str, Any] = {"ok": result.ok, "message": result.message}
         if result.models:
@@ -149,6 +178,57 @@ class SettingsService:
                 raise ConfigInvalid(
                     f"{section} 下不支持的字段：{', '.join(unknown_fields)}"
                 )
+            if section == "llm":
+                if "profiles" in config_values and isinstance(config_values["profiles"], list):
+                    # 新语义：档案列表 + active_profile 为准，先把主字段同步成当前生效档案的值，
+                    # 避免 validator 以旧的主字段反向覆盖新档案
+                    profiles = config_values["profiles"]
+                    ids = [p.get("id") for p in profiles if isinstance(p, dict)]
+                    active_id = (
+                        config_values.get("active_profile")
+                        or merged["llm"].get("active_profile")
+                        or "default"
+                    )
+                    if active_id not in ids:
+                        active_id = "default" if "default" in ids else (ids[0] if ids else "default")
+                    active_item = next(
+                        (p for p in profiles if isinstance(p, dict) and p.get("id") == active_id),
+                        None,
+                    )
+                    if active_item is not None:
+                        if "base_url" in active_item:
+                            merged["llm"]["base_url"] = active_item["base_url"]
+                        if "model" in active_item:
+                            merged["llm"]["model"] = active_item["model"]
+                else:
+                    # 旧语义（只改主字段）或只切 active_profile：先找到目标档案，
+                    # 显式给的主字段写回档案；没给的主字段从目标档案同步（避免旧值覆盖新档案）
+                    profiles = merged["llm"].get("profiles") or []
+                    active_id = config_values.get(
+                        "active_profile", merged["llm"].get("active_profile") or "default"
+                    )
+                    target = next(
+                        (
+                            item
+                            for item in profiles
+                            if isinstance(item, dict) and item.get("id") == active_id
+                        ),
+                        None,
+                    )
+                    if target is not None:
+                        if "base_url" in config_values:
+                            target["base_url"] = config_values["base_url"]
+                        else:
+                            merged["llm"]["base_url"] = target.get(
+                                "base_url", merged["llm"].get("base_url", "")
+                            )
+                        if "model" in config_values:
+                            target["model"] = config_values["model"]
+                        else:
+                            merged["llm"]["model"] = target.get(
+                                "model", merged["llm"].get("model", "")
+                            )
+                    merged["llm"]["profiles"] = profiles
             merged[section].update(config_values)
 
         # 任务默认工作区：设置面板保存时校验目录存在（手改 config.toml 仍宽松，

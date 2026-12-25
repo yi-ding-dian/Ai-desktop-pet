@@ -462,9 +462,16 @@ export function useSettingsController(): SettingsController {
     pendingRef.current = 'test'
     setTesting(true)
     setTestResult(null)
-    // key 输入为空时省略（后端用已保存的 key 测试）
+    // key 输入为空时省略（后端用该配置档案已保存的 key 测试；profile_id 指定档案，缺省当前生效档案）
     const key = current.llmKeyInput.trim()
-    if (!client.testLlm({ base_url: baseUrl, model, key: key || null })) {
+    if (
+      !client.testLlm({
+        base_url: baseUrl,
+        model,
+        key: key || null,
+        profile_id: current.llmActiveProfile || null
+      })
+    ) {
       pendingRef.current = null
       setTesting(false)
       setTestResult({ ok: false, message: '连接未就绪，无法测试（等待后端连接）' })

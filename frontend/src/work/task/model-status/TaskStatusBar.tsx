@@ -2,9 +2,10 @@
  * 任务页顶部状态条（2026-10-26 从 TaskPanel 抽出）：
  * 工作区路径、模型与思考强度菜单、本次费用、账户余额。
  */
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import type { AgentLlmStatus } from '../../../../electron/ipc/channels'
 import { getPetBridge } from '../../../shared/pet-bridge'
+import { findProvider, matchProviderId } from '../../../settings/form/llm-providers'
 import { formatCost, formatWorkspacePath } from '../../shared/format-value'
 import type { ThinkingNotice } from './useTaskStatus'
 
@@ -36,6 +37,10 @@ export interface TaskStatusBarProps {
   onCompact: () => void
   onToggleThinking: () => void
   onChooseThinking: (level: string) => void
+  /** 切换当前配置的模型（2026-12-25） */
+  onChooseModel: (model: string) => void
+  /** 切换当前生效的 LLM 配置档案 */
+  onChooseProfile: (profileId: string) => void
   onRefresh: () => void
 }
 
@@ -59,8 +64,31 @@ export default function TaskStatusBar({
   onCompact,
   onToggleThinking,
   onChooseThinking,
+  onChooseModel,
+  onChooseProfile,
   onRefresh
 }: TaskStatusBarProps): ReactElement {
+  /** 自定义模型名输入（菜单里回车切换） */
+  const [customModel, setCustomModel] = useState('')
+
+  // 模型候选（2026-12-25）：当前模型 + 服务商预设/DeepSeek 官方常用模型
+  const currentBaseUrl = llmStatus?.baseUrl ?? ''
+  const currentProviderId = matchProviderId(currentBaseUrl)
+  const currentProvider = findProvider(currentProviderId)
+  const modelChoices: string[] = []
+  const pushModel = (model: string | undefined): void => {
+    const value = (model ?? '').trim()
+    if (value && !modelChoices.includes(value)) modelChoices.push(value)
+  }
+  pushModel(llmStatus?.model)
+  if (currentProviderId === 'deepseek' || /api\.deepseek\.com/i.test(currentBaseUrl)) {
+    pushModel('deepseek-flash')
+    pushModel('deepseek-v4-pro')
+    pushModel('deepseek-v4-flash-vision-exp')
+  } else if (currentProvider?.model) {
+    pushModel(currentProvider.model)
+  }
+
   return (
     <div className="task-head-meta">
       {workspace ? (
@@ -82,47 +110,122 @@ export default function TaskStatusBar({
       ) : null}
       {llmStatus?.showModel && activeModel ? (
         <div className="task-thinking" ref={thinkingRef}>
-          {llmStatus.thinkingLevels.length > 0 ? (
-            <button
-              type="button"
-              className="task-model task-thinking-btn"
-              title={`${modelTitle}；思考强度 ${llmStatus.thinkingLevel}（点击切换，下次新任务生效）`}
-              aria-haspopup="menu"
-              aria-expanded={thinkingOpen}
-              onClick={onToggleThinking}
-            >
-              <span>{activeModel}</span>
-              <span className="task-thinking-level">· {llmStatus.thinkingLevel}</span>
-              <span className="task-thinking-caret" aria-hidden="true">
-                ▾
-              </span>
-            </button>
-          ) : (
-            <span className="task-model task-model-static" title={modelTitle}>
-              {activeModel}
+          <button
+            type="button"
+            className="task-model task-thinking-btn"
+            title={`${modelTitle}；思考强度 ${llmStatus.thinkingLevel}（点击切换模型/配置/思考强度，新任务生效）`}
+            aria-haspopup="menu"
+            aria-expanded={thinkingOpen}
+            onClick={onToggleThinking}
+          >
+            <span>{activeModel}</span>
+            <span className="task-thinking-level">· {llmStatus.thinkingLevel}</span>
+            <span className="task-thinking-caret" aria-hidden="true">
+              ▾
             </span>
-          )}
+          </button>
           {thinkingOpen ? (
             <div className="task-thinking-menu" role="menu">
-              <div className="task-thinking-menu-head">思考强度 · 下次新任务生效</div>
-              {llmStatus.thinkingLevels.map((level) => (
-                <button
-                  key={level}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={level === llmStatus.thinkingLevel}
-                  className={`task-thinking-item${
-                    level === llmStatus.thinkingLevel ? ' task-thinking-item-active' : ''
-                  }`}
-                  disabled={savingThinking}
-                  onClick={() => onChooseThinking(level)}
-                >
-                  <span>{THINKING_MENU_LABELS[level] ?? level}</span>
-                  {level === llmStatus.thinkingLevel ? (
-                    <span className="task-thinking-check">✓</span>
+              {(llmStatus.profiles?.length ?? 0) > 0 ? (
+                <>
+                  <div className="task-thinking-menu-head">
+                    模型配置 · 新任务生效（对话下一轮生效）
+                  </div>
+                  {(llmStatus.profiles ?? []).map((profile) => {
+                    const active = (llmStatus.activeProfile || 'default') === profile.id
+                    const providerId = matchProviderId(profile.baseUrl)
+                    const suffix =
+                      providerId === null || providerId === 'custom'
+                        ? profile.baseUrl || '未设地址'
+                        : profile.model || '未设模型'
+                    return (
+                      <button
+                        key={profile.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        className={`task-thinking-item${
+                          active ? ' task-thinking-item-active' : ''
+                        }`}
+                        disabled={savingThinking}
+                        title={`${profile.name} · ${suffix}${
+                          profile.configured ? '' : '（还没有填写 API Key）'
+                        }`}
+                        onClick={() => onChooseProfile(profile.id)}
+                      >
+                        <span className="task-thinking-item-label">
+                          {profile.name} · {suffix}
+                          {profile.configured ? '' : '（未配 Key）'}
+                        </span>
+                        {active ? <span className="task-thinking-check">✓</span> : null}
+                      </button>
+                    )
+                  })}
+                  <div className="task-thinking-menu-head">当前配置的模型</div>
+                  {modelChoices.map((model) => {
+                    const active = (llmStatus.model ?? '') === model
+                    return (
+                      <button
+                        key={model}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        className={`task-thinking-item${
+                          active ? ' task-thinking-item-active' : ''
+                        }`}
+                        disabled={savingThinking}
+                        onClick={() => onChooseModel(model)}
+                      >
+                        <span className="task-thinking-item-label">{model}</span>
+                        {active ? <span className="task-thinking-check">✓</span> : null}
+                      </button>
+                    )
+                  })}
+                  <div className="task-thinking-custom">
+                    <input
+                      className="task-thinking-input"
+                      value={customModel}
+                      placeholder="其他模型名，回车切换"
+                      aria-label="自定义模型名"
+                      onChange={(event) => setCustomModel(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Enter') return
+                        event.preventDefault()
+                        const next = customModel.trim()
+                        if (!next) return
+                        setCustomModel('')
+                        onChooseModel(next)
+                      }}
+                    />
+                  </div>
+                  {llmStatus.thinkingLevels.length > 0 ? (
+                    <div className="task-thinking-divider" />
                   ) : null}
-                </button>
-              ))}
+                </>
+              ) : null}
+              {llmStatus.thinkingLevels.length > 0 ? (
+                <>
+                  <div className="task-thinking-menu-head">思考强度 · 下次新任务生效</div>
+                  {llmStatus.thinkingLevels.map((level) => (
+                    <button
+                      key={level}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={level === llmStatus.thinkingLevel}
+                      className={`task-thinking-item${
+                        level === llmStatus.thinkingLevel ? ' task-thinking-item-active' : ''
+                      }`}
+                      disabled={savingThinking}
+                      onClick={() => onChooseThinking(level)}
+                    >
+                      <span>{THINKING_MENU_LABELS[level] ?? level}</span>
+                      {level === llmStatus.thinkingLevel ? (
+                        <span className="task-thinking-check">✓</span>
+                      ) : null}
+                    </button>
+                  ))}
+                </>
+              ) : null}
             </div>
           ) : null}
           {thinkingNotice ? (

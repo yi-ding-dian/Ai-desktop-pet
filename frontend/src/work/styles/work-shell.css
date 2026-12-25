@@ -423,7 +423,10 @@ body,
   top: calc(100% + 6px);
   right: 0;
   z-index: 50;
-  min-width: 190px;
+  min-width: 230px;
+  max-width: 380px;
+  max-height: 70vh;
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--ui-border);
   border-radius: 10px;
@@ -470,6 +473,40 @@ body,
 
 .task-thinking-check {
   color: var(--ui-accent);
+}
+
+/* 模型/配置切换（2026-12-25） */
+.task-thinking-item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-thinking-divider {
+  margin: 4px 0;
+  border-top: 1px solid var(--ui-border-soft);
+}
+
+.task-thinking-custom {
+  padding: 4px 6px 6px;
+}
+
+.task-thinking-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-bg);
+  color: var(--ui-fg);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.task-thinking-input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
 }
 
 /* 「下次新任务生效」短暂提示（不参与布局，避免顶栏跳动） */

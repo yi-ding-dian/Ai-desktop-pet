@@ -28,6 +28,7 @@ from backend.shared.errors import ErrorCode, ProtocolError
 
 if TYPE_CHECKING:  # 避免与 dispatcher 运行时循环 import（类型注解专用）
     from backend.application.search_service import SearchService
+    from backend.application.settings_service import SettingsService
     from backend.application.voice import VoiceOut
     from backend.interfaces.ws.dispatcher import Dispatcher
 
@@ -362,6 +363,7 @@ def create_app(
     voice_factory: Callable[[], VoiceOut] | None = None,
     internal_token: str | None = None,
     search: SearchService | None = None,
+    settings: SettingsService | None = None,
 ) -> FastAPI:
     """创建 FastAPI 应用（/ws 对话端点 + /internal/* 主进程专用端点）。
 
@@ -391,9 +393,9 @@ def create_app(
         """
         _require_internal(x_pet_internal_token)
         from backend.shared.config import load_config
-        from backend.shared.secrets import get_llm_key
+        from backend.shared.secrets import get_active_llm_key
 
-        key = get_llm_key()
+        key = get_active_llm_key()
         try:
             llm = load_config().llm
             base_url, model = llm.base_url, llm.model
@@ -438,9 +440,9 @@ def create_app(
         import httpx
 
         from backend.shared.config import load_config
-        from backend.shared.secrets import get_llm_key
+        from backend.shared.secrets import get_active_llm_key
 
-        key = get_llm_key() or ""
+        key = get_active_llm_key() or ""
         try:
             config = load_config()
             llm = config.llm
@@ -451,15 +453,37 @@ def create_app(
             show_model = bool(getattr(agent, "show_model", False))
             show_cost = bool(getattr(agent, "show_cost", False))
             thinking_level = str(getattr(agent, "thinking_level", "high"))
+            # LLM 配置档案（2026-12-25）：顶部模型切换菜单用（不含 Key 明文）
+            profiles_attr = getattr(llm, "profiles", None)
+            active_profile = str(getattr(llm, "active_profile", "") or "")
+            profile_items: list[dict[str, Any]] | None = None
+            if isinstance(profiles_attr, list):
+                from backend.shared.secrets import get_llm_key_for_profile
+
+                profile_items = [
+                    {
+                        "id": str(getattr(item, "id", "")),
+                        "name": str(getattr(item, "name", "")),
+                        "model": str(getattr(item, "model", "")),
+                        "baseUrl": str(getattr(item, "base_url", "")),
+                        "configured": bool(get_llm_key_for_profile(getattr(item, "id", ""))),
+                    }
+                    for item in profiles_attr
+                    if getattr(item, "id", "")
+                ]
         except Exception:  # noqa: BLE001 - 配置损坏按未配置处理（与 llm-key 一致）
             logger.warning("读取 LLM 配置失败，余额查询按未配置处理")
             base_url, model = "", ""
             show_balance = show_model = show_cost = False
             thinking_level = "high"
+            profiles_attr = None
+            active_profile = ""
+            profile_items = None
 
         payload: dict[str, Any] = {
             "configured": bool(key),
             "model": model,
+            "baseUrl": base_url,
             "showBalance": show_balance,
             "showModel": show_model,
             "showCost": show_cost,
@@ -472,6 +496,9 @@ def create_app(
             "code": "",
             "message": "",
         }
+        if profile_items is not None:
+            payload["profiles"] = profile_items
+            payload["activeProfile"] = active_profile or "default"
         if not show_balance:
             return JSONResponse(payload, headers={"Cache-Control": "no-store"})
         if not key:
@@ -527,6 +554,64 @@ def create_app(
             logger.info("余额查询失败：{}", exc)
             payload.update(code="network", message="连不上 DeepSeek 余额接口")
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+    @app.post("/internal/llm-switch")
+    async def internal_llm_switch(
+        payload: dict[str, Any],
+        x_pet_internal_token: str | None = Header(default=None, alias="X-Pet-Internal-Token"),
+    ) -> JSONResponse:
+        """任务页顶部切换 LLM 配置/模型（2026-12-25）。
+
+        body：``{profileId?: string, model?: string}``（至少一个）。写回 config.toml +
+        runtime 热重装配（对话下一轮生效；任务模式新任务生效）。
+        """
+        _require_internal(x_pet_internal_token)
+        if settings is None:
+            return JSONResponse({"ok": False, "error": "设置服务未装配"}, status_code=503)
+        llm_patch: dict[str, Any] = {}
+        raw_profile = payload.get("profileId")
+        raw_model = payload.get("model")
+        if raw_profile is not None:
+            if not isinstance(raw_profile, str) or not raw_profile.strip():
+                return JSONResponse(
+                    {"ok": False, "error": "配置 id 不合法"}, status_code=400
+                )
+            llm_patch["active_profile"] = raw_profile.strip()
+        if raw_model is not None:
+            if not isinstance(raw_model, str) or not raw_model.strip():
+                return JSONResponse(
+                    {"ok": False, "error": "模型名不能为空"}, status_code=400
+                )
+            llm_patch["model"] = raw_model.strip()
+        if not llm_patch:
+            return JSONResponse({"ok": False, "error": "缺少要修改的配置"}, status_code=400)
+        if "active_profile" in llm_patch:
+            try:
+                from backend.shared.config import load_config
+
+                ids = [p.id for p in load_config().llm.profiles]
+            except Exception:  # noqa: BLE001 - 配置异常时交给 apply_patch 报可读错误
+                ids = []
+            if ids and llm_patch["active_profile"] not in ids:
+                return JSONResponse({"ok": False, "error": "配置不存在"}, status_code=400)
+        from backend.application.settings_service import ConfigInvalid
+
+        try:
+            snapshot = await settings.apply_patch({"llm": llm_patch})
+        except ConfigInvalid as exc:
+            return JSONResponse({"ok": False, "error": exc.message}, status_code=400)
+        except Exception as exc:  # noqa: BLE001 - 写盘/热更异常：返回可读原因
+            logger.warning("切换 LLM 配置/模型失败：{}", exc)
+            return JSONResponse({"ok": False, "error": "保存失败"}, status_code=500)
+        llm_data = snapshot.get("llm", {}) if isinstance(snapshot, dict) else {}
+        return JSONResponse(
+            {
+                "ok": True,
+                "activeProfile": str(llm_data.get("active_profile", "")),
+                "model": str(llm_data.get("model", "")),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     def _search_payload(result: dict[str, Any]) -> JSONResponse:
         """把 SearchService 的蛇形结果转成主进程用的驼峰契约（结构与 /internal/llm-key 一致）。

@@ -508,6 +508,8 @@ export default function TaskPanel({
                 onCompact={() => void compactContext()}
                 onToggleThinking={status.toggleThinking}
                 onChooseThinking={(level) => void status.chooseThinkingLevel(level)}
+                onChooseModel={(model) => void status.chooseModel(model)}
+                onChooseProfile={(profileId) => void status.chooseProfile(profileId)}
                 onRefresh={() => void status.refreshLlmStatus()}
               />
             </header>

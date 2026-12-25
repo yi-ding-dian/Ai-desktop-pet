@@ -20,7 +20,7 @@ from typing import Literal
 
 import tomlkit
 from loguru import logger
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from backend.shared.paths import get_config_path
 
@@ -32,6 +32,9 @@ DEFAULT_CONFIG_TEMPLATE = """\
 # OpenAI 兼容端点：留空 = 未配置（首启引导里选服务商，或手工填，如 https://api.deepseek.com/v1）
 base_url    = ""
 model       = "deepseek-flash"
+# 多个模型/Key 配置（设置 → LLM 管理）：[[llm.profiles]] 存全部配置，active_profile 指定当前生效；
+# base_url / model 始终同步为当前生效配置（旧读取方直接读这两个字段）。API key 仍存系统 keyring（按配置各一条）。
+active_profile = "default"
 temperature = 0.8
 # 最大回复长度：推理型模型（如 deepseek-flash）的思考过程也消耗 token，需给足
 max_tokens  = 768
@@ -136,15 +139,85 @@ max_fetch_chars  = 6000
 _QUIET_HOURS_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
 
 
+class LlmProfile(BaseModel):
+    """一个可切换的 LLM 配置档案（2026-12-25）。
+
+    只存 id/名称/base_url/model；API key 按档案各存一条（keyring，不入配置文件）。
+    ``default`` 档案是旧单配置迁移来的，不可删除；key 沿用旧的 ``llm_api_key`` 条目。
+    """
+
+    id: str
+    name: str
+    base_url: str = ""
+    model: str = "deepseek-flash"
+
+    @field_validator("id")
+    @classmethod
+    def _check_id(cls, value: str) -> str:
+        text = value.strip()
+        if (
+            not text
+            or len(text) > 40
+            or not all(ch.isalnum() or ch in "_-" for ch in text)
+        ):
+            raise ValueError("llm.profiles[].id 只能是字母/数字/下划线/连字符（1–40 字符）")
+        return text
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        text = " ".join(value.split())
+        if not text:
+            raise ValueError("配置名称不能为空")
+        if len(text) > 40:
+            raise ValueError("配置名称过长（最多 40 字）")
+        return text
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str) -> str:
+        return _validate_llm_base_url(value)
+
+    @field_validator("model")
+    @classmethod
+    def _check_model(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("model 不能为空")
+        return text
+
+
+#: 最多保留多少个 LLM 配置档案
+_MAX_LLM_PROFILES = 20
+
+
+def _validate_llm_base_url(value: str) -> str:
+    """LLM API 地址校验（空 = 未配置合法；非空须 http(s):// 且含主机名）。"""
+    text = value.strip()
+    if not text:
+        return ""
+    if not text.startswith(("http://", "https://")):
+        raise ValueError("base_url 必须是 http:// 或 https:// 开头的地址")
+    if not text.split("://", 1)[1].split("/", 1)[0]:
+        raise ValueError("base_url 缺少主机名（如 http://127.0.0.1:3000/v1）")
+    return text
+
+
 class LlmConfig(BaseModel):
     """对话模型配置（BYOK：key 在 keyring，不在此处）。
 
     ``base_url`` 默认空 = **未配置态**（首启引导：用户还没选服务商；
     留空合法，聊天时以 error{LLM_NOT_CONFIGURED} 引导去设置）。
+
+    多配置（2026-12-25）：``profiles`` 保存所有可切换配置、``active_profile`` 指定
+    当前生效；``base_url`` / ``model`` 始终同步为当前档案的值（旧读取方零改动）。
+    旧配置（无 profiles）自动迁移为 ``default`` 档案。
     """
 
     base_url: str = ""
     model: str = "deepseek-flash"
+    active_profile: str = "default"
+    profiles: list[LlmProfile] = Field(default_factory=list)
     temperature: float = 0.8
     # 推理型模型思考也占 token，默认给足 768，避免思考吃光导致空回复
     max_tokens: int = 768
@@ -164,14 +237,7 @@ class LlmConfig(BaseModel):
     @classmethod
     def _check_base_url(cls, value: str) -> str:
         """空 = 未配置（合法态，放行）；非空必须是以 http(s):// 开头、含主机的合法端点。"""
-        text = value.strip()
-        if not text:
-            return ""
-        if not text.startswith(("http://", "https://")):
-            raise ValueError("base_url 必须是 http:// 或 https:// 开头的地址")
-        if not text.split("://", 1)[1].split("/", 1)[0]:
-            raise ValueError("base_url 缺少主机名（如 http://127.0.0.1:3000/v1）")
-        return text
+        return _validate_llm_base_url(value)
 
     @field_validator("model")
     @classmethod
@@ -180,6 +246,45 @@ class LlmConfig(BaseModel):
         if not text:
             raise ValueError("model 不能为空")
         return text
+
+    @model_validator(mode="after")
+    def _normalize_profiles(self) -> "LlmConfig":
+        """规范化多配置：旧配置补 default 档案、修正 active、同步生效字段。
+
+        主字段（base_url/model）与 active 档案的优先级：
+        - 显式提供了 base_url/model（旧语义：手改 config.toml、直接构造/校验、测试）→
+          以主字段为准更新当前档案；
+        - 只提供了 profiles（新语义：调用方只改档案列表/切换）→ 以当前档案为准同步主字段。
+        """
+        if len(self.profiles) > _MAX_LLM_PROFILES:
+            raise ValueError(f"llm.profiles 最多 {_MAX_LLM_PROFILES} 个配置")
+        ids = [item.id for item in self.profiles]
+        if len(set(ids)) != len(ids):
+            raise ValueError("llm.profiles 的 id 不能重复")
+        explicit_main = "base_url" in self.model_fields_set or "model" in self.model_fields_set
+        if not self.profiles:
+            # 旧配置/首次升级：用当前字段生成 default 档案（key 沿用旧条目）
+            self.profiles = [
+                LlmProfile(
+                    id="default",
+                    name="默认配置",
+                    base_url=self.base_url,
+                    model=self.model,
+                )
+            ]
+            self.active_profile = "default"
+            return self
+        if self.active_profile not in ids:
+            self.active_profile = "default" if "default" in ids else ids[0]
+        active = next(item for item in self.profiles if item.id == self.active_profile)
+        if explicit_main:
+            active.base_url = self.base_url
+            active.model = self.model
+        else:
+            # base_url / model 始终等于当前生效档案（旧读取方直接读这两个字段）
+            self.base_url = active.base_url
+            self.model = active.model
+        return self
 
 
 class EmbeddingConfig(BaseModel):
