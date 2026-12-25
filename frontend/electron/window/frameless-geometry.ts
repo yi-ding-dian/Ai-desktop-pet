@@ -103,8 +103,31 @@ export function resizeFramelessRect(
 }
 
 /**
+ * 所有显示器工作区的并集包围盒（2026-12-25 跨屏拖动）。
+ *
+ * 拖动时不能把窗口夹进"匹配到的那一块屏"：跨屏瞬间会从旧屏边缘跳到新屏边缘，
+ * 也没法像普通窗口一样停在两屏接缝处。用并集作为移动边界后，窗口可在整个
+ * 虚拟桌面范围内连续移动，同时仍被约束在桌面内（外侧留 edgeMargin）。
+ */
+export function unionWorkAreas(areas: Rect[]): Rect {
+  if (areas.length === 0) return { x: 0, y: 0, width: 0, height: 0 }
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (const area of areas) {
+    left = Math.min(left, area.x)
+    top = Math.min(top, area.y)
+    right = Math.max(right, area.x + area.width)
+    bottom = Math.max(bottom, area.y + area.height)
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+/**
  * 平移后的矩形（标题栏拖动）：dx/dy 是相对手势起点的累计位移，整体夹进工作区。
  * 同位置/同尺寸返回 null（幂等，断开 feedback 环）。
+ * 跨屏拖动时调用方传入所有显示器的并集（unionWorkAreas），窗口可连续跨屏。
  */
 export function moveFramelessRect(
   cur: Rect,

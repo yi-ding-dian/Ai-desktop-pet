@@ -25,11 +25,13 @@ import {
 import {
   moveFramelessRect,
   resizeFramelessRect,
+  unionWorkAreas,
   type FramelessSizeLimits
 } from './frameless-geometry'
 import type { Rect } from './index'
 import {
   applyRequestedBounds,
+  applyRequestedPosition,
   clearRequestedBounds,
   noteRequestedBounds,
   readRequestedBounds
@@ -55,6 +57,41 @@ interface FramelessState {
 const attached = new WeakMap<BrowserWindow, FramelessState>()
 let ipcRegistered = false
 
+/** 合帧中的最新拖动（2026-12-25：同一轮事件循环内多条 move 只处理最新一条） */
+interface PendingMove {
+  win: BrowserWindow
+  state: FramelessState
+  dx: number
+  dy: number
+}
+let pendingMove: PendingMove | null = null
+let moveFlushScheduled = false
+
+/** 处理挂起的拖动帧：跨屏拖动按所有显示器 workArea 的并集夹取（连续不瞬移） */
+function flushPendingMove(): void {
+  moveFlushScheduled = false
+  const move = pendingMove
+  pendingMove = null
+  if (!move) return
+  const { win, state, dx, dy } = move
+  if (win.isDestroyed() || isBlocked(state)) return
+  const origin = state.moveOrigin
+  if (!origin) return
+  const rawTarget: Rect = {
+    x: origin.x + dx,
+    y: origin.y + dy,
+    width: origin.width,
+    height: origin.height
+  }
+  const wa = state.options.workAreaFor
+    ? state.options.workAreaFor(rawTarget)
+    : unionWorkAreas(screen.getAllDisplays().map((display) => display.workArea))
+  const next = moveFramelessRect(origin, dx, dy, wa, state.options)
+  if (!next) return
+  applyRequestedPosition(win, next.x, next.y)
+  state.options.onBoundsChanged?.(next)
+}
+
 /** 注册通用拖动/缩放 IPC（main.ts app ready 调一次；幂等） */
 export function initFramelessWindows(): void {
   if (ipcRegistered) return
@@ -69,31 +106,35 @@ export function initFramelessWindows(): void {
     if (!payload) return
 
     if (payload.phase === 'start') {
-      state.moveOrigin = readRequestedBounds(win)
+      // 新手势开始：丢掉上一手势残留在合帧队列里的帧
+      if (pendingMove && pendingMove.win === win) pendingMove = null
+      state.moveOrigin = { ...readRequestedBounds(win) }
       return
     }
     if (payload.phase === 'end') {
+      // 先把挂起的最后一帧落下去（用松手时的最终位移），再清手势起点
+      if (pendingMove !== null) {
+        if (pendingMove.win === win && pendingMove.state === state) {
+          pendingMove.dx = payload.dx
+          pendingMove.dy = payload.dy
+        }
+        flushPendingMove()
+      }
       state.moveOrigin = null
       return
     }
     // 防御：start 丢失（旧 preload/异常时序）时把当前矩形当起点并丢弃本帧——
     // 绝不能拿"已移动后的当前值"作基准迭代，否则每帧都按 dx 平移会形成跑飞
     if (!state.moveOrigin) {
-      state.moveOrigin = readRequestedBounds(win)
+      state.moveOrigin = { ...readRequestedBounds(win) }
       return
     }
-    const origin = state.moveOrigin
-    const rawTarget: Rect = {
-      x: origin.x + payload.dx,
-      y: origin.y + payload.dy,
-      width: origin.width,
-      height: origin.height
+    // 合帧：同一轮事件循环里的多条 move 只保留最新一条，主进程慢时不积压追赶
+    pendingMove = { win, state, dx: payload.dx, dy: payload.dy }
+    if (!moveFlushScheduled) {
+      moveFlushScheduled = true
+      setImmediate(flushPendingMove)
     }
-    const wa = workAreaOf(state.options, rawTarget)
-    const next = moveFramelessRect(origin, payload.dx, payload.dy, wa, state.options)
-    if (!next) return
-    applyRequestedBounds(win, next)
-    state.options.onBoundsChanged?.(next)
   })
 
   ipcMain.on(IPC.WINDOW_CHROME_RESIZE, (event, raw: unknown) => {

@@ -93,6 +93,50 @@ let ipcRegistered = false
 /** 宠物落位（依附/回位/跟随），状态封装在同目录 pet-dock.ts */
 const petDock = new PetDock(() => petWin, getTeachingMode)
 
+/**
+ * 拖动时宠物跟随节流（2026-12-25）：拖动每帧移动工作窗时不再每帧 setBounds 宠物窗
+ * （透明+顶层+带形状的宠物窗每帧移动开销大），约 40ms 跟一次，松手后 timer 补最后一帧。
+ */
+const PET_FOLLOW_THROTTLE_MS = 40
+let petFollowTimer: NodeJS.Timeout | null = null
+let petFollowRect: Rect | null = null
+let petFollowLastAt = 0
+
+function clearPetFollowTimer(): void {
+  if (petFollowTimer !== null) {
+    clearTimeout(petFollowTimer)
+    petFollowTimer = null
+  }
+  petFollowRect = null
+}
+
+function followPetThrottled(rect: Rect): void {
+  petFollowRect = rect
+  const now = Date.now()
+  const wait = Math.max(0, PET_FOLLOW_THROTTLE_MS - (now - petFollowLastAt))
+  if (wait <= 0) {
+    if (petFollowTimer !== null) {
+      clearTimeout(petFollowTimer)
+      petFollowTimer = null
+    }
+    petFollowRect = null
+    petFollowLastAt = now
+    petDock.follow(rect)
+    return
+  }
+  if (petFollowTimer === null) {
+    petFollowTimer = setTimeout(() => {
+      petFollowTimer = null
+      const latest = petFollowRect
+      petFollowRect = null
+      if (latest !== null) {
+        petFollowLastAt = Date.now()
+        petDock.follow(latest)
+      }
+    }, wait)
+  }
+}
+
 /** ready 前缓冲的镜像事件 */
 let eventBuffer: WorkMirrorEvent[] = []
 
@@ -454,8 +498,8 @@ function createWorkWindow(): BrowserWindow {
         maximizedFrom = null
         sendMaximizedState()
       }
-      // 用户拖动/缩放工作窗：宠物同帧跟到新的左缘
-      petDock.follow(rect)
+      // 用户拖动/缩放工作窗：宠物跟到新的左缘（拖动时节流，避免每帧移动透明宠物窗）
+      followPetThrottled(rect)
     }
   })
 
@@ -626,6 +670,7 @@ export function destroyWork(): void {
   eventBuffer = []
   workBrowser?.destroy()
   workBrowser = null
+  clearPetFollowTimer()
   petDock.reset()
   rejectAll('app-quit')
   notifyPresence(false)

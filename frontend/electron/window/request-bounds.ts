@@ -28,6 +28,16 @@ export function applyRequestedBounds(win: BrowserWindow, rect: Rect): void {
   if (!win.isDestroyed()) win.setBounds(rect)
 }
 
+/**
+ * 只改位置（拖动路径；2026-12-25）：写请求值 + setPosition，不带宽高，
+ * 避免每帧走 setBounds 的尺寸处理路径。宽高沿用最近一次请求值。
+ */
+export function applyRequestedPosition(win: BrowserWindow, x: number, y: number): void {
+  const cur = readRequestedBounds(win)
+  noteRequestedBounds(win, { x, y, width: cur.width, height: cur.height })
+  if (!win.isDestroyed()) win.setPosition(x, y)
+}
+
 /** 读最近一次请求值；缺失（刚创建/外部改动）时读 getBounds 并记账 */
 export function readRequestedBounds(win: BrowserWindow): Rect {
   const cached = cache.get(win)

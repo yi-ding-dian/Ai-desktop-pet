@@ -14,11 +14,13 @@ import {
   clampFramelessRect,
   moveFramelessRect,
   resizeFramelessRect,
+  unionWorkAreas,
   type FramelessSizeLimits
 } from './frameless-geometry'
 import type { Rect } from './index'
 import {
   applyRequestedBounds,
+  applyRequestedPosition,
   clearRequestedBounds,
   noteRequestedBounds,
   readRequestedBounds
@@ -120,6 +122,44 @@ check(
   `got=${movedFar?.x},${movedFar?.y}`
 )
 
+// ---------------------------------------------------------------- 跨屏（2026-12-25）
+
+const LEFT: Rect = { x: 0, y: 0, width: 1920, height: 1080 }
+const RIGHT: Rect = { x: 1920, y: 0, width: 1920, height: 1080 }
+const UNION = unionWorkAreas([LEFT, RIGHT])
+check(
+  '并集：两块并排屏 = 0..3840',
+  UNION.x === 0 && UNION.y === 0 && UNION.width === 3840 && UNION.height === 1080,
+  `got=${UNION.x},${UNION.y},${UNION.width},${UNION.height}`
+)
+
+// 窗口从左屏向右拖过接缝：每一步 x 都连续增长，不会在切屏瞬间跳到另一块屏
+const seamStart: Rect = { x: 800, y: 100, width: 900, height: 700 }
+let walk: Rect = seamStart
+const walkXs: number[] = []
+for (let dx = 0; dx <= 1300; dx += 100) {
+  const next = moveFramelessRect(seamStart, dx, 0, UNION, LIMITS)
+  if (next) walk = next
+  walkXs.push(walk.x)
+}
+check(
+  '跨屏拖动：x 连续递增不跳变',
+  walkXs.every((x, i) => i === 0 || x >= walkXs[i - 1]) && walkXs[walkXs.length - 1] === 2100,
+  `xs=${walkXs.join(',')}`
+)
+
+const atSeam = moveFramelessRect(seamStart, 700, 0, UNION, LIMITS)
+check('跨屏拖动：可停在两屏接缝处（一半在左、一半在右）', atSeam?.x === 1500, `got=${atSeam?.x}`)
+
+const farRight = moveFramelessRect(seamStart, 99999, 0, UNION, LIMITS)
+check(
+  '跨屏拖动：整窗不越出虚拟桌面（最右留 10）',
+  farRight !== null && farRight.x === UNION.x + UNION.width - 10 - 900,
+  `got=${farRight?.x}`
+)
+
+check('并集：无显示器时返回空矩形', unionWorkAreas([]).width === 0)
+
 // ---------------------------------------------------------------- 恢复记忆
 
 const restored = clampFramelessRect({ x: -500, y: -500, width: 50, height: 20 }, WA, LIMITS)
@@ -140,6 +180,7 @@ type FakeWindow = Parameters<typeof noteRequestedBounds>[0]
 class FakeWin {
   bounds: Rect = { x: 10, y: 20, width: 800, height: 600 }
   setCalls = 0
+  posCalls = 0
   getCalls = 0
   destroyed = false
 
@@ -151,6 +192,11 @@ class FakeWin {
   setBounds(rect: Rect): void {
     this.setCalls += 1
     this.bounds = { ...rect }
+  }
+
+  setPosition(x: number, y: number): void {
+    this.posCalls += 1
+    this.bounds = { ...this.bounds, x, y }
   }
 
   isDestroyed(): boolean {
@@ -175,6 +221,15 @@ check(
 
 applyRequestedBounds(win, { x: 30, y: 40, width: 900, height: 700 })
 check('applyRequestedBounds 会写窗口并记账', fake.setCalls === 1 && readRequestedBounds(win).width === 900)
+
+applyRequestedPosition(win, 60, 70)
+check(
+  'applyRequestedPosition 只 setPosition、不改宽高（2026-12-25）',
+  fake.setCalls === 1 &&
+    fake.posCalls === 1 &&
+    readRequestedBounds(win).x === 60 &&
+    readRequestedBounds(win).width === 900
+)
 
 fake.setCalls = 0
 noteRequestedBounds(win, { x: 50, y: 60, width: 1000, height: 800 })
