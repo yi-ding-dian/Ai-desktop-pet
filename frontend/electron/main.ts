@@ -29,7 +29,12 @@ import {
   getTeachingMode,
   syncPetFollow as syncTeachingPetFollow
 } from './teaching'
-import { destroySettings, initSettings, onPetScaleChanged } from './settings'
+import {
+  destroySettings,
+  initSettings,
+  onPetScaleChanged,
+  syncSettingsPetFollow
+} from './settings'
 import { destroyBubble, initBubble } from './bubble'
 import { destroyReminderList, initReminderList } from './reminder-list'
 import {
@@ -277,9 +282,10 @@ if (!app.requestSingleInstanceLock()) {
       if (value === getPetFollowWindow()) return { ok: true }
       savePetFollowWindow(value)
       console.log(`[main] 宠物跟随窗口：${value ? '开启' : '关闭'}`)
-      // 运行时立即生效：正在工作模式/教学模式中则贴过去或回原位
+      // 运行时立即生效：正在工作模式/教学模式/设置窗口中则贴过去或回原位（2026-12-25 加设置窗）
       syncWorkPetFollow()
       syncTeachingPetFollow()
+      void syncSettingsPetFollow()
       return { ok: true }
     })
     pet = createPetWindow(petWindowSize(getPetScale()))

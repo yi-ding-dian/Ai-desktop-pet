@@ -31,6 +31,7 @@ import { backendManager } from '../backend-process'
 import { runRelocateAnimation } from '../ball-animation'
 import { petMouthY, wizardPetRect } from './geometry'
 import { getTeachingMode } from '../teaching'
+import { getPetFollowWindow } from '../pet-follow'
 import { probeXWindowAlive, type XWindowAlive } from './window-health'
 import { petWindowSize } from '../window'
 import { getPetScale } from '../pet-scale'
@@ -364,6 +365,14 @@ async function beginWizard(): Promise<void> {
     return
   }
 
+  // 宠物跟随窗口开关关闭（2026-12-25，用户要求"设置窗口也要生效"）：与教学模式同理——
+  // 不动宠物、不记原位、不广播向导 UI（宠物不在窗边，向导气泡/收面板没有意义）。
+  // 开关在设置窗打开期间被打开时，由 syncSettingsPetFollow 补走向导入位。
+  if (!getPetFollowWindow()) {
+    console.log('[settings] 宠物跟随窗口已关闭：跳过向导位编排（兔子留在原地不动）')
+    return
+  }
+
   // 原位只取坐标；尺寸取当前缩放档位（getBounds 在 fractional DPI 下是舍入值，
   // 回喂 relocate 会让宠物窗每次开关设置长大 1px——见 window/index.ts PET_WINDOW_SIZE）
   const homeBounds = pet.getBounds()
@@ -433,10 +442,50 @@ async function returnPetHome(): Promise<void> {
 }
 
 /**
+ * 宠物跟随窗口开关运行时切换（main.ts 的 PET_SET_FOLLOW 处理器调用，2026-12-25）：
+ *  - 关：设置窗开着且宠物已在向导位 → 回原位并结束向导 UI（returnPetHome）；
+ *  - 开：设置窗开着但之前跳过（或已回位）→ 补走一次向导入位。
+ * 设置窗没开时直接忽略（下次打开按开关判断）。
+ */
+export async function syncSettingsPetFollow(): Promise<void> {
+  const sw = settingsWin
+  if (!sw || sw.isDestroyed() || sw.webContents.isDestroyed()) return
+  if (!getPetFollowWindow()) {
+    if (wizardActive) await returnPetHome()
+    return
+  }
+  if (!wizardActive) {
+    await beginWizard()
+    return
+  }
+  if (getTeachingMode() === 'teaching' || petHomeRect !== null) return
+  // 打开设置时开关是关的（跳过入位），现在打开了：补记原位并飞向导位
+  const pet = getPetWindow()
+  if (!pet) return
+  const homeBounds = pet.getBounds()
+  const petSize = petWindowSize(getPetScale())
+  petHomeRect = {
+    x: homeBounds.x,
+    y: homeBounds.y,
+    width: petSize.width,
+    height: petSize.height
+  }
+  broadcastVisibility('opened')
+  const sBounds = sw.getBounds()
+  const wa = screen.getDisplayMatching(sBounds).workArea
+  const target = wizardPetRect(sBounds, petSize, wa, petMouthY(getPetScale()))
+  console.log(
+    `[settings] 宠物跟随窗口开启：补入向导位 ${rectStr(petHomeRect)} → ${rectStr(target)}`
+  )
+  await runRelocateAnimation(pet, target)
+}
+
+/**
  * 宠物缩放档位变更（主进程 applyPetScale 调用；用户在设置里改大小时立即生效）。
  * - 原位矩形按**底部中心锚定**换算到新尺寸（关闭设置回位时脚底不跳）；
  * - 向导位按新尺寸/嘴线重算并 relocate（嘴仍压设置窗底边线）；
- * - 教学模式中兔子固定在讲台，不参与向导位重摆（与 beginWizard 的例外一致）。
+ * - 教学模式中兔子固定在讲台，不参与向导位重摆（与 beginWizard 的例外一致）；
+ * - 宠物跟随窗口关闭时同样不动（原地缩放，不重摆向导位）。
  */
 export async function onPetScaleChanged(oldSize: Size, newSize: Size, scale: number): Promise<void> {
   if (petHomeRect) {
@@ -451,6 +500,7 @@ export async function onPetScaleChanged(oldSize: Size, newSize: Size, scale: num
   const sw = settingsWin
   if (!wizardActive || !pet || pet.isDestroyed() || !sw || sw.isDestroyed()) return
   if (getTeachingMode() === 'teaching') return
+  if (!getPetFollowWindow()) return
   const sBounds = sw.getBounds()
   const wa = screen.getDisplayMatching(sBounds).workArea
   const target = wizardPetRect(sBounds, newSize, wa, petMouthY(scale))
