@@ -286,6 +286,11 @@ async function main(): Promise<void> {
     safe('ls /usr/bin && cat /etc/hosts 2>&1')
     // 引号内字符串不是命令
     safe('python3 -c "print(\'rm -rf /\')"')
+    // 误报修复（2026-12-26）：写脚本时 shebang 里的 /bin/sh 不算写系统目录
+    safe("printf '#!/bin/sh\\nexit 0\\n' > .tmp-bin/xdg-open && chmod +x .tmp-bin/xdg-open")
+    safe(
+      "mkdir -p .tmp-bin && printf '#!/bin/sh\\nexit 0\\n' > .tmp-bin/xdg-open && (PATH=\"$PWD/.tmp-bin:$PATH\" nohup node dist/main/index.js > .tmp-server.log 2>&1 & echo $! > .tmp-server.pid) && sleep 2 && echo started"
+    )
     // 真危险仍要拦
     danger('echo hi > /etc/foo')
     danger('cp a /usr/bin/b')

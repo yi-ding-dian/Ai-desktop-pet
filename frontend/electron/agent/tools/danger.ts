@@ -62,6 +62,8 @@ const PROTECTED_HINT = new RegExp(
   'i'
 )
 
+/** 带路径参数/删除语义的写命令：路径可能被引号包住，受保护路径可在原文里匹配 */
+const PATH_MUTATION_VERB = /\b(rm|del|rd|rmdir|mv|move|copy|cp|tee|truncate|chmod|chown|Remove-Item|Set-Content|Out-File|New-Item|copy-item|move-item)\b/i
 /** 写/删类动词：只有同时命中受保护路径时才判危险，避免把 `ls C:\Windows` 误伤 */
 const WRITE_VERB = /\b(rm|del|rd|rmdir|mv|move|copy|cp|tee|truncate|chmod|chown|Remove-Item|Set-Content|Out-File|New-Item|copy-item|move-item)\b|>{1,2}/i
 
@@ -200,9 +202,15 @@ export function classifyBashCommand(command: string): CommandRisk {
     if (commandNameOf(unquoted) === 'rm' && RM_ROOT_ARG.test(sub)) {
       labels.push('删除根目录')
     }
-    // 受保护路径（可出现在引号内） + 写/删动作（必须出现在引号外）
-    if (PROTECTED_HINT.test(sub) && WRITE_VERB.test(unquoted)) {
-      labels.push('写入/删除系统目录')
+    // 受保护路径 + 写/删动作（动词必须出现在引号外）：
+    // - rm/cp/chmod/tee 等带路径参数的命令：路径可能被引号包住（rm "/etc/x"）→ 原文里检查；
+    // - 纯重定向 `>`：目标一定在引号外 → 只在去引号文本里检查，避免
+    //   `printf '#!/bin/sh' > tmp.sh` 把脚本内容里的 /bin/ 误判成写系统目录（2026-12-26 误报）。
+    if (WRITE_VERB.test(unquoted)) {
+      const hit = PATH_MUTATION_VERB.test(unquoted)
+        ? PROTECTED_HINT.test(sub)
+        : PROTECTED_HINT.test(unquoted)
+      if (hit) labels.push('写入/删除系统目录')
     }
   }
   return {
