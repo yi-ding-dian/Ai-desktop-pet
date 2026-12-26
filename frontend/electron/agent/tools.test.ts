@@ -12,6 +12,7 @@ import path from 'node:path'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createTools, describeToolCall, runCommand } from './tools'
 import { classifyBashCommand } from './tools/danger'
+import { READ_MAX_OUTPUT_TOKENS, SEARCH_MAX_OUTPUT_CHARS, approxTokensOf } from './tools/common'
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-agent-tools-')))
 fs.mkdirSync(path.join(root, 'src'))
@@ -126,6 +127,86 @@ async function main(): Promise<void> {
   await check('search_text 命中文件与行号', async () => {
     const text = await run('search_text', { query: '登录' })
     assert.match(text, /notes\.md:2:/)
+  })
+
+  await check('read_file 默认 200 行，尾注提示下一段 offset（2026-12-26）', async () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-read-default-')))
+    try {
+      fs.writeFileSync(path.join(dir, 'many.ts'), Array.from({ length: 350 }, (_, i) => `line-${i + 1}`).join('\n'))
+      const map = new Map(createTools({ workspace: dir, onTodo: () => undefined }).map((t) => [t.name, t]))
+      const tool = map.get('read_file')!
+      const result = await tool.execute('test', { path: 'many.ts' }, undefined, undefined)
+      const text = result.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n')
+      assert.match(text, /1\| line-1/)
+      assert.match(text, /200\| line-200/)
+      assert.doesNotMatch(text, /201\| line-201/)
+      assert.match(text, /共 350 行，已显示 1–200 行；请用 offset=201 继续读取/)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  await check('read_file 单次约 1500 tokens 预算：按整行截断并给出续读 offset（2026-12-26）', async () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-read-budget-')))
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'wide.ts'),
+        Array.from({ length: 200 }, (_, i) => `line-${i + 1}-` + 'a'.repeat(100)).join('\n')
+      )
+      const map = new Map(createTools({ workspace: dir, onTodo: () => undefined }).map((t) => [t.name, t]))
+      const tool = map.get('read_file')!
+      const result = await tool.execute('test', { path: 'wide.ts' }, undefined, undefined)
+      const text = result.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n')
+      assert.match(text, /结果超过单次约 1500 tokens 上限，已截断/)
+      assert.match(text, /共 200 行，已显示 1–\d+ 行/)
+      assert.ok(approxTokensOf(text) <= READ_MAX_OUTPUT_TOKENS + 120, `返回约 ${approxTokensOf(text)} tokens，超过预算过多`)
+      assert.match(text, /1\| line-1-/)
+      assert.doesNotMatch(text, /200\| line-200-/)
+      const next = Number(text.match(/offset=(\d+) 继续读取/)?.[1])
+      assert.ok(next > 1 && next <= 200, `续读 offset 异常：${next}`)
+      const rest = await tool.execute('test', { path: 'wide.ts', offset: next, limit: 20 }, undefined, undefined)
+      const restText = rest.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n')
+      assert.match(restText, new RegExp(`${next}\\| line-${next}-`))
+      assert.doesNotMatch(restText, /\n *1\| line-1-/)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  await check('read_file 单行超预算：保留行号并按字节截断该行（2026-12-26）', async () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-read-longline-')))
+    try {
+      fs.writeFileSync(path.join(dir, 'one-line.txt'), 'x'.repeat(40000))
+      const map = new Map(createTools({ workspace: dir, onTodo: () => undefined }).map((t) => [t.name, t]))
+      const tool = map.get('read_file')!
+      const result = await tool.execute('test', { path: 'one-line.txt', limit: 1 }, undefined, undefined)
+      const text = result.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n')
+      assert.match(text, /1\| x+/)
+      assert.match(text, /本行过长已截断/)
+      assert.ok(approxTokensOf(text) <= READ_MAX_OUTPUT_TOKENS + 120, `返回约 ${approxTokensOf(text)} tokens`)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  await check('search_text 默认 30 条、总长 8000 字符上限（2026-12-26）', async () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-search-budget-')))
+    try {
+      const body = Array.from({ length: 45 }, (_, i) => `needle-${i + 1} ` + 'z'.repeat(260)).join('\n')
+      fs.writeFileSync(path.join(dir, 'hits.txt'), body)
+      const map = new Map(createTools({ workspace: dir, onTodo: () => undefined }).map((t) => [t.name, t]))
+      const tool = map.get('search_text')!
+      const defaultRun = await tool.execute('test', { query: 'needle-' }, undefined, undefined)
+      const defaultText = defaultRun.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n')
+      assert.equal(defaultText.split('\n').length, 30)
+      const wideRun = await tool.execute('test', { query: 'needle-', max_results: 100 }, undefined, undefined)
+      const wideText = wideRun.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n')
+      assert.match(wideText, /结果过长已截断/)
+      assert.match(wideText, new RegExp(`上限约 ${SEARCH_MAX_OUTPUT_CHARS} 字符`))
+      assert.ok(wideText.length <= SEARCH_MAX_OUTPUT_CHARS + 200, `返回 ${wideText.length} 字符`)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   await check('disk_usage 只读列出磁盘与目录占用', async () => {

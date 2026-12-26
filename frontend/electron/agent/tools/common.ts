@@ -19,6 +19,16 @@ import type { SandboxSpawn } from './shell'
 export const READ_LIMIT_BYTES = 1024 * 1024
 /** 写入 / 编辑上限（字节） */
 export const WRITE_LIMIT_BYTES = 512 * 1024
+/** read_file 默认读取行数 / 上限（单次结果另有 token 预算约束） */
+export const READ_DEFAULT_LIMIT_LINES = 200
+export const READ_MAX_LIMIT_LINES = 2000
+/** 估算 token 的字节口径（Codex 同款：约 4 个 UTF-8 字节 = 1 token，不依赖 tokenizer） */
+export const APPROX_BYTES_PER_TOKEN = 4
+/** read_file 单次返回给模型的输出预算（约 tokens；按字节 / 4 估算） */
+export const READ_MAX_OUTPUT_TOKENS = 1500
+/** search_text 默认最大返回条数 / 结果总字符上限 */
+export const SEARCH_DEFAULT_MAX_RESULTS = 30
+export const SEARCH_MAX_OUTPUT_CHARS = 8000
 /** 命令行输出上限（字符；超出保留头尾） */
 
 export const SKIP_DIRS = new Set([
@@ -123,6 +133,28 @@ export function ok(text: string): {
 
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n…（已截断，共 ${text.length} 字符）`
+}
+
+/** 估算文本 token 数（UTF-8 字节 / 4，向上取整） */
+export function approxTokensOf(text: string): number {
+  return Math.ceil(Buffer.byteLength(text, 'utf8') / APPROX_BYTES_PER_TOKEN)
+}
+
+/** 按 UTF-8 字节上限截断文本（按字符边界切，避免切坏多字节字符）；超限时追加以 suffix 结尾的提示 */
+export function clipTextToBytes(text: string, maxBytes: number, suffix = ''): string {
+  if (maxBytes <= 0) return ''
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
+  const suffixBytes = Buffer.byteLength(suffix, 'utf8')
+  if (maxBytes <= suffixBytes) return suffix.slice(0, maxBytes)
+  let out = ''
+  let used = 0
+  for (const ch of text) {
+    const size = Buffer.byteLength(ch, 'utf8')
+    if (used + size > maxBytes - suffixBytes) break
+    out += ch
+    used += size
+  }
+  return out + suffix
 }
 
 /** 简单 diff 预览：生成 -/+ 行（最多 20 行改动，够用户判断即可） */

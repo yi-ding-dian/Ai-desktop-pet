@@ -17,10 +17,17 @@ import {
 import { extractDocument, isDocumentPath, looksLikePdf } from '../file-extract'
 import { matchGlob } from './glob'
 import {
+  APPROX_BYTES_PER_TOKEN,
+  READ_DEFAULT_LIMIT_LINES,
   READ_LIMIT_BYTES,
+  READ_MAX_LIMIT_LINES,
+  READ_MAX_OUTPUT_TOKENS,
+  SEARCH_DEFAULT_MAX_RESULTS,
+  SEARCH_MAX_OUTPUT_CHARS,
   SKIP_DIRS,
   WRITE_LIMIT_BYTES,
   atomicWrite,
+  clipTextToBytes,
   formatBytes,
   isProbablyBinary,
   ok,
@@ -98,11 +105,11 @@ export function createReadFile(root: string, ctx: ToolContext): AgentTool {
     name: 'read_file',
     label: '读取文件',
     description:
-      '读取文本文件，返回带行号的内容；PDF / Word / Excel 会抽取正文（PDF 按页分隔，可用 pages 指定页范围）。相对路径按工作区解析，也支持工作区外的绝对路径（只读）。文本可用 offset/limit 按行区间读取。',
+      '读取文本文件，返回带行号的内容；默认最多 200 行、单次结果约 1500 tokens 上限（超出会按整行截断并提示续读 offset）。PDF / Word / Excel 会抽取正文（PDF 按页分隔，可用 pages 指定页范围）。相对路径按工作区解析，也支持工作区外的绝对路径（只读）。大文件请先用 search_text 定位，再用 offset/limit 只读相关区间。',
     parameters: Type.Object({
       path: Type.String({ description: '相对工作区的路径，或任意绝对路径' }),
       offset: Type.Optional(Type.Number({ description: '起始行（1 起；仅文本文件）' })),
-      limit: Type.Optional(Type.Number({ description: '最多读取多少行，默认 400，上限 2000；仅文本文件' })),
+      limit: Type.Optional(Type.Number({ description: '最多读取多少行，默认 200，上限 2000；另受单次约 1500 tokens 输出预算限制；仅文本文件' })),
       pages: Type.Optional(
         Type.String({ description: 'PDF 页范围，如 "1-20" 或 "3"（仅 PDF 有效）' })
       )
@@ -118,7 +125,17 @@ export function createReadFile(root: string, ctx: ToolContext): AgentTool {
       if (isDocumentPath(abs) || looksLikePdf(abs)) {
         if (!ctx.callInternal) throw new Error('当前环境不支持读取 PDF/Office 文件')
         const document = await extractDocument(abs, ctx.callInternal, p.pages)
-        return ok(`文档「${document.name}」已提取 ${document.chars} 字：\n\n${document.text}`)
+        const header = `文档「${document.name}」已提取 ${document.chars} 字：\n\n`
+        const budgetBytes = READ_MAX_OUTPUT_TOKENS * APPROX_BYTES_PER_TOKEN
+        const full = header + document.text
+        if (Buffer.byteLength(full, 'utf8') <= budgetBytes) return ok(full)
+        const bodyBudget = Math.max(budgetBytes - Buffer.byteLength(header, 'utf8'), 0)
+        const clipped = clipTextToBytes(
+          document.text,
+          bodyBudget,
+          `\n…（正文过长，已按单次约 ${READ_MAX_OUTPUT_TOKENS} tokens 上限截断；请用 pages 指定页范围分段读取）`
+        )
+        return ok(header + clipped)
       }
 
       if (stat.size > READ_LIMIT_BYTES) {
@@ -128,16 +145,50 @@ export function createReadFile(root: string, ctx: ToolContext): AgentTool {
       if (isProbablyBinary(buf)) throw new Error('看起来是二进制文件，无法作为文本读取')
       const lines = buf.toString('utf8').split(/\r?\n/)
       const offset = Math.max(Math.trunc(p.offset ?? 1), 1)
-      const limit = Math.min(Math.max(Math.trunc(p.limit ?? 400), 1), 2000)
-      const slice = lines.slice(offset - 1, offset - 1 + limit)
-      const numbered = slice
-        .map((line, i) => `${String(offset + i).padStart(5, ' ')}| ${line}`)
-        .join('\n')
-      const more =
-        offset - 1 + limit < lines.length
-          ? `\n…（共 ${lines.length} 行，已显示 ${offset}–${offset + slice.length - 1} 行）`
-          : ''
-      return ok(numbered + more)
+      const limit = Math.min(
+        Math.max(Math.trunc(p.limit ?? READ_DEFAULT_LIMIT_LINES), 1),
+        READ_MAX_LIMIT_LINES
+      )
+      if (offset > lines.length) {
+        return ok(`…（共 ${lines.length} 行，offset=${offset} 超出文件范围）`)
+      }
+      const requestedEnd = Math.min(offset - 1 + limit, lines.length)
+      const budgetBytes = READ_MAX_OUTPUT_TOKENS * APPROX_BYTES_PER_TOKEN
+      const outLines: string[] = []
+      let usedBytes = 0
+      let shownEnd = offset - 1
+      let longLineClipped = false
+      for (let i = offset - 1; i < requestedEnd; i += 1) {
+        const prefix = `${String(i + 1).padStart(5, ' ')}| `
+        const line = `${prefix}${lines[i]}`
+        const lineBytes = Buffer.byteLength(line, 'utf8') + (outLines.length > 0 ? 1 : 0)
+        if (usedBytes + lineBytes <= budgetBytes) {
+          outLines.push(line)
+          usedBytes += lineBytes
+          shownEnd = i + 1
+          continue
+        }
+        if (outLines.length === 0) {
+          // 首行本身就超过单次预算：保留行号并截断该行内容，避免返回空结果
+          const prefixBytes = Buffer.byteLength(prefix, 'utf8')
+          const contentBudget = Math.max(budgetBytes - prefixBytes, 0)
+          const clipped = clipTextToBytes(lines[i], contentBudget, '…（本行过长已截断）')
+          outLines.push(prefix + clipped)
+          usedBytes += Buffer.byteLength(prefix + clipped, 'utf8')
+          shownEnd = i + 1
+          longLineClipped = true
+        }
+        break
+      }
+      const stoppedByBudget = shownEnd < requestedEnd
+      const hasMore = shownEnd < lines.length
+      let footer = ''
+      if (stoppedByBudget) {
+        footer = `\n…（结果超过单次约 ${READ_MAX_OUTPUT_TOKENS} tokens 上限，已截断：共 ${lines.length} 行，已显示 ${offset}–${shownEnd} 行；请用 offset=${shownEnd + 1} 继续读取，或先用 search_text 定位更精确的范围${longLineClipped ? '；有一行过长在本行内被截断' : ''}）`
+      } else if (hasMore) {
+        footer = `\n…（共 ${lines.length} 行，已显示 ${offset}–${shownEnd} 行；请用 offset=${shownEnd + 1} 继续读取）`
+      }
+      return ok(outLines.join('\n') + footer)
     }
   }
   return readFile
@@ -148,7 +199,7 @@ export function createSearchText(root: string): AgentTool {
     name: 'search_text',
     label: '搜索文本',
     description:
-      '在工作区内按内容搜索（默认不区分大小写），返回 文件:行号:内容。适合定位函数、报错、文档段落。可用 include 只搜某类文件（如 *.ts、src/**/*.md）；不支持正则。',
+      '在工作区内按内容搜索（默认不区分大小写），返回 文件:行号:内容。先用它定位关键符号/文案，再用 read_file 的 offset/limit 只读附近片段。可用 include / path 缩小范围、max_results 限定条数；不支持正则。',
     parameters: Type.Object({
       query: Type.String({ description: '要搜索的文本（不支持正则）' }),
       path: Type.Optional(Type.String({ description: '限定目录，默认工作区根' })),
@@ -156,7 +207,7 @@ export function createSearchText(root: string): AgentTool {
       case_sensitive: Type.Optional(
         Type.Boolean({ description: '是否区分大小写，默认 false' })
       ),
-      max_results: Type.Optional(Type.Number({ description: '最多返回条数，默认 50，上限 100' }))
+      max_results: Type.Optional(Type.Number({ description: '最多返回条数，默认 30，上限 100；结果总长度另受约 8000 字符上限限制' }))
     }),
     execute: async (_id, params) => {
       const p = params as {
@@ -169,7 +220,7 @@ export function createSearchText(root: string): AgentTool {
       const needle = (p.query ?? '').trim()
       if (!needle) throw new Error('搜索内容不能为空')
       const abs = resolveInsideWorkspace(root, p.path && p.path.trim() ? p.path : '.')
-      const limit = Math.min(Math.max(Math.trunc(p.max_results ?? 50), 1), 100)
+      const limit = Math.min(Math.max(Math.trunc(p.max_results ?? SEARCH_DEFAULT_MAX_RESULTS), 1), 100)
       const include = (p.include ?? '').trim()
       const caseSensitive = p.case_sensitive === true
       const lower = needle.toLowerCase()
@@ -204,8 +255,14 @@ export function createSearchText(root: string): AgentTool {
           if (hits.length >= limit) break
         }
       }
+      const text = hits.length ? hits.join('\n') : `没有找到「${needle}」（扫描 ${scanned} 个文件）`
+      if (text.length <= SEARCH_MAX_OUTPUT_CHARS) return ok(text)
+      let cut = text.lastIndexOf('\n', SEARCH_MAX_OUTPUT_CHARS)
+      if (cut <= 0) cut = SEARCH_MAX_OUTPUT_CHARS
+      const shown = text.slice(0, cut)
+      const shownHits = shown.split('\n').filter(Boolean).length
       return ok(
-        hits.length ? hits.join('\n') : `没有找到「${needle}」（扫描 ${scanned} 个文件）`
+        `${shown}\n…（结果过长已截断：已显示前 ${shownHits} 条 / 共 ${hits.length} 条，上限约 ${SEARCH_MAX_OUTPUT_CHARS} 字符；请用 path / include 缩小范围或提高关键词精度）`
       )
     }
   }
