@@ -17,6 +17,7 @@ import VoicePanel from './panels/VoicePanel'
 import BehaviorPanel from './panels/BehaviorPanel'
 import MemoryPanel from './panels/MemoryPanel'
 import MemoryBookPanel from './memory-book/MemoryBookPanel'
+import McpPanel from './panels/McpPanel'
 import ThemePanel from './panels/ThemePanel'
 import AboutPanel from './panels/AboutPanel'
 import {
@@ -25,6 +26,7 @@ import {
   IconFiles,
   IconLlm,
   IconMemory,
+  IconMcp,
   IconMemoryBook,
   IconPetPaw,
   IconSearch,
@@ -38,6 +40,7 @@ type PanelId =
   | 'search'
   | 'files'
   | 'agent'
+  | 'mcp'
   | 'pet'
   | 'voice'
   | 'behavior'
@@ -51,6 +54,7 @@ const PANELS: ReadonlyArray<{ id: PanelId; label: string; icon: ReactElement }> 
   { id: 'search', label: '搜索', icon: <IconSearch size={16} /> },
   { id: 'files', label: '文件', icon: <IconFiles size={16} /> },
   { id: 'agent', label: '任务', icon: <IconTask size={16} /> },
+  { id: 'mcp', label: 'MCP', icon: <IconMcp size={16} /> },
   { id: 'pet', label: '宠物', icon: <IconPetPaw size={16} /> },
   { id: 'voice', label: '声音', icon: <IconVoice size={16} /> },
   { id: 'behavior', label: '行为', icon: <IconBehavior size={16} /> },
@@ -126,6 +130,8 @@ export default function SettingsApp(): ReactElement {
         )
       case 'agent':
         return <AgentPanel form={ctrl.form} setField={ctrl.setField} />
+      case 'mcp':
+        return <McpPanel />
       case 'pet':
         return (
           <PetPanel

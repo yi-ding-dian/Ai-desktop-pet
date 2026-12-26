@@ -139,6 +139,21 @@ function prepareCacheBinds(): CacheBind[] {
       /* 创建失败就跳过该项（家目录不可写等） */
     }
   }
+  // Playwright 浏览器缓存只读挂载：任务做界面验证时要能在沙箱里启动无头浏览器。
+  // 沙箱内 ~/.cache 指向独立的 agent-sandbox/home/cache（上面刚 bind），宿主浏览器不在这里；
+  // 先在该缓存目录里建挂载点，再把宿主 ~/.cache/ms-playwright 只读覆盖上去。
+  try {
+    const hostPlaywright = join(home, '.cache', 'ms-playwright')
+    if (existsSync(hostPlaywright)) {
+      const mountpoint = join(base, 'cache', 'ms-playwright')
+      if (existsSync(join(base, 'cache'))) {
+        mkdirSync(mountpoint, { recursive: true })
+        binds.push({ host: hostPlaywright, guest: join(home, '.cache', 'ms-playwright'), readOnly: true })
+      }
+    }
+  } catch {
+    /* 挂载失败就跳过（没有浏览器时浏览器验证会失败，模型会如实说明） */
+  }
   return binds
 }
 

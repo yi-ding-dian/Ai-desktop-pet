@@ -31,6 +31,8 @@ export interface CacheBind {
   host: string
   /** 沙箱内挂载到的真实路径（如 /home/xxx/.cache） */
   guest: string
+  /** 只读挂载（--ro-bind；如宿主浏览器缓存，沙箱内可读不可改） */
+  readOnly?: boolean
 }
 
 export interface BwrapOptions {
@@ -187,7 +189,7 @@ export function buildBwrapArgs(options: BwrapOptions): string[] {
   ]
   if (!options.network) args.push('--unshare-net')
   for (const bind of options.cacheBinds ?? []) {
-    args.push('--bind', bind.host, bind.guest)
+    args.push(bind.readOnly ? '--ro-bind' : '--bind', bind.host, bind.guest)
   }
   args.push(
     '--bind',

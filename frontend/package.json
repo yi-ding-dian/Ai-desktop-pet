@@ -8,7 +8,8 @@
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "prepare:mcp-runtime": "node scripts/prepare-mcp-runtime.mjs",
+    "build": "npm run prepare:mcp-runtime && electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json --composite false && tsc --noEmit -p tsconfig.web.json --composite false",
     "test:click-through": "esbuild electron/window/click-through.test.ts --bundle --platform=node --format=esm --outfile=out/tests/click-through.test.mjs && esbuild electron/window/xdotool-cursor-source.test.ts --bundle --platform=node --format=esm --outfile=out/tests/xdotool-cursor-source.test.mjs && node out/tests/click-through.test.mjs && node out/tests/xdotool-cursor-source.test.mjs",
@@ -39,11 +40,13 @@
     "test:agent-sandbox": "esbuild electron/agent/sandbox/sandbox.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-sandbox.test.mjs && node out/tests/agent-sandbox.test.mjs",
     "test:agent-compact": "esbuild electron/agent/compact.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-compact.test.mjs && node out/tests/agent-compact.test.mjs",
     "test:agent-diff": "esbuild electron/agent/tools/diff.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-diff.test.mjs && node out/tests/agent-diff.test.mjs",
-    "test:agent-trace": "esbuild electron/agent/trace.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-trace.test.mjs && esbuild src/work/task/trace-markdown.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-trace-markdown.test.mjs && node out/tests/agent-trace.test.mjs && node out/tests/work-trace-markdown.test.mjs"
+    "test:agent-trace": "esbuild electron/agent/trace.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-trace.test.mjs && esbuild src/work/task/trace-markdown.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-trace-markdown.test.mjs && node out/tests/agent-trace.test.mjs && node out/tests/work-trace-markdown.test.mjs",
+    "test:mcp": "esbuild electron/mcp/mcp.test.ts --bundle --platform=node --format=esm --outfile=out/tests/mcp.test.mjs && node out/tests/mcp.test.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "^1.4.0",
     "@earendil-works/pi-ai": "^1.4.0",
+    "@playwright/mcp": "^0.0.88",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^22.10.2",
     "@types/react": "^18.3.18",
@@ -52,6 +55,7 @@
     "electron": "33.4.11",
     "electron-builder": "^26.15.3",
     "electron-vite": "^2.3.0",
+    "playwright-core": "^1.67.0-alpha-2026-12-17",
     "typebox": "^1.3.27",
     "typescript": "^5.7.2",
     "vite": "^5.4.11"

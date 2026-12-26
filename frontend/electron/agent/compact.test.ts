@@ -93,6 +93,40 @@ function main(): void {
     assert.deepEqual(result.messages, messages)
   })
 
+  check('轻清理阈值：未超过 triggerChars 时不清理（保持历史前缀稳定）', () => {
+    const messages: AgentMessage[] = [user('q')]
+    for (let i = 1; i <= 12; i += 1) messages.push(toolResult(`t${i}`, `out-${i}`), assistant(`a${i}`))
+    const result = microcompactMessages(messages, {
+      keepRecentToolResults: 8,
+      triggerChars: 60_000
+    })
+    assert.equal(result.cleared, 0)
+    assert.equal(result.messages[1], messages[1])
+  })
+
+  check('轻清理阈值：超过 triggerChars 时批量清理保留区外的全部旧结果', () => {
+    const big = 'x'.repeat(5_000)
+    const messages: AgentMessage[] = [user('q')]
+    for (let i = 1; i <= 12; i += 1) messages.push(toolResult(`t${i}`, big), assistant(`a${i}`))
+    // 保留最近 8 个，前面 4 个合计 20k > triggerChars=10k → 清 4 个
+    const result = microcompactMessages(messages, {
+      keepRecentToolResults: 8,
+      triggerChars: 10_000
+    })
+    assert.equal(result.cleared, 4)
+    const texts = result.messages
+      .filter((m) => (m as unknown as { role: string }).role === 'toolResult')
+      .map((m) => (m as unknown as { content: Array<{ text: string }> }).content[0].text)
+    assert.equal(texts.filter((t) => t === CLEARED_TOOL_RESULT_TEXT).length, 4)
+    assert.equal(texts.filter((t) => t === big).length, 8)
+    // 再次调用：已经清理过的不重复计数
+    const second = microcompactMessages(result.messages, {
+      keepRecentToolResults: 8,
+      triggerChars: 10_000
+    })
+    assert.equal(second.cleared, 0)
+  })
+
   check('整段压缩：保留头部 system + 摘要 + 最后一轮原文', () => {
     const messages = [
       system('sys'),

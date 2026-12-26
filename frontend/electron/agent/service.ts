@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, shell } from 'electron'
-import type { Agent } from '@earendil-works/pi-agent-core'
+import type { Agent, AgentTool } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
 import {
   buildAgent,
@@ -58,6 +58,8 @@ import { fetchLlmKey } from './llm-key'
 import { callInternal, callInternalGet } from './internal-api'
 import { deletePastedImages } from '../file-picker'
 import { buildAgentSystemPrompt, buildModeInstruction } from './prompt'
+import { mcpManager } from '../mcp/manager'
+import { MCP_SYSTEM_HINT } from '../mcp/tools'
 import { buildBashSpawn, getAgentSandboxState } from './sandbox'
 import {
   resolveBashSandbox,
@@ -721,6 +723,14 @@ export class AgentService {
         build: (command, cwd, mode) => buildBashSpawn(command, cwd, mode)
       }
     })
+    // MCP 工具（2026-12-26）：按 mcp.json 启动已启用的 MCP 服务器并注入工具；失败不阻断任务
+    let mcpTools: AgentTool[] = []
+    try {
+      mcpTools = await mcpManager.getAgentTools()
+    } catch (err) {
+      console.warn('[agent] 获取 MCP 工具失败：', (err as Error).message)
+    }
+    if (mcpTools.length > 0) tools.push(...mcpTools)
     const history = session.hasTranscript
       ? loadTranscript(session.state.id, this.transcriptRoot())
       : []
@@ -744,6 +754,7 @@ export class AgentService {
       tools,
       history,
       memoryIndex,
+      ...(mcpTools.length > 0 ? { mcpHint: MCP_SYSTEM_HINT } : {}),
       beforeToolCall: async ({ toolCall, args }) => {
         const sandboxState = getAgentSandboxState()
         let decision = decideToolCall({
@@ -751,7 +762,8 @@ export class AgentService {
           toolName: toolCall.name,
           args,
           workspace,
-          sandbox: sandboxState
+          sandbox: sandboxState,
+          mcpTrust: (name) => mcpManager.trustForTool(name)
         })
         // bash 执行位置（确认卡 / 轨迹 / 审计）：按当前沙箱状态与 network/outside 参数算
         const bashArgs = (args ?? {}) as BashSandboxArgs
@@ -918,10 +930,17 @@ export class AgentService {
         attachments: session.attachmentPaths.length
       })
       // 全量轨迹（2026-12-25）：任务开始记录系统提示词快照 + 用户首条消息
+      // MCP 提示只在本次 Agent 确实带 MCP 工具时出现，保证轨迹里的 systemPrompt 与实际请求一致
+      const hasMcpTools = Boolean(
+        (session.agent as unknown as { state?: { tools?: AgentTool[] } } | null)?.state?.tools?.some(
+          (tool) => typeof tool?.name === 'string' && tool.name.startsWith('mcp__')
+        )
+      )
       const traceSystemPrompt = buildAgentSystemPrompt(
         new Date(),
         session.state.mode,
-        buildMemoryIndexBlock(app.getPath('userData'), workspace)
+        buildMemoryIndexBlock(app.getPath('userData'), workspace),
+        hasMcpTools ? MCP_SYSTEM_HINT : undefined
       )
       this.recordTrace(session.state.id, {
         type: 'task_start',

@@ -112,6 +112,17 @@ export function describeToolCall(
     if (action === 'list') return { title: '查看记忆列表', dangerous: false }
     return { title: '长期记忆', dangerous: false }
   }
+  if (toolName.startsWith('mcp__')) {
+    const rest = toolName.slice('mcp__'.length)
+    const pivot = rest.indexOf('__')
+    const server = pivot >= 0 ? rest.slice(0, pivot) : ''
+    const tool = pivot >= 0 ? rest.slice(pivot + 2) : rest
+    return {
+      title: `MCP ${server}${tool ? ` · ${tool}` : ''}`,
+      preview: clip(JSON.stringify(args ?? {}), 800),
+      dangerous: false
+    }
+  }
   return { title: toolName, preview: clip(JSON.stringify(args ?? {}), 800), dangerous: false }
 }
 

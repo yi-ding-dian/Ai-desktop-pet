@@ -30,3 +30,5 @@ export type {
   MemoryType
 } from '../../agent/types'
 export type { AgentTraceRecord } from '../../agent/types'
+// MCP 配置/状态类型（2026-12-26）：设置页与渲染层通过 window.pet.agent 读写
+export type { McpConfig, McpServerConfig, McpServerStatus, McpToolSummary, McpTrust } from '../../mcp/config'

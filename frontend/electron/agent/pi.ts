@@ -13,11 +13,7 @@ import {
 import { createModels, type Message } from '@earendil-works/pi-ai'
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek'
 import { buildAgentSystemPrompt } from './prompt'
-import {
-  COMPACT_INSTRUCTION,
-  COMPACT_SYSTEM_PROMPT,
-  microcompactMessages
-} from './compact'
+import { COMPACT_INSTRUCTION, COMPACT_SYSTEM_PROMPT } from './compact'
 import type { ExecutionMode } from './types'
 
 /** 任务模式支持的思考强度（与 DeepSeek 模型的 thinkingLevelMap 对齐） */
@@ -66,6 +62,8 @@ export interface AgentBuildOptions {
   history?: AgentMessage[]
   /** 长期记忆摘要索引（memory.ts buildMemoryIndexBlock；拼在 system 提示末尾） */
   memoryIndex?: string
+  /** 有 MCP 工具时追加的简短说明（mcp/tools.ts MCP_SYSTEM_HINT；没有工具时不传） */
+  mcpHint?: string
 }
 
 export interface BuiltAgent {
@@ -102,7 +100,7 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
 
   const agent = new Agent({
     initialState: {
-      systemPrompt: buildAgentSystemPrompt(new Date(), options.mode, options.memoryIndex),
+      systemPrompt: buildAgentSystemPrompt(new Date(), options.mode, options.memoryIndex, options.mcpHint),
       model,
       tools: options.tools,
       // 开启推理：模型会返回 reasoning_content，面板里的「思考过程」才有内容（2026-10-24）
@@ -110,9 +108,10 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
     },
     streamFn: (ctxModel, context, streamOptions) =>
       models.streamSimple(ctxModel, context, { ...(streamOptions ?? {}), apiKey: options.apiKey }),
-    // 轻清理（2026-12-25）：每次请求前把较早的工具结果换成占位，只影响发给模型的请求，
-    // 不改 agent.state.messages（便宜的 microcompact；完整摘要压缩在 service.compactSession）
-    transformContext: async (messages) => microcompactMessages(messages).messages,
+    // 请求前不改写历史（2026-12-25 成本优化）：microcompact 每轮清旧工具结果会不断改写
+    // 消息前缀，导致 DeepSeek 前缀缓存失效（复测 turn 9 total 45k→19.5k、cacheRead 40.8k→4.3k，
+    // 之后 30+ 轮 input 12-28k 未缓存）。现在历史只追加，让缓存稳定命中；上下文占用到 80% 时
+    // 由 service.compactSession 自动整段摘要压缩兜底（轮内轻清理仍在 buildCompactedMessages 内）。
     beforeToolCall: options.beforeToolCall
   })
 

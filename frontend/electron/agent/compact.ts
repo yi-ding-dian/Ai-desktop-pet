@@ -4,6 +4,8 @@
  * 1. microcompact（轻清理，不调用模型）：早期工具结果换成一行占位，保留最近
  *    KEEP_RECENT_TOOL_RESULTS 个完整结果；挂在 buildAgent 的 transformContext 上，
  *    每次请求前自动执行（不影响 agent.state.messages 本身，只影响发给模型的请求）。
+ *    请求路径启用「阈值 + 批量」：未清理的旧结果合计超过 MICROCOMPACT_TRIGGER_CHARS 才
+ *    集中清一次，避免每新增一个工具结果就改写历史前缀导致前缀缓存（DeepSeek 自动缓存）失效。
  * 2. full compact（整段压缩）：较早对话交模型生成结构化摘要，替换为「摘要 + 最近一轮原文」。
  *    手动（任务页「压缩上下文」）与自动（上下文占用 ≥ COMPACT_THRESHOLD，下一轮开始前）共用。
  *
@@ -13,8 +15,13 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core'
 
 /** 自动压缩阈值：上下文占用达到 80% 时在下一轮开始前触发 */
 export const COMPACT_THRESHOLD = 0.8
-/** 每次请求前保留最近多少个工具结果完整（其余轻清理） */
-export const KEEP_RECENT_TOOL_RESULTS = 4
+/** 每次请求前保留最近多少个工具结果完整（其余达到阈值后批量轻清理） */
+export const KEEP_RECENT_TOOL_RESULTS = 8
+/**
+ * 轻清理的触发阈值：保留区之外未清理的工具结果正文合计超过这么多字符（约 15k token）
+ * 才批量清一次。不设阈值就变成每新增一个结果都改写历史前缀，前缀缓存反复失效。
+ */
+export const MICROCOMPACT_TRIGGER_CHARS = 60_000
 /** 生成摘要时输入的最近工具结果保留数（比正常请求更少，省摘要自身的 token） */
 export const COMPACT_INPUT_KEEP_TOOL_RESULTS = 2
 /** 整段压缩后最近轮次里每轮保留的工具结果数 */
@@ -84,12 +91,16 @@ function isClearedToolResult(message: AgentMessage): boolean {
 /**
  * 轻清理：把除最近 keep 个之外的 toolResult 正文替换成占位（保留 toolCallId/toolName/
  * isError 等结构，消息序列保持合法；不修改原数组与原对象）。
+ *
+ * 传 triggerChars 时改为「阈值 + 批量」：只有保留区外的未清理工具结果正文合计超过
+ * triggerChars 才一次清掉（否则原样返回）；不传则保持逐次清理（压缩重组时用）。
  */
 export function microcompactMessages(
   messages: readonly AgentMessage[],
-  options: { keepRecentToolResults?: number } = {}
+  options: { keepRecentToolResults?: number; triggerChars?: number } = {}
 ): { messages: AgentMessage[]; cleared: number } {
   const keep = Math.max(0, options.keepRecentToolResults ?? KEEP_RECENT_TOOL_RESULTS)
+  const triggerChars = options.triggerChars ?? Number.POSITIVE_INFINITY
   const keepIdx = new Set<number>()
   let seen = 0
   for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -98,6 +109,16 @@ export function microcompactMessages(
       keepIdx.add(i)
       seen += 1
     }
+  }
+  // 阈值模式：保留区外没有积累到阈值就不动历史（保持前缀稳定，缓存可命中）
+  if (Number.isFinite(triggerChars)) {
+    let pendingChars = 0
+    for (let i = 0; i < messages.length; i += 1) {
+      if (keepIdx.has(i) || roleOf(messages[i]) !== 'toolResult') continue
+      if (isClearedToolResult(messages[i])) continue
+      pendingChars += estimateMessagesChars([messages[i]])
+    }
+    if (pendingChars <= triggerChars) return { messages: [...messages], cleared: 0 }
   }
   let cleared = 0
   const out = messages.map((message, index) => {

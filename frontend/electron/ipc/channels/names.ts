@@ -386,5 +386,11 @@ export const IPC_AGENT = {
   /** 命令沙箱开关（invoke(enabled) → {ok}；设置窗保存时调用，主进程持久化并即时生效） */
   SET_SANDBOX: 'agent:set-sandbox',
   /** 压缩任务上下文（invoke(id) → {ok, error?}；2026-12-25；手动整段压缩：摘要替换较早对话） */
-  COMPACT: 'agent:compact'
+  COMPACT: 'agent:compact',
+  /** MCP 配置读取（invoke → McpConfig；userData/mcp.json；2026-12-26） */
+  MCP_GET_CONFIG: 'agent:mcp-get-config',
+  /** MCP 配置保存（invoke(config) → {ok, config?, error?}；保存后断开旧连接，下次任务按新配置重连） */
+  MCP_SET_CONFIG: 'agent:mcp-set-config',
+  /** MCP 服务器状态（invoke(connect?) → McpServerStatus[]；connect=true 时主动连接并拉取工具列表） */
+  MCP_GET_STATUS: 'agent:mcp-status'
 } as const

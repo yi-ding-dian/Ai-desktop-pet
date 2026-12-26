@@ -13,7 +13,9 @@ import type {
   AgentTaskDraftPayload,
   AgentTaskSummary,
   AgentTraceRecord,
-  AgentWorkspaceCheck
+  AgentWorkspaceCheck,
+  McpConfig,
+  McpServerStatus
 } from './agent'
 import type {
   BallAnimationCommand,
@@ -421,6 +423,12 @@ export interface PetBridgeApi {
     setSandbox(enabled: boolean): Promise<{ ok: boolean }>
     /** 压缩任务上下文（手动；生成摘要替换较早对话，摘要 + 最近一轮原文） */
     compact(id: string): Promise<{ ok: boolean; error?: string }>
+    /** MCP 配置（userData/mcp.json；2026-12-26） */
+    getMcpConfig(): Promise<McpConfig>
+    /** 保存 MCP 配置（保存后旧连接断开，下次任务/状态检测按新配置重连） */
+    setMcpConfig(config: McpConfig): Promise<{ ok: boolean; config?: McpConfig; error?: string }>
+    /** 查询 MCP 服务器状态；connect=true 时主动连接并拉取工具列表（可按 serverId 只连某台，用于设置页展开配置） */
+    getMcpStatus(connect?: boolean, serverId?: string): Promise<McpServerStatus[]>
   }
   work: {
     /** 打开工作窗（单例；已存在则 show + focus） */

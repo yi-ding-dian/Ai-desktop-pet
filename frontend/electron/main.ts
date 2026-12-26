@@ -57,6 +57,7 @@ import {
 import { getPetScale, initPetScale, savePetScale } from './pet-scale'
 import { getPetFollowWindow, initPetFollowWindow, savePetFollowWindow } from './pet-follow'
 import { initAgentSandbox } from './agent/sandbox'
+import { initMcp, mcpManager } from './mcp'
 import { isWindowMoveLocked } from './window/move-lock'
 import { markAppQuitting } from './lifecycle'
 import { initFramelessWindows } from './window/frameless'
@@ -274,6 +275,8 @@ if (!app.requestSingleInstanceLock()) {
     initPetFollowWindow()
     // 命令沙箱（2026-12-25）：读取持久化开关并探测 bwrap（不可用自动降级）
     initAgentSandbox()
+    // MCP（2026-12-26）：读取 userData/mcp.json，解析内置 Playwright MCP 运行时路径（懒启动）
+    initMcp()
     // 缩放 IPC（设置窗 ↔ 主进程；与窗口生命周期无关，注册一次）
     ipcMain.handle(IPC.PET_GET_SCALE, () => getPetScale())
     ipcMain.handle(IPC.PET_SET_SCALE, (_event, scale: unknown) => applyPetScale(scale))
@@ -455,6 +458,8 @@ if (!app.requestSingleInstanceLock()) {
     destroyLauncher()
     // 自绘托盘菜单窗（若存在）直接销毁
     destroyTrayMenu()
+    // MCP 子进程（内置 Playwright MCP 等）同步结束，避免留下孤儿进程
+    mcpManager.shutdown()
     // 空气让路状态机：停定时器/解绑窗口事件 + 移除 IPC 监听
     hitGate?.stop()
     hitGate = null

@@ -24,6 +24,8 @@ import {
   type AgentTaskSummary,
   type AgentTraceRecord,
   type AgentWorkspaceCheck,
+  type McpConfig,
+  type McpServerStatus,
   type BackendReadyPayload,
   type BackendSnapshot,
   type BackendStatusPayload,
@@ -676,6 +678,19 @@ const api: PetBridgeApi = {
 
     compact(id: string): Promise<{ ok: boolean; error?: string }> {
       return ipcRenderer.invoke(IPC_AGENT.COMPACT, id)
+    },
+
+    /** MCP（2026-12-26）：读取/保存 mcp.json 与查询服务器状态（设置 → 任务页面用） */
+    getMcpConfig(): Promise<McpConfig> {
+      return ipcRenderer.invoke(IPC_AGENT.MCP_GET_CONFIG)
+    },
+
+    setMcpConfig(config: McpConfig): Promise<{ ok: boolean; config?: McpConfig; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.MCP_SET_CONFIG, config)
+    },
+
+    getMcpStatus(connect?: boolean, serverId?: string): Promise<McpServerStatus[]> {
+      return ipcRenderer.invoke(IPC_AGENT.MCP_GET_STATUS, connect === true, typeof serverId === 'string' ? serverId : '')
     },
 
     saveTrace(payload: {

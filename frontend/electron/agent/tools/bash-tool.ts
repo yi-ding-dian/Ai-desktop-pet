@@ -6,7 +6,9 @@ import { BASH_DEFAULT_TIMEOUT, BASH_MAX_TIMEOUT, runCommand } from './shell'
 import type { ToolContext } from './common'
 
 const BASH_DESCRIPTION =
-  '在工作区目录下执行一条 shell 命令（如跑测试、构建）。当前目录已经是任务工作区根目录，' +
+  '在工作区目录下执行一条 shell 命令（跑测试、构建、运行脚本、git 等）。' +
+  '列目录/读文件/搜内容请用 list_files / read_file / search_text，不要用 ls/find/cat/grep/sed 等替代；' +
+  '改文件用 edit_file / write_file。当前目录已经是任务工作区根目录，' +
   '直接用相对路径，不要重复 `cd <工作区> && ...`；需要子目录时再 cd 子目录。' +
   'Linux 上默认在沙箱内执行：系统只读、仅工作区可写、/tmp 独立、默认断网；' +
   '需要联网（装依赖/下载）时传 network=true，需要离开沙箱（启动 GUI 程序、系统级操作）时传 outside=true，' +

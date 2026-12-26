@@ -21,6 +21,7 @@ import { IPC, IPC_AGENT, IPC_EVENTS, type PetWindowEdge, type WindowDebugState }
 import { backendManager } from '../backend-process'
 import { llmStatusMonitor } from '../agent/llm-status'
 import { agentService } from '../agent/service'
+import { mcpManager } from '../mcp/manager'
 import {
   getAgentSandboxState,
   saveAgentSandboxEnabled
@@ -644,6 +645,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     }
     return { ok: true }
   })
+  // MCP（2026-12-26）：配置读写 + 服务器状态（设置 → 任务 里的 MCP 区块用）
+  ipcMain.handle(IPC_AGENT.MCP_GET_CONFIG, () => mcpManager.getConfig())
+  ipcMain.handle(IPC_AGENT.MCP_SET_CONFIG, (_event, config: unknown) => mcpManager.setConfig(config))
+  ipcMain.handle(IPC_AGENT.MCP_GET_STATUS, (_event, connect: unknown, serverId: unknown) =>
+    mcpManager.getStatus(connect === true, typeof serverId === 'string' && serverId ? serverId : undefined)
+  )
   ipcMain.handle(IPC_AGENT.GET_TRACE, (_event, id: unknown) =>
     agentService.getTrace(typeof id === 'string' ? id : '')
   )

@@ -33,6 +33,8 @@ export interface PolicyInput {
   workspace: string
   /** 沙箱当前状态（缺省视为关闭/不可用：提权参数不额外确认） */
   sandbox?: SandboxState
+  /** MCP 工具信任查询（按 agent 工具名返回 trust / 显示名；未注册返回 undefined）；缺省视为无 MCP 工具 */
+  mcpTrust?: (toolName: string) => { trust: 'allow' | 'confirm'; label?: string } | undefined
 }
 
 /** 沙箱状态缺省值（离线测试/未注入） */
@@ -68,6 +70,22 @@ export function decideToolCall(input: PolicyInput): PolicyDecision {
   // 记忆工具自带动作级判定（list/read 在计划模式也放行），必须在 plan 统一拒绝之前
   if (toolName === 'memory') return decideMemory(mode, a)
   if (mode === 'plan') return { action: 'deny', reason: PLAN_DENY }
+
+  // MCP 工具（2026-12-26）：计划模式已在上方拒绝；全自动放行；自动模式按 server.trust
+  // （内置 Playwright 预设默认 allow，其他自定义 server 默认 confirm）；标准模式一律确认。
+  if (toolName.startsWith('mcp__')) {
+    const info = input.mcpTrust?.(toolName)
+    if (!info) {
+      return { action: 'deny', reason: 'MCP 工具当前不可用（服务未启用或未连接）' }
+    }
+    if (mode === 'full') return { action: 'allow' }
+    if (mode === 'auto' && info.trust === 'allow') return { action: 'allow' }
+    return {
+      action: 'confirm',
+      dangerous: false,
+      reason: `调用 MCP 工具 ${info.label ?? toolName}（MCP 服务在本机运行，不受命令沙箱限制），确认后才执行`
+    }
+  }
 
   if (MUTATION_TOOL_NAMES.has(toolName)) {
     return decideMutation(mode, toolName, String(a.path ?? ''), workspace)

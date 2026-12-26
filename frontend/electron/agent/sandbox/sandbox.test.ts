@@ -129,6 +129,22 @@ async function main(): Promise<void> {
     ])
   })
 
+  await check('bwrap 参数构造：只读缓存挂载用 --ro-bind（浏览器缓存）', () => {
+    const args = buildBwrapArgs({
+      command: 'npm test',
+      cwd: '/work',
+      network: false,
+      cacheBinds: [
+        { host: '/data/cache', guest: '/home/u/.cache' },
+        { host: '/home/u/.cache/ms-playwright', guest: '/home/u/.cache/ms-playwright', readOnly: true }
+      ]
+    })
+    const i = args.indexOf('/home/u/.cache/ms-playwright')
+    assert.ok(i > 0)
+    assert.equal(args[i - 1], '--ro-bind')
+    assert.equal(args[i + 1], '/home/u/.cache/ms-playwright')
+  })
+
   const bwrapOk =
     process.platform === 'linux' && spawnSync('bwrap', ['--version']).status === 0
   if (!bwrapOk) {

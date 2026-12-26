@@ -424,3 +424,21 @@ export function IconExit({ size = 16, className }: PetIconProps): ReactElement {
  *
  * 登记：使用方按"图标名 → 组件"映射（如 src/bubble/BubbleApp.tsx 的 ICONS 表）。
  */
+
+/** MCP（插头/连接）：紫蓝插头 + 两脚。设置侧栏「MCP」分区用。 */
+export function IconMcp({ size = 16, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M8.2 11.2 V6.6" stroke="#7c6cf2" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M15.8 11.2 V6.6" stroke="#7c6cf2" strokeWidth="1.8" strokeLinecap="round" />
+      <path
+        d="M5.8 11.2 H18.2 V13.4 C18.2 16.8 15.4 19.6 12 19.6 C8.6 19.6 5.8 16.8 5.8 13.4 Z"
+        fill="#ddd6fe"
+        stroke="#7c6cf2"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      <path d="M12 19.6 V22" stroke="#a78bfa" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
