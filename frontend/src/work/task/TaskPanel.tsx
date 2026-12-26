@@ -30,6 +30,7 @@ import { groupByTime } from '../shared/time'
 import LinkPreviewCard from '../conversation/LinkPreviewCard'
 import { useLinkHover } from '../conversation/useLinkHover'
 import AgentFlow from './agent-flow/AgentFlow'
+import TaskPlanCard from './TaskPlanCard'
 import ComposerBar from './input/ComposerBar'
 import HoverCard from './agent-flow/HoverCard'
 import { buildTaskHistory } from './input/input-history'
@@ -61,6 +62,14 @@ const STATUS_TEXT: Record<AgentState['status'], string> = {
   cancelled: '已中止'
 }
 
+/** 任务耗时展示：mm:ss（2026-12-26，计划悬浮卡右上角） */
+function formatTaskElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
 /** 新任务页选中的执行模式（默认计划：先只读交流，用户明确要动手再点「按此执行」） */
 const DEFAULT_COMPOSE_MODE: ExecutionMode = 'plan'
 
@@ -73,6 +82,8 @@ export interface TaskPanelProps {
   /** 宠物窗带文件的消息转来的草稿：预填并自动开始 */
   draft?: AgentTaskDraftPayload | null
   onDraftHandled?: (id: string) => void
+  /** 全屏沉浸模式（F11）：隐藏任务列表，只保留状态条/消息流/输入条（2026-12-26） */
+  immersive?: boolean
 }
 
 /** 去掉 IPC 包装后的可读错误（invoke reject 会带 "Error invoking remote method ..." 前缀） */
@@ -81,7 +92,8 @@ export default function TaskPanel({
   onFocusHandled,
   onLinkClick,
   draft = null,
-  onDraftHandled
+  onDraftHandled,
+  immersive = false
 }: TaskPanelProps = {}): ReactElement {
   const [state, setState] = useState<AgentState | null>(null)
   /** 顶部：模型/余额/思考强度（2026-10-26 抽到 useTaskStatus） */
@@ -399,24 +411,26 @@ export default function TaskPanel({
   }, [state])
 
   return (
-    <div className="task-layout">
-      <TaskList
-        groups={groups}
-        collapsed={sidebar.collapsed}
-        width={sidebar.width}
-        compose={compose}
-        activeId={state?.id}
-        onNew={() => setCompose(true)}
-        onExpand={sidebar.expand}
-        onSelect={(id) => void selectTask(id)}
-        onContextMenu={(taskId, x, y) => setMenu({ kind: 'task', taskId, x, y })}
-        onRename={(id, title) => void renameTask(id, title)}
-        onDeleteMany={(ids) => void deleteTasks(ids)}
-        onResizeStart={sidebar.onResizeStart}
-      />
+    <div className={`task-layout${immersive ? ' task-layout-immersive' : ''}`}>
+      {!immersive ? (
+        <TaskList
+          groups={groups}
+          collapsed={sidebar.collapsed}
+          width={sidebar.width}
+          compose={compose}
+          activeId={state?.id}
+          onNew={() => setCompose(true)}
+          onExpand={sidebar.expand}
+          onSelect={(id) => void selectTask(id)}
+          onContextMenu={(taskId, x, y) => setMenu({ kind: 'task', taskId, x, y })}
+          onRename={(id, title) => void renameTask(id, title)}
+          onDeleteMany={(ids) => void deleteTasks(ids)}
+          onResizeStart={sidebar.onResizeStart}
+        />
+      ) : null}
 
       <div
-        className="task-main"
+        className={`task-main${!showHero && (state?.todos?.length ?? 0) > 0 ? ' has-plan' : ''}`}
         onContextMenu={(event) => {
           const selection = window.getSelection()?.toString() ?? ''
           // 消息上右键（2026-12-24）：复制本条全文（Markdown 原文）+ 复制选中
@@ -594,6 +608,18 @@ export default function TaskPanel({
             />
           </>
         )}
+
+        {!showHero ? (
+          <TaskPlanCard
+            items={state?.todos ?? []}
+            active={busy}
+            elapsedText={
+              state?.startedAt
+                ? formatTaskElapsed((state.endedAt ?? now) - state.startedAt)
+                : ''
+            }
+          />
+        ) : null}
 
         <HoverCard card={hoverCard} />
         {linkHover.preview !== null ? (

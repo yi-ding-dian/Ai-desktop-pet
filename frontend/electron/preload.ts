@@ -813,6 +813,23 @@ const api: PetBridgeApi = {
       }
     },
 
+    fullscreenToggle(): void {
+      ipcRenderer.send(IPC_WORK.FULLSCREEN_TOGGLE)
+    },
+
+    isFullscreen(): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_WORK.IS_FULLSCREEN)
+    },
+
+    onFullscreenChanged(cb: (fullscreen: boolean) => void): () => void {
+      const listener = (_event: Electron.IpcRendererEvent, fullscreen: boolean): void =>
+        cb(fullscreen)
+      ipcRenderer.on(IPC_WORK.FULLSCREEN, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_WORK.FULLSCREEN, listener)
+      }
+    },
+
     onFolded(cb: (folded: boolean) => void): () => void {
       const listener = (_event: Electron.IpcRendererEvent, folded: boolean): void => cb(folded)
       ipcRenderer.on(IPC_WORK.FOLDED, listener)

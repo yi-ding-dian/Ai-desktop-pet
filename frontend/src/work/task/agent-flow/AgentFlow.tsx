@@ -198,11 +198,12 @@ function ToolRow({
   )
 }
 
+/** 窄窗口（<1500px）没有右侧空白时，沿用消息流内的待办卡片；宽屏/全屏改由右侧悬浮计划卡显示（CSS 切换） */
 function TodoList({ items }: { items: AgentTodoItem[] }): ReactElement {
   const done = items.filter((item) => item.status === 'done').length
   const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0
   return (
-    <div className="task-card">
+    <div className="task-card task-inline-todos">
       <div className="task-card-head">
         <span className="task-card-title">待办</span>
         <span className="task-card-meta">
@@ -221,7 +222,7 @@ function TodoList({ items }: { items: AgentTodoItem[] }): ReactElement {
       <ul className="task-todos">
         {items.map((item) => (
           <li key={item.id} className={`task-todo task-todo-${item.status}`}>
-            <span className="task-todo-mark">
+            <span className="task-todo-mark" aria-hidden="true">
               {item.status === 'done' ? '✓' : item.status === 'active' ? '▸' : ''}
             </span>
             <span className="task-todo-text">{item.text}</span>

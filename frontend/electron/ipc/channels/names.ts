@@ -306,7 +306,13 @@ export const IPC_WORK = {
   /** 工作窗：查询是否处于最大化（invoke → boolean） */
   IS_MAXIMIZED: 'work:is-maximized',
   /** 主 → 工作窗：最大化状态变化（payload: boolean） */
-  MAXIMIZED: 'work:maximized'
+  MAXIMIZED: 'work:maximized',
+  /** 工作窗：全屏 ⇄ 退出全屏（F11；2026-12-26） */
+  FULLSCREEN_TOGGLE: 'work:fullscreen-toggle',
+  /** 工作窗：查询是否全屏（invoke → boolean） */
+  IS_FULLSCREEN: 'work:is-fullscreen',
+  /** 主 → 工作窗：全屏状态变化（payload: boolean） */
+  FULLSCREEN: 'work:fullscreen'
 } as const
 
 /**

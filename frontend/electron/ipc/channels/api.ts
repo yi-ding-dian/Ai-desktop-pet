@@ -445,6 +445,12 @@ export interface PetBridgeApi {
     isMaximized(): Promise<boolean>
     /** 工作窗：订阅最大化状态变化；返回取消订阅函数 */
     onMaximizedChanged(cb: (maximized: boolean) => void): () => void
+    /** 工作窗：全屏 ⇄ 退出全屏（F11） */
+    fullscreenToggle(): void
+    /** 工作窗：查询是否全屏 */
+    isFullscreen(): Promise<boolean>
+    /** 工作窗：订阅全屏状态变化；返回取消订阅函数 */
+    onFullscreenChanged(cb: (fullscreen: boolean) => void): () => void
     /** 工作窗：订阅折叠态变化；返回取消订阅函数 */
     onFolded(cb: (folded: boolean) => void): () => void
     /** 工作窗：渲染就绪 */

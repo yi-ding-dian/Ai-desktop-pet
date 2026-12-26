@@ -84,6 +84,14 @@ let foldedRect: Rect | null = null
 let unfoldingHide = false
 /** 最大化前的矩形（null = 未最大化；2026-10-23） */
 let maximizedFrom: Rect | null = null
+/**
+ * 全屏沉浸（2026-12-26）：Electron 的 setFullScreen 在本应用无边框/不可缩放窗口上只改渲染层视口、
+ * 不真正调整 X11 窗口尺寸（窗口仍停在原位置原大小，内容被裁、输入框点不到），因此改为自管窗口矩形：
+ * 铺满当前显示器 bounds + 临时置顶覆盖任务栏，退出恢复原矩形。
+ */
+let fullscreenActive = false
+let fullscreenFrom: Rect | null = null
+let petFullscreenVisible = false
 /** 最大化前宠物所在矩形（还原时放回去；2026-10-23） */
 let petMaximizeRestore: Rect | null = null
 /** 退出流程（before-quit 置位）：不再拦截 close，避免最后一个窗口关不掉 */
@@ -492,6 +500,8 @@ function createWorkWindow(): BrowserWindow {
     minHeight: WORK_MIN_HEIGHT,
     edgeMargin: WORK_EDGE_MARGIN,
     onBoundsChanged: (rect) => {
+      // 全屏切换期间程序化改窗口矩形：不要把全屏尺寸写成窗口记忆/复原目标
+      if (fullscreenActive) return
       workRectOverride = rect
       // 用户在最大化状态下拖动/缩放：视为退出最大化，复原目标随之失效
       if (maximizedFrom) {
@@ -658,8 +668,50 @@ function toggleMaximize(): void {
   sendMaximizedState()
 }
 
+function toggleFullscreen(): void {
+  const win = workWin
+  if (win === null || win.isDestroyed()) return
+  if (folded) unfoldWork()
+  if (fullscreenActive) {
+    fullscreenActive = false
+    const restore = fullscreenFrom
+    fullscreenFrom = null
+    win.setAlwaysOnTop(false)
+    if (restore) applyFramelessBounds(win, restore)
+    const pet = petWin
+    if (petFullscreenVisible && pet !== null && !pet.isDestroyed()) {
+      pet.showInactive()
+      petDock.place(restore ?? framelessBounds(win))
+    }
+    petFullscreenVisible = false
+    sendToWork(IPC_WORK.FULLSCREEN, false)
+    win.focus()
+    return
+  }
+  fullscreenActive = true
+  fullscreenFrom = framelessBounds(win)
+  const pet = petWin
+  petFullscreenVisible = pet !== null && !pet.isDestroyed() && pet.isVisible()
+  if (petFullscreenVisible && pet !== null) pet.hide()
+  // 用当前显示器完整 bounds（含任务栏区域）；临时置顶避免桌面面板盖住底部输入框
+  const display = screen.getDisplayMatching(win.getBounds())
+  const bounds = display.bounds
+  win.setAlwaysOnTop(true)
+  applyFramelessBounds(win, {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height
+  })
+  sendToWork(IPC_WORK.FULLSCREEN, true)
+  win.focus()
+}
+
 export function destroyWork(): void {
   maximizedFrom = null
+  fullscreenActive = false
+  fullscreenFrom = null
+  petFullscreenVisible = false
   petMaximizeRestore = null
   quitting = true
   const win = workWin
@@ -732,6 +784,16 @@ export function initWork(pet: BrowserWindow): void {
   ipcMain.on(IPC_WORK.MAXIMIZE_TOGGLE, (event) => {
     if (!isWorkSender(event.sender)) return
     toggleMaximize()
+  })
+
+  ipcMain.on(IPC_WORK.FULLSCREEN_TOGGLE, (event) => {
+    if (!isWorkSender(event.sender)) return
+    toggleFullscreen()
+  })
+
+  ipcMain.handle(IPC_WORK.IS_FULLSCREEN, (event) => {
+    if (!isWorkSender(event.sender)) return false
+    return fullscreenActive
   })
 
   ipcMain.handle(IPC_WORK.IS_MAXIMIZED, (event) => {

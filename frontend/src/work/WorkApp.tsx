@@ -144,6 +144,8 @@ export default function WorkApp(): ReactElement {
   }, [state])
   /** 窗口最大化状态（2026-10-23：标题栏最大化/复原按钮） */
   const [maximized, setMaximized] = useState(false)
+  /** 窗口全屏状态（2026-12-26：F11 沉浸模式，仅任务页隐藏标题栏与任务列表） */
+  const [fullscreen, setFullscreen] = useState(false)
   /** 折叠态（最小化 = 屏幕右缘中间的小角标，2026-10-20）：由主进程通知，点角标展开 */
   const [folded, setFolded] = useState(false)
 
@@ -252,6 +254,45 @@ export default function WorkApp(): ReactElement {
       off()
     }
   }, [])
+
+  // 全屏状态：挂载时校准 + 订阅主进程变化（F11 切换，主进程 setFullScreen 后回推）
+  useEffect(() => {
+    const bridge = workBridge()
+    if (!bridge?.isFullscreen) return
+    let alive = true
+    void bridge.isFullscreen().then((value) => {
+      if (alive) setFullscreen(Boolean(value))
+    })
+    const off = bridge.onFullscreenChanged((value) => setFullscreen(Boolean(value)))
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+
+  // F11：任务页进入/退出全屏；Esc：全屏时退出（有菜单/弹层时不抢 Esc）
+  useEffect(() => {
+    const onFullscreenKey = (event: KeyboardEvent): void => {
+      if (event.key === 'F11') {
+        if (!taskOpen) return
+        event.preventDefault()
+        workBridge()?.fullscreenToggle()
+        return
+      }
+      if (event.key !== 'Escape' || !fullscreen) return
+      if (
+        document.querySelector(
+          '.task-menu, .modal-mask, .task-attach-lightbox, [role="dialog"]'
+        )
+      ) {
+        return
+      }
+      event.preventDefault()
+      workBridge()?.fullscreenToggle()
+    }
+    window.addEventListener('keydown', onFullscreenKey)
+    return () => window.removeEventListener('keydown', onFullscreenKey)
+  }, [fullscreen, taskOpen])
 
   const move = useFramelessMove()
   const resize = useFramelessResize()
@@ -433,6 +474,9 @@ export default function WorkApp(): ReactElement {
     []
   )
 
+  /** 任务页全屏沉浸模式：隐藏工作窗标题栏 + 左侧任务列表，只留状态条/消息流/输入条 */
+  const immersive = fullscreen && taskOpen
+
   // 折叠态：只画右缘小角标（窗口已被主进程缩成 24×140），点击恢复原窗口
   if (folded) {
     const unfold = (): void => {
@@ -461,9 +505,11 @@ export default function WorkApp(): ReactElement {
   }
 
   return (
-    <WindowFrame variant="solid" className="work-root">
-      <WindowResizeHandles onResizeStart={resize.onResizeStart} />
-      <WindowTitleBar
+    <WindowFrame variant="solid" className={`work-root${immersive ? ' work-root-immersive' : ''}`}>
+      {immersive ? null : (
+        <>
+          <WindowResizeHandles onResizeStart={resize.onResizeStart} />
+          <WindowTitleBar
         title="工作模式"
         subtitle={streaming && !browsing ? '回复中…' : undefined}
         dragHandlers={{ onPointerDown: move.onPointerDown }}
@@ -506,8 +552,10 @@ export default function WorkApp(): ReactElement {
             setTabsMenuOpen(false)
           }}
           onClose={browserClose}
-        />
-      </WindowTitleBar>
+          />
+          </WindowTitleBar>
+        </>
+      )}
 
       {browsing ? (
         <BrowserBar
@@ -529,6 +577,7 @@ export default function WorkApp(): ReactElement {
             onLinkClick={handleMarkdownClick}
             draft={taskDraft}
             onDraftHandled={() => setTaskDraft(null)}
+            immersive={immersive}
           />
         </div>
       ) : null}
