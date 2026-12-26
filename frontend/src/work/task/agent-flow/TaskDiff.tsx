@@ -18,6 +18,11 @@ export default function TaskDiff({ diff }: { diff: AgentStepDiff }): ReactElemen
   return (
     <div className="task-diff">
       <div className="task-diff-head">
+        {diff.path ? (
+          <span className="task-diff-path" title={diff.path}>
+            {diff.path}
+          </span>
+        ) : null}
         <span className="task-diff-stat task-diff-stat-add">+{diff.added}</span>
         <span className="task-diff-stat task-diff-stat-del">−{diff.deleted}</span>
         {hasMore && !expanded ? (

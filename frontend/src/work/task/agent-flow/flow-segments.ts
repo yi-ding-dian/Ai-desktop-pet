@@ -34,6 +34,8 @@ export function isFoldableStep(
   activeTurn: number | null
 ): boolean {
   if (!FOLDABLE_STEP_KINDS.has(step.kind)) return false
+  // 带文件修改 diff 的编辑/写入步骤始终单独显示：让用户直接看到改了什么（对齐 Claude Code 的 Update diff）
+  if (step.diff) return false
   if (step.status === 'running') return false
   if (!active || activeTurn === null) return true
   if (typeof step.turn === 'number') return step.turn < activeTurn

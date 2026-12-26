@@ -66,6 +66,24 @@ check('精简+完成态：所有过程步骤折叠（text 保留单独显示）'
   )
 })
 
+check('带 diff 的编辑/写入步骤始终单独显示（不折叠，2026-12-26）', () => {
+  const editStep = step({
+    id: 'edit-1',
+    kind: 'tool',
+    turn: 2,
+    title: '修改文件 src/a.ts',
+    diff: { path: 'src/a.ts', lines: [{ kind: 'add', text: 'const a = 1' }], added: 1, deleted: 0 }
+  })
+  assert.equal(isFoldableStep(editStep, false, null), false)
+  assert.equal(isFoldableStep(editStep, true, 9), false)
+  const withEdit = [...flow.slice(0, 5), editStep, flow[5]]
+  const segments = buildFlowSegments(withEdit, { detail: false, active: false, activeTurn: null })
+  assert.deepEqual(
+    segments.map((seg) => (seg.type === 'group' ? `group(${seg.steps.length})` : seg.step.id)),
+    ['group(2)', 'text-1', 'group(2)', 'edit-1', 'stats-2']
+  )
+})
+
 check('完整模式（detail=true）：不产生折叠组', () => {
   const segments = buildFlowSegments(flow, { detail: true, active: false, activeTurn: null })
   assert.equal(segments.length, flow.length)

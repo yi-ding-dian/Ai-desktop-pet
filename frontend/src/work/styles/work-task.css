@@ -2174,6 +2174,16 @@ button.task-attach-item:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.task-diff-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-fg-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 .task-diff-stat-add {
   color: var(--ui-success);
   font-weight: 600;
