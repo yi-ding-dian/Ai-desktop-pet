@@ -118,7 +118,7 @@ export const BALL_ANIMATION_CONFIG = {
     /** ① 起点原地凝聚（ms） */
     spanMs: 120,
     /** ② 飞行（ms；与工作窗缓动并行） */
-    flightMs: 240,
+    flightMs: 400,
     /** ③ 抵达爆散停留（ms） */
     burstMs: 180,
     /** ④ 淡出收窗（ms） */

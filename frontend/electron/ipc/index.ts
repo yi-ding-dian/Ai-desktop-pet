@@ -34,7 +34,12 @@ import {
 } from '../agent/default-workspace'
 import type { AgentFollowUpPayload, AgentTaskDraftPayload } from '../agent/types'
 import { resolveWorkspace } from '../agent/workspace'
-import { draftTaskInWorkWindow, focusTaskInWorkWindow, pushToWorkWindow } from '../work'
+import {
+  draftTaskInWorkWindow,
+  focusTaskInWorkWindow,
+  pushTaskStatusToWorkBadge,
+  pushToWorkWindow
+} from '../work'
 import { resolveAppIconImage } from '../app-icon'
 import { openConfirmBubble, setEdgeSpeechSuppression } from '../bubble'
 import {
@@ -748,7 +753,10 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   })
 
   // 状态推送：任务状态以 agentService 为真相源，面板挂载时另有 get-state 补拉
-  agentService.onState((state) => pushToWorkWindow(IPC_AGENT.STATE, state))
+  agentService.onState((state) => {
+    pushToWorkWindow(IPC_AGENT.STATE, state)
+    pushTaskStatusToWorkBadge(state?.status ?? null)
+  })
   agentService.onTasks((tasks) => pushToWorkWindow(IPC_AGENT.TASKS, tasks))
   llmStatusMonitor.onStatus((status) => pushToWorkWindow(IPC_AGENT.LLM_STATUS, status))
   llmStatusMonitor.start()

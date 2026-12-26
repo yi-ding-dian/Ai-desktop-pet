@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import 'highlight.js/styles/github-dark.css'
 import { initTheme } from '../shared/theme'
 import WorkApp from './WorkApp'
+import WorkBadgeApp from './WorkBadgeApp'
 import './work.css'
 
 // 主题（§7.6.4）：设置窗切换 → 本窗即时变色；首帧防闪烁由 work.html 内联脚本兜底
@@ -14,6 +15,10 @@ initTheme()
 
 // 刻意不用 StrictMode：本窗口的 effect 会发起“就绪握手 + 历史回填”IPC，
 // 开发态双挂载会重复请求（StrictMode 的模拟卸载还会清掉订阅），收益不足以抵消噪声。
-createRoot(document.getElementById('root') as HTMLElement).render(<WorkApp />)
+const badgeMode =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('badge')
+createRoot(document.getElementById('root') as HTMLElement).render(
+  badgeMode ? <WorkBadgeApp /> : <WorkApp />
+)
 
-console.log('[work] 工作模式页已就绪')
+console.log(badgeMode ? '[work-badge] 悬浮角标页已就绪' : '[work] 工作模式页已就绪')

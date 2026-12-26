@@ -451,6 +451,14 @@ export interface PetBridgeApi {
     isFullscreen(): Promise<boolean>
     /** 工作窗：订阅全屏状态变化；返回取消订阅函数 */
     onFullscreenChanged(cb: (fullscreen: boolean) => void): () => void
+    /** 常驻悬浮角标：拖动（dx/dy 为相对按下时的屏幕位移；松手自动吸边） */
+    badgeMove(payload: { phase: 'start' | 'move' | 'end'; dx: number; dy: number }): void
+    /** 常驻悬浮角标：右键弹出菜单（打开/关闭工作窗） */
+    badgeMenu(): void
+    /** 角标：订阅任务执行状态（运行/等待确认） */
+    onBadgeStatus(cb: (status: { running: boolean; waiting: boolean }) => void): () => void
+    /** 角标：查询当前任务执行状态 */
+    getBadgeStatus(): Promise<{ running: boolean; waiting: boolean }>
     /** 工作窗：订阅折叠态变化；返回取消订阅函数 */
     onFolded(cb: (folded: boolean) => void): () => void
     /** 工作窗：渲染就绪 */

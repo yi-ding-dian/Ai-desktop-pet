@@ -12,10 +12,10 @@ export const WORK_EDGE_MARGIN = 10
 
 /**
  * 折叠角标（2026-10-20 用户需求"像板书那样吸附在窗口最右侧中间"）：
- * 尺寸/边距与教学黑板折叠态一致（24×140 贴屏幕右缘、垂直居中、右距 8）。
+ * 尺寸/边距与教学黑板折叠态一致（24×48 贴屏幕右缘、垂直居中、右距 8；去掉“工作”文字后缩短高度，2026-12-26）。
  */
 export const WORK_FOLDED_WIDTH = 24
-export const WORK_FOLDED_HEIGHT = 140
+export const WORK_FOLDED_HEIGHT = 48
 export const WORK_FOLDED_MARGIN_RIGHT = 8
 /** 折叠/展开窗口动画时长（ms；同黑板展开⇄折叠的观感节奏） */
 export const WORK_FOLD_DURATION_MS = 180

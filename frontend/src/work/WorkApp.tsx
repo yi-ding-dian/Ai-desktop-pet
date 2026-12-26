@@ -146,7 +146,7 @@ export default function WorkApp(): ReactElement {
   const [maximized, setMaximized] = useState(false)
   /** 窗口全屏状态（2026-12-26：F11 沉浸模式，仅任务页隐藏标题栏与任务列表） */
   const [fullscreen, setFullscreen] = useState(false)
-  /** 折叠态（最小化 = 屏幕右缘中间的小角标，2026-10-20）：由主进程通知，点角标展开 */
+  /** 折叠态（最小化 = 屏幕边缘的小角标，2026-10-20）：由主进程通知，点角标展开 */
   const [folded, setFolded] = useState(false)
 
   // 正文缩放：Ctrl+滚轮（0.7–1.6，步进 0.1），Ctrl+0 复位；持久化到本机
@@ -498,7 +498,6 @@ export default function WorkApp(): ReactElement {
           }}
         >
           <ChatIcon />
-          <span className="work-badge-label">工作</span>
         </div>
       </WindowFrame>
     )

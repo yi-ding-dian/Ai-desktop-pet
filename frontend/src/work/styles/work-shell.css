@@ -308,21 +308,112 @@ body,
   transition: background 0.15s, color 0.15s;
 }
 
+.work-root-folded .work-badge-dragging {
+  cursor: grabbing;
+}
+
 .work-root-folded .work-badge:hover {
   background: var(--ui-solid-hover);
   color: var(--ui-accent-strong);
 }
 
-.work-root-folded .work-badge:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -3px; /* 角标贴满窗口，内缩描边防被裁 */
+/* 任务执行中角标动效（2026-12-26）：内发光呼吸 + 流光扫过 + 图标浮动；等待确认琥珀色快脉冲 */
+.work-root-folded .work-badge {
+  overflow: hidden;
 }
 
-.work-root-folded .work-badge-label {
-  writing-mode: vertical-rl;
-  font-size: 10px;
-  letter-spacing: 0.24em;
-  color: var(--ui-fg-faint);
+.work-root-folded .work-badge > * {
+  position: relative;
+  z-index: 1;
+}
+
+.work-root-folded .work-badge.is-running {
+  --badge-pulse: var(--ui-accent);
+  color: var(--badge-pulse);
+  background: color-mix(in srgb, var(--badge-pulse) 10%, transparent);
+  animation: work-badge-breathe 1.6s ease-in-out infinite;
+}
+
+.work-root-folded .work-badge.is-waiting {
+  --badge-pulse: #e0a020;
+  animation-duration: 0.85s;
+}
+
+.work-root-folded .work-badge.is-running::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -60%;
+  height: 60%;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--badge-pulse) 55%, transparent),
+    transparent
+  );
+  animation: work-badge-scan 1.6s linear infinite;
+}
+
+.work-root-folded .work-badge.is-running svg {
+  animation: work-badge-float 1.35s ease-in-out infinite;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--badge-pulse) 75%, transparent));
+}
+
+.work-root-folded .work-badge.is-waiting svg {
+  animation-duration: 0.9s;
+}
+
+.work-root-folded .work-badge.is-waiting::before {
+  animation-duration: 0.9s;
+}
+
+.work-root-folded .work-badge.is-running .work-badge-label {
+  color: var(--badge-pulse);
+  font-weight: 600;
+}
+
+@keyframes work-badge-breathe {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--badge-pulse) 55%, transparent),
+      inset 0 0 6px color-mix(in srgb, var(--badge-pulse) 22%, transparent);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 2px var(--badge-pulse),
+      inset 0 0 18px color-mix(in srgb, var(--badge-pulse) 50%, transparent);
+  }
+}
+
+@keyframes work-badge-scan {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(320%);
+  }
+}
+
+@keyframes work-badge-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .work-root-folded .work-badge.is-running,
+  .work-root-folded .work-badge.is-running::before,
+  .work-root-folded .work-badge.is-running svg {
+    animation: none;
+  }
 }
 
 /* ---------------------------------------------------------------- 顶栏 */

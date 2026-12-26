@@ -312,7 +312,15 @@ export const IPC_WORK = {
   /** 工作窗：查询是否全屏（invoke → boolean） */
   IS_FULLSCREEN: 'work:is-fullscreen',
   /** 主 → 工作窗：全屏状态变化（payload: boolean） */
-  FULLSCREEN: 'work:fullscreen'
+  FULLSCREEN: 'work:fullscreen',
+  /** 常驻悬浮角标 → 主：拖动（start/move/end + dx/dy；2026-12-26） */
+  BADGE_MOVE: 'work:badge-move',
+  /** 常驻悬浮角标 → 主：右键弹出菜单（打开/关闭工作窗；2026-12-26） */
+  BADGE_MENU: 'work:badge-menu',
+  /** 主 → 角标窗：当前任务执行状态（payload: { running, waiting }；2026-12-26） */
+  BADGE_STATUS: 'work:badge-status',
+  /** 角标窗 → 主：查询当前任务执行状态（invoke → { running, waiting }） */
+  BADGE_STATUS_GET: 'work:badge-status-get'
 } as const
 
 /**

@@ -830,6 +830,29 @@ const api: PetBridgeApi = {
       }
     },
 
+    badgeMove(payload: { phase: 'start' | 'move' | 'end'; dx: number; dy: number }): void {
+      ipcRenderer.send(IPC_WORK.BADGE_MOVE, payload)
+    },
+
+    badgeMenu(): void {
+      ipcRenderer.send(IPC_WORK.BADGE_MENU)
+    },
+
+    onBadgeStatus(cb: (status: { running: boolean; waiting: boolean }) => void): () => void {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        status: { running: boolean; waiting: boolean }
+      ): void => cb(status)
+      ipcRenderer.on(IPC_WORK.BADGE_STATUS, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_WORK.BADGE_STATUS, listener)
+      }
+    },
+
+    getBadgeStatus(): Promise<{ running: boolean; waiting: boolean }> {
+      return ipcRenderer.invoke(IPC_WORK.BADGE_STATUS_GET)
+    },
+
     onFolded(cb: (folded: boolean) => void): () => void {
       const listener = (_event: Electron.IpcRendererEvent, folded: boolean): void => cb(folded)
       ipcRenderer.on(IPC_WORK.FOLDED, listener)

@@ -11,7 +11,7 @@
  *
  * 刻意不做：工作窗不连 WS、不管理会话、不改教学模式状态。
  */
-import { app, BrowserWindow, ipcMain, screen, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, Menu, ipcMain, screen, shell, type WebContents } from 'electron'
 import { join } from 'node:path'
 import {
   IPC_AGENT,
@@ -76,6 +76,20 @@ let workRectOverride: Rect | null = null
  */
 let folded = false
 let foldedRect: Rect | null = null
+/** 常驻悬浮角标窗口（独立小窗，2026-12-26）：工作窗打开期间一直显示在屏幕边缘 */
+let badgeWin: BrowserWindow | null = null
+/** 角标拖动开始时的矩形 */
+let badgeDrag: { start: Rect } | null = null
+/** 角标最近一次松手吸附的停靠矩形（跨显隐沿用；不在任何屏幕工作区内时回退默认右缘） */
+let badgeDock: Rect | null = null
+/** 用户主动隐藏工作窗（× / Alt+F4 / 菜单关闭）：此时不显示角标，直到再次打开工作窗 */
+let workWindowDismissed = false
+// 角标窗显示的任务执行状态（2026-12-26；由 agent onState 推送）
+let badgeTaskStatus: { running: boolean; waiting: boolean } = { running: false, waiting: false }
+/** 角标窗是否应显示（确保创建早于 ready-to-show 时不会误显示） */
+let badgeVisibleWanted = false
+/** 工作窗是否由「最小化」收起为角标（恢复时播展开特效；×/关闭为 false） */
+let minimizedToBadge = false
 /**
  * 展开特效期间程序化 win.hide() 的标记（2026-12-24）：
  * 隐藏是为了避免透明大窗逐帧 resize 露出黑色未重绘区；
@@ -187,6 +201,12 @@ function petAlive(): boolean {
 
 function isWorkSender(sender: WebContents): boolean {
   return workWin !== null && !workWin.isDestroyed() && sender.id === workWin.webContents.id
+}
+
+function isBadgeSender(sender: WebContents): boolean {
+  return (
+    badgeWin !== null && !badgeWin.isDestroyed() && sender.id === badgeWin.webContents.id
+  )
 }
 
 function isPetSender(sender: WebContents): boolean {
@@ -400,6 +420,12 @@ function unfoldWork(): void {
     win.showInactive()
     win.focus()
     finishUnfold()
+    // 部分窗管（实测 deepin/DDE）在无边框窗 show 后会把窗口重排到自身级联位置；
+    // 稍后把目标矩形再写回一次（用户已重新折叠/全屏/销毁则跳过）
+    setTimeout(() => {
+      if (win.isDestroyed() || workWin !== win || folded || fullscreenActive) return
+      applyFramelessBounds(win, targetRect)
+    }, 140)
   }
   const playing = runWorkFoldFx({
     win,
@@ -429,6 +455,118 @@ function resetFoldedState(win: BrowserWindow, restoreBounds: boolean): void {
     const wa = screen.getDisplayMatching(rect).workArea
     applyFramelessBounds(win, clampWorkRect(rect, wa))
   }
+}
+
+/** 角标默认/记忆位置：优先上次吸附位置（仍在某块屏幕工作区内），否则贴工作窗所在屏幕右缘居中 */
+function defaultBadgeBounds(): Rect {
+  if (badgeDock) {
+    const wa = screen.getDisplayMatching(badgeDock).workArea
+    if (
+      badgeDock.x >= wa.x &&
+      badgeDock.x + badgeDock.width <= wa.x + wa.width &&
+      badgeDock.y >= wa.y &&
+      badgeDock.y + badgeDock.height <= wa.y + wa.height
+    ) {
+      return badgeDock
+    }
+  }
+  const anchor = workWin !== null && !workWin.isDestroyed() ? workWin : petWin
+  const wa =
+    anchor !== null && !anchor.isDestroyed()
+      ? screen.getDisplayMatching(anchor.getBounds()).workArea
+      : screen.getPrimaryDisplay().workArea
+  return foldedWorkBounds(wa)
+}
+
+function createWorkBadgeWindow(): BrowserWindow {
+  const bounds = defaultBadgeBounds()
+  const win = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    title: '工作角标',
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    show: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    ...linuxOnlyWindowOptions(),
+    webPreferences: {
+      preload: join(__dirname, '../preload/preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false
+    }
+  })
+  badgeWin = win
+  win.setMenu(null)
+  win.setAlwaysOnTop(true)
+  win.on('page-title-updated', (event) => event.preventDefault())
+  win.on('closed', () => {
+    if (badgeWin === win) badgeWin = null
+  })
+  win.webContents.on('did-finish-load', () => {
+    if (badgeWin === win && !win.isDestroyed()) {
+      win.webContents.send(IPC_WORK.BADGE_STATUS, badgeTaskStatus)
+    }
+  })
+  loadWorkPage(win, true)
+  win.once('ready-to-show', () => {
+    if (badgeWin !== win || win.isDestroyed()) return
+    if (badgeVisibleWanted) win.showInactive()
+  })
+  return win
+}
+
+/** 提前创建角标窗（先隐藏）：最小化/恢复特效需要角标窗已加载完成 */
+function prepareWorkBadge(): BrowserWindow {
+  if (badgeWin !== null && !badgeWin.isDestroyed()) return badgeWin
+  return createWorkBadgeWindow()
+}
+
+/** 工作窗打开/显示时同步显示常驻角标（不抢焦点） */
+function showWorkBadge(): void {
+  if (quitting) return
+  badgeVisibleWanted = true
+  const win =
+    badgeWin !== null && !badgeWin.isDestroyed() ? badgeWin : createWorkBadgeWindow()
+  if (win.isDestroyed()) return
+  win.setBounds(defaultBadgeBounds())
+  if (!win.isVisible()) win.showInactive()
+}
+
+/** 任务状态变化 → 同步给角标窗（running/preparing/queued/waiting 视为执行中；waiting 用琥珀色） */
+export function pushTaskStatusToWorkBadge(status: string | null): void {
+  const running =
+    status === 'running' ||
+    status === 'preparing' ||
+    status === 'queued' ||
+    status === 'waiting'
+  const waiting = status === 'waiting'
+  badgeTaskStatus = { running, waiting }
+  if (badgeWin !== null && !badgeWin.isDestroyed()) {
+    badgeWin.webContents.send(IPC_WORK.BADGE_STATUS, badgeTaskStatus)
+  }
+}
+
+function hideWorkBadge(): void {
+  badgeVisibleWanted = false
+  const win = badgeWin
+  if (win !== null && !win.isDestroyed() && win.isVisible()) win.hide()
+}
+
+function destroyWorkBadge(): void {
+  const win = badgeWin
+  badgeWin = null
+  if (win !== null && !win.isDestroyed()) win.destroy()
 }
 
 // ------------------------------------------------------------------ 窗口生命周期
@@ -519,6 +657,15 @@ function createWorkWindow(): BrowserWindow {
     notifyPresence(true)
     petDock.place(framelessBounds(win))
   })
+  // 角标显隐跟随工作窗焦点（2026-12-26）：聚焦时隐藏，失焦被其他窗口挡住时显示
+  win.on('focus', () => {
+    if (workWin === win) hideWorkBadge()
+  })
+  win.on('blur', () => {
+    if (workWin !== win || quitting || folded || unfoldingHide || workWindowDismissed) return
+    if (!win.isVisible() || win.isMinimized()) return
+    showWorkBadge()
+  })
   win.on('hide', () => {
     if (workWin !== win || quitting || unfoldingHide) return
     // 折叠态被隐藏（托盘/外部调用）：先复位折叠并还原展开矩形，下次打开才是正常窗口
@@ -541,6 +688,9 @@ function createWorkWindow(): BrowserWindow {
   win.on('close', (event) => {
     if (quitting) return
     event.preventDefault()
+    workWindowDismissed = true
+    minimizedToBadge = false
+    hideWorkBadge()
     win.hide()
   })
 
@@ -554,6 +704,7 @@ function createWorkWindow(): BrowserWindow {
     workBrowser?.destroy()
     workBrowser = null
     rejectAll('work-window-closed')
+    hideWorkBadge()
     notifyPresence(false)
     if (!quitting) petDock.returnHome()
   })
@@ -571,6 +722,7 @@ function createWorkWindow(): BrowserWindow {
     workBrowser?.destroy()
     workBrowser = null
     rejectAll('work-window-failed')
+    hideWorkBadge()
     notifyPresence(false)
     if (!quitting) petDock.returnHome()
     if (!win.isDestroyed()) win.destroy()
@@ -584,31 +736,103 @@ function createWorkWindow(): BrowserWindow {
   })
 
   loadWorkPage(win)
+  // 提前把角标窗建好并隐藏：最小化/恢复播飞球特效时避免首次加载空白
+  prepareWorkBadge()
   console.log(`[work] 工作窗已创建（${initial.width}x${initial.height} @ ${initial.x},${initial.y}）`)
   return win
 }
 
 /** dev 走渲染服务器（同目录 work.html），生产走打包产物 */
-function loadWorkPage(win: BrowserWindow): void {
+function loadWorkPage(win: BrowserWindow, badge = false): void {
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (isDev && devUrl) {
     try {
-      void win.loadURL(new URL('work.html', devUrl).toString())
+      const url = new URL('work.html', devUrl)
+      if (badge) url.searchParams.set('badge', '1')
+      void win.loadURL(url.toString())
       return
     } catch (err) {
       console.warn(`[work] ELECTRON_RENDERER_URL 非法（${devUrl}），回退 loadFile：`, err)
     }
   }
-  void win.loadFile(join(__dirname, '../renderer/work.html'))
+  void win.loadFile(
+    join(__dirname, '../renderer/work.html'),
+    badge ? { query: { badge: '1' } } : undefined
+  )
+}
+
+/** 最小化：飞球从工作窗中心飞到角标位置；工作窗隐藏、角标显示（2026-12-26） */
+function minimizeWorkToBadge(): void {
+  const win = workWin
+  if (win === null || win.isDestroyed()) return
+  workWindowDismissed = false
+  minimizedToBadge = true
+  const rect = framelessBounds(win)
+  const badgeBounds = defaultBadgeBounds()
+  const moveWindow = (): Promise<void> => {
+    if (workWin !== win || win.isDestroyed()) return Promise.resolve()
+    win.hide()
+    const badge = badgeWin
+    if (badge !== null && !badge.isDestroyed()) {
+      badge.setBounds(badgeBounds)
+      badgeVisibleWanted = true
+      if (!badge.isVisible()) badge.showInactive()
+    } else {
+      showWorkBadge()
+    }
+    return Promise.resolve()
+  }
+  const playing = runWorkFoldFx({
+    win,
+    direction: 'fold',
+    rect,
+    foldedRect: badgeBounds,
+    moveWindow
+  })
+  if (!playing) void moveWindow()
+}
+
+/** 从角标恢复工作窗：飞球从角标飞到工作窗目标矩形，抵达时显示工作窗并隐藏角标 */
+function restoreWorkFromBadge(win: BrowserWindow): void {
+  minimizedToBadge = false
+  const targetRect = framelessBounds(win)
+  const reveal = (): void => {
+    hideWorkBadge()
+    if (win.isDestroyed()) return
+    win.show()
+    win.focus()
+    notifyPresence(true)
+  }
+  const badge = badgeWin
+  if (badge === null || badge.isDestroyed() || !badge.isVisible()) {
+    reveal()
+    return
+  }
+  const badgeRect = badge.getBounds()
+  const playing = runWorkFoldFx({
+    win,
+    direction: 'unfold',
+    rect: targetRect,
+    foldedRect: badgeRect,
+    moveWindow: () => Promise.resolve(),
+    revealWindow: reveal
+  })
+  if (!playing) reveal()
 }
 
 /** 打开工作窗（单例：已存在则还原 + 聚焦；折叠态则先展开回原窗口） */
 export function openWork(): void {
+  workWindowDismissed = false
   const existing = workWin
   if (existing !== null && !existing.isDestroyed()) {
     if (folded) {
       console.log('[work] 折叠态下请求打开 → 展开回原窗口')
       unfoldWork()
+      hideWorkBadge()
+      return
+    }
+    if (minimizedToBadge && !existing.isVisible()) {
+      restoreWorkFromBadge(existing)
       return
     }
     // 本来就在显示：show() 不会再触发依附，需要手动补（用户可能已把宠物拖走）
@@ -618,6 +842,7 @@ export function openWork(): void {
     existing.focus()
     notifyPresence(true)
     if (alreadyVisible) petDock.place(framelessBounds(existing))
+    if (existing.isFocused()) hideWorkBadge()
     return
   }
   createWorkWindow()
@@ -668,24 +893,49 @@ function toggleMaximize(): void {
   sendMaximizedState()
 }
 
+function exitWorkFullscreen(win: BrowserWindow, focus: boolean): void {
+  if (!fullscreenActive) return
+  fullscreenActive = false
+  const restore = fullscreenFrom
+  fullscreenFrom = null
+  win.setAlwaysOnTop(false)
+  if (restore) applyFramelessBounds(win, restore)
+  const pet = petWin
+  if (petFullscreenVisible && pet !== null && !pet.isDestroyed()) {
+    pet.showInactive()
+    petDock.place(restore ?? framelessBounds(win))
+  }
+  petFullscreenVisible = false
+  sendToWork(IPC_WORK.FULLSCREEN, false)
+  if (focus) win.focus()
+}
+
+/** 折叠角标松手吸附到屏幕最近的边（上下左右，留 8px 边距），沿边位置保持并夹回屏幕 */
+function snapFoldedRect(rect: Rect, wa: Rect): Rect {
+  const margin = 8
+  const clamp = (v: number, lo: number, hi: number): number =>
+    Math.min(Math.max(v, lo), Math.max(lo, hi))
+  const dLeft = rect.x - wa.x
+  const dRight = wa.x + wa.width - (rect.x + rect.width)
+  const dTop = rect.y - wa.y
+  const dBottom = wa.y + wa.height - (rect.y + rect.height)
+  const min = Math.min(dLeft, dRight, dTop, dBottom)
+  if (min === dLeft || min === dRight) {
+    const x = min === dLeft ? wa.x + margin : wa.x + wa.width - rect.width - margin
+    const y = clamp(rect.y, wa.y + margin, wa.y + wa.height - rect.height - margin)
+    return { x: Math.round(x), y: Math.round(y), width: rect.width, height: rect.height }
+  }
+  const y = min === dTop ? wa.y + margin : wa.y + wa.height - rect.height - margin
+  const x = clamp(rect.x, wa.x + margin, wa.x + wa.width - rect.width - margin)
+  return { x: Math.round(x), y: Math.round(y), width: rect.width, height: rect.height }
+}
+
 function toggleFullscreen(): void {
   const win = workWin
   if (win === null || win.isDestroyed()) return
   if (folded) unfoldWork()
   if (fullscreenActive) {
-    fullscreenActive = false
-    const restore = fullscreenFrom
-    fullscreenFrom = null
-    win.setAlwaysOnTop(false)
-    if (restore) applyFramelessBounds(win, restore)
-    const pet = petWin
-    if (petFullscreenVisible && pet !== null && !pet.isDestroyed()) {
-      pet.showInactive()
-      petDock.place(restore ?? framelessBounds(win))
-    }
-    petFullscreenVisible = false
-    sendToWork(IPC_WORK.FULLSCREEN, false)
-    win.focus()
+    exitWorkFullscreen(win, true)
     return
   }
   fullscreenActive = true
@@ -708,6 +958,12 @@ function toggleFullscreen(): void {
 }
 
 export function destroyWork(): void {
+  destroyWorkBadge()
+  badgeDrag = null
+  badgeDock = null
+  workWindowDismissed = false
+  badgeVisibleWanted = false
+  minimizedToBadge = false
   maximizedFrom = null
   fullscreenActive = false
   fullscreenFrom = null
@@ -773,12 +1029,16 @@ export function initWork(pet: BrowserWindow): void {
 
   ipcMain.on(IPC_WORK.HIDE, (event) => {
     if (!isWorkSender(event.sender)) return
+    workWindowDismissed = true
+    minimizedToBadge = false
+    hideWorkBadge()
     workWin?.hide()
   })
 
+  // 最小化：飞球特效收起为角标（工作窗隐藏、角标保留）；点角标通过 work:open 播放展开特效恢复
   ipcMain.on(IPC_WORK.MINIMIZE, (event) => {
     if (!isWorkSender(event.sender)) return
-    foldWork()
+    minimizeWorkToBadge()
   })
 
   ipcMain.on(IPC_WORK.MAXIMIZE_TOGGLE, (event) => {
@@ -794,6 +1054,73 @@ export function initWork(pet: BrowserWindow): void {
   ipcMain.handle(IPC_WORK.IS_FULLSCREEN, (event) => {
     if (!isWorkSender(event.sender)) return false
     return fullscreenActive
+  })
+
+  // 常驻角标拖动：移动角标小窗；松手吸附到所在屏幕最近的边（上下左右），停靠位置记住
+  ipcMain.on(IPC_WORK.BADGE_MOVE, (event, raw: unknown) => {
+    if (!isBadgeSender(event.sender)) return
+    const win = badgeWin
+    if (win === null || win.isDestroyed()) return
+    const payload = (raw ?? {}) as { phase?: unknown; dx?: unknown; dy?: unknown }
+    const phase = String(payload.phase ?? '')
+    const dx = Number(payload.dx ?? 0)
+    const dy = Number(payload.dy ?? 0)
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return
+    if (phase === 'start') {
+      badgeDrag = { start: win.getBounds() }
+      return
+    }
+    if (!badgeDrag) badgeDrag = { start: win.getBounds() }
+    if (phase === 'move') {
+      const start = badgeDrag.start
+      const candidate: Rect = {
+        x: start.x + dx,
+        y: start.y + dy,
+        width: start.width,
+        height: start.height
+      }
+      const wa = screen.getDisplayMatching(candidate).workArea
+      const x = Math.min(Math.max(Math.round(candidate.x), wa.x), wa.x + wa.width - start.width)
+      const y = Math.min(Math.max(Math.round(candidate.y), wa.y), wa.y + wa.height - start.height)
+      win.setBounds({ x, y, width: start.width, height: start.height })
+      return
+    }
+    if (phase === 'end') {
+      const rect = win.getBounds()
+      const wa = screen.getDisplayMatching(rect).workArea
+      const snapped = snapFoldedRect(rect, wa)
+      badgeDock = snapped
+      win.setBounds(snapped)
+      badgeDrag = null
+    }
+  })
+
+  // 角标右键菜单：打开工作窗 / 关闭工作窗（关闭同时隐藏角标）
+  ipcMain.on(IPC_WORK.BADGE_MENU, (event) => {
+    if (!isBadgeSender(event.sender)) return
+    const win = badgeWin
+    if (win === null || win.isDestroyed()) return
+    const menu = Menu.buildFromTemplate([
+      {
+        label: '打开',
+        click: () => openWork()
+      },
+      {
+        label: '关闭',
+        click: () => {
+          workWindowDismissed = true
+          minimizedToBadge = false
+          hideWorkBadge()
+          workWin?.hide()
+        }
+      }
+    ])
+    menu.popup({ window: win })
+  })
+
+  ipcMain.handle(IPC_WORK.BADGE_STATUS_GET, (event) => {
+    if (!isBadgeSender(event.sender)) return { running: false, waiting: false }
+    return badgeTaskStatus
   })
 
   ipcMain.handle(IPC_WORK.IS_MAXIMIZED, (event) => {
