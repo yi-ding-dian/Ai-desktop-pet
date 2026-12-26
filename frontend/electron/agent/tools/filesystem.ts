@@ -296,12 +296,37 @@ export function createWriteFile(root: string): AgentTool {
   return writeFile
 }
 
+/**
+ * 换行符无关的替换（2026-12-26）：Windows 仓库（core.autocrlf=true）工作区文件是 CRLF，
+ * 模型给的 old_string/new_string 多为 LF——统一按 LF 匹配，写回时按原文件 EOL 还原。
+ * 用函数形式替换，避免 new_string 里的 $& / $1 被当成替换模式。
+ */
+function applyEolAwareEdit(
+  original: string,
+  oldString: string,
+  newString: string,
+  replaceAll: boolean
+): { count: number; next: string } {
+  const eol = original.includes('\r\n') ? '\r\n' : '\n'
+  const toLf = (text: string): string => text.replace(/\r\n/g, '\n')
+  const haystack = toLf(original)
+  const needle = toLf(oldString)
+  const count = haystack.split(needle).length - 1
+  if (count === 0 || (count > 1 && !replaceAll)) return { count, next: original }
+  const replacement = toLf(newString)
+  const replaced = replaceAll
+    ? haystack.split(needle).join(replacement)
+    : haystack.replace(needle, () => replacement)
+  const next = eol === '\r\n' ? replaced.replace(/\n/g, '\r\n') : replaced
+  return { count, next }
+}
+
 export function createEditFile(root: string): AgentTool {
   const editFile: AgentTool = {
     name: 'edit_file',
     label: '修改文件',
     description:
-      '把文件中的 old_string 精确替换成 new_string。old_string 必须在文件中唯一命中（除非 replace_all=true）。相对路径按工作区解析，也支持工作区外绝对路径。',
+      '把文件中的 old_string 精确替换成 new_string。old_string 必须在文件中唯一命中（除非 replace_all=true）。相对路径按工作区解析，也支持工作区外绝对路径。换行符差异（CRLF/LF）自动兼容。',
     parameters: Type.Object({
       path: Type.String({ description: '相对工作区的路径，或工作区外绝对路径' }),
       old_string: Type.String({ description: '要替换的原文本（需唯一命中）' }),
@@ -320,14 +345,16 @@ export function createEditFile(root: string): AgentTool {
       if (!existsSync(abs)) throw new Error('文件不存在：' + displayOf(root, abs))
       if (!p.old_string) throw new Error('old_string 不能为空')
       const original = readFileSync(abs, 'utf8')
-      const count = original.split(p.old_string).length - 1
+      const { count, next } = applyEolAwareEdit(
+        original,
+        p.old_string,
+        p.new_string,
+        Boolean(p.replace_all)
+      )
       if (count === 0) throw new Error('文件里没有找到 old_string，请先读取确认原文')
       if (count > 1 && !p.replace_all) {
         throw new Error(`old_string 命中了 ${count} 处，不唯一；请提供更长的上下文或设置 replace_all=true`)
       }
-      const next = p.replace_all
-        ? original.split(p.old_string).join(p.new_string)
-        : original.replace(p.old_string, p.new_string)
       const size = Buffer.byteLength(next, 'utf8')
       if (size > WRITE_LIMIT_BYTES) {
         throw new Error(`修改后文件过大（${formatBytes(size)}），上限 ${formatBytes(WRITE_LIMIT_BYTES)}`)

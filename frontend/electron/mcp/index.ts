@@ -12,9 +12,11 @@ export { mcpManager }
 export function initMcp(): void {
   const configPath = join(app.getPath('userData'), 'mcp.json')
   // 打包后：extraResources 把 resources/mcp → process.resourcesPath/mcp；
-  // 开发时：frontend/node_modules/@playwright/mcp/cli.js（appPath/process.cwd 兜底）
+  // 开发时：npm run dev 先执行 prepare:mcp-runtime 生成 resources/mcp（appPath/resources/mcp），
+  // 再退到 frontend/node_modules/@playwright/mcp/cli.js（appPath/process.cwd 兜底）
   const candidates = [
     join(process.resourcesPath, 'mcp', 'node_modules', '@playwright', 'mcp', 'cli.js'),
+    join(app.getAppPath(), 'resources', 'mcp', 'node_modules', '@playwright', 'mcp', 'cli.js'),
     join(app.getAppPath(), 'node_modules', '@playwright', 'mcp', 'cli.js'),
     join(process.cwd(), 'node_modules', '@playwright', 'mcp', 'cli.js')
   ]

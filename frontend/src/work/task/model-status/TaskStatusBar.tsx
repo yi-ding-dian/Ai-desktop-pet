@@ -6,7 +6,7 @@ import { useState, type ReactElement } from 'react'
 import type { AgentLlmStatus } from '../../../../electron/ipc/channels'
 import { getPetBridge } from '../../../shared/pet-bridge'
 import { findProvider, matchProviderId } from '../../../settings/form/llm-providers'
-import { formatCost, formatWorkspacePath } from '../../shared/format-value'
+import { formatCost, formatTokens, formatWorkspacePath } from '../../shared/format-value'
 import type { ThinkingNotice } from './useTaskStatus'
 
 const THINKING_MENU_LABELS: Record<string, string> = {
@@ -34,6 +34,9 @@ export interface TaskStatusBarProps {
   compacting: boolean
   /** 当前任务能否手动压缩（非执行/等待中且上下文可用） */
   canCompact: boolean
+  /** 当前上下文占用（最近一次模型调用后的输入+缓存+输出）与模型窗口（2026-12-26 能量条） */
+  contextUsed?: number
+  contextWindow?: number
   onCompact: () => void
   onToggleThinking: () => void
   onChooseThinking: (level: string) => void
@@ -61,6 +64,8 @@ export default function TaskStatusBar({
   balanceStale,
   compacting,
   canCompact,
+  contextUsed,
+  contextWindow,
   onCompact,
   onToggleThinking,
   onChooseThinking,
@@ -265,21 +270,63 @@ export default function TaskStatusBar({
           </span>
         </button>
       ) : null}
-      <button
-        type="button"
-        className="task-compact"
-        disabled={!canCompact || compacting}
-        title={
-          compacting
-            ? '正在压缩上下文…'
-            : canCompact
-              ? '把较早对话生成摘要压缩（摘要 + 最近一轮原文），释放上下文空间'
-              : '任务执行或等待确认中，等这一轮结束后可压缩上下文'
-        }
-        onClick={onCompact}
-      >
-        {compacting ? '压缩中…' : '压缩上下文'}
-      </button>
+      {typeof contextUsed === 'number' &&
+      typeof contextWindow === 'number' &&
+      contextWindow > 0 &&
+      contextUsed > 0 ? (
+        (() => {
+          const ratio = contextUsed / contextWindow
+          const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)))
+          const level =
+            ratio >= 0.9
+              ? ' task-compact-danger'
+              : ratio >= 0.7
+                ? ' task-compact-warn'
+                : ''
+          return (
+            <button
+              type="button"
+              className={`task-compact task-compact-gauge${level}${
+                compacting ? ' task-compact-busy' : ''
+              }`}
+              disabled={!canCompact || compacting}
+              title={
+                compacting
+                  ? `正在压缩上下文…（${formatTokens(contextUsed)} / ${formatTokens(contextWindow)}，${pct}%）`
+                  : `上下文 ${formatTokens(contextUsed)} / ${formatTokens(contextWindow)}（${pct}%）` +
+                    ' · 点击手动压缩；占用达 95% 时下一轮开始前自动压缩'
+              }
+              aria-label={`压缩上下文，当前占用 ${pct}%`}
+              onClick={onCompact}
+            >
+              <span
+                className="task-compact-fill"
+                style={{ width: `${pct}%` }}
+                aria-hidden="true"
+              />
+              <span className="task-compact-label">
+                {compacting ? '压缩中…' : `压缩上下文 ${pct}%`}
+              </span>
+            </button>
+          )
+        })()
+      ) : (
+        <button
+          type="button"
+          className="task-compact"
+          disabled={!canCompact || compacting}
+          title={
+            compacting
+              ? '正在压缩上下文…'
+              : canCompact
+                ? '把较早对话生成摘要压缩（摘要 + 最近一轮原文），释放上下文空间'
+                : '任务执行或等待确认中，等这一轮结束后可压缩上下文'
+          }
+          onClick={onCompact}
+        >
+          {compacting ? '压缩中…' : '压缩上下文'}
+        </button>
+      )}
     </div>
   )
 }

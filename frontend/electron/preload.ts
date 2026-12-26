@@ -618,8 +618,8 @@ const api: PetBridgeApi = {
       return ipcRenderer.invoke(IPC_AGENT.VALIDATE_WORKSPACE, path)
     },
 
-    pickWorkspace(): Promise<string | null> {
-      return ipcRenderer.invoke(IPC_AGENT.PICK_WORKSPACE)
+    pickWorkspace(defaultPath?: string): Promise<string | null> {
+      return ipcRenderer.invoke(IPC_AGENT.PICK_WORKSPACE, defaultPath)
     },
 
     approve(payload: AgentApprovePayload): void {

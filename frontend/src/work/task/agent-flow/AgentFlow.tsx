@@ -285,7 +285,7 @@ function RoundStats({ step, showCost }: { step: AgentStep; showCost: boolean }):
                 className={`task-context${
                   stats.contextUsed / stats.contextWindow >= 0.9
                     ? ' task-context-danger'
-                    : stats.contextUsed / stats.contextWindow >= 0.8
+                    : stats.contextUsed / stats.contextWindow >= 0.7
                       ? ' task-context-warn'
                       : ''
                 }`}

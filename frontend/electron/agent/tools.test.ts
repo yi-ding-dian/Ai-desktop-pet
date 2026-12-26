@@ -250,6 +250,41 @@ async function main(): Promise<void> {
     )
   })
 
+  await check('edit_file 兼容 CRLF：LF 的 old_string 命中 CRLF 文件，写回保持原文件 EOL', async () => {
+    const crlfFile = path.join(root, 'src', 'crlf.ts')
+    fs.writeFileSync(crlfFile, 'line1\r\nline2\r\nline3\r\n')
+    const text = await run('edit_file', {
+      path: 'src/crlf.ts',
+      old_string: 'line1\nline2',
+      new_string: 'line1\nchanged\nline2'
+    })
+    assert.match(text, /替换 1 处/)
+    assert.equal(fs.readFileSync(crlfFile, 'utf8'), 'line1\r\nchanged\r\nline2\r\nline3\r\n')
+
+    // new_string 里的 $& / $1 按字面写入，不当作替换模式
+    await run('edit_file', {
+      path: 'src/crlf.ts',
+      old_string: 'line2\nline3',
+      new_string: 'price $& $1\nline3'
+    })
+    assert.equal(
+      fs.readFileSync(crlfFile, 'utf8'),
+      'line1\r\nchanged\r\nprice $& $1\r\nline3\r\n'
+    )
+
+    // 原先混入的裸 LF 写回时统一成 CRLF
+    const mixedFile = path.join(root, 'src', 'mixed.ts')
+    fs.writeFileSync(mixedFile, 'a\r\nb\nc\r\n')
+    await run('edit_file', { path: 'src/mixed.ts', old_string: 'b\nc', new_string: 'B\nc' })
+    assert.equal(fs.readFileSync(mixedFile, 'utf8'), 'a\r\nB\r\nc\r\n')
+
+    // 纯 LF 文件保持 LF
+    const lfFile = path.join(root, 'src', 'lf.ts')
+    fs.writeFileSync(lfFile, 'a\nb\n')
+    await run('edit_file', { path: 'src/lf.ts', old_string: 'a\nb', new_string: 'a\nB' })
+    assert.equal(fs.readFileSync(lfFile, 'utf8'), 'a\nB\n')
+  })
+
   await check('todo 更新待办清单', async () => {
     await run('todo', { items: [{ text: '读代码', status: 'done' }, { text: '改代码', status: 'pending' }] })
     assert.deepEqual(todos, [

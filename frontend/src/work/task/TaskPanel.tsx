@@ -519,6 +519,8 @@ export default function TaskPanel({
                   state?.status !== 'preparing' &&
                   state?.status !== 'queued'
                 }
+                contextUsed={state?.context?.used}
+                contextWindow={state?.context?.window}
                 onCompact={() => void compactContext()}
                 onToggleThinking={status.toggleThinking}
                 onChooseThinking={(level) => void status.chooseThinkingLevel(level)}

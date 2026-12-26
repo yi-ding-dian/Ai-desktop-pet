@@ -1231,6 +1231,20 @@
 
 .task-attach-img {
   object-fit: cover;
+  display: block;
+}
+
+/* 缩略图点击放大（2026-12-26）：去掉按钮默认外观 */
+.task-attach-img-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: 9px;
+  cursor: zoom-in;
+}
+
+.task-attach-img-btn:hover .task-attach-img {
+  border-color: var(--ui-accent);
 }
 
 .task-attach-icon {
@@ -2018,6 +2032,60 @@
 .task-compact:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* 上下文占用能量条（2026-12-26）：按钮内嵌实时填充；≥70% 黄、≥90% 红 */
+.task-compact-gauge {
+  position: relative;
+  overflow: hidden;
+  min-width: 118px;
+  text-align: center;
+}
+
+.task-compact-gauge .task-compact-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 0;
+  background: color-mix(in srgb, var(--ui-accent) 26%, transparent);
+  transition: width 0.3s ease, background-color 0.3s ease;
+}
+
+.task-compact-gauge .task-compact-label {
+  position: relative;
+  z-index: 1;
+}
+
+.task-compact-gauge.task-compact-warn {
+  border-color: rgba(224, 160, 32, 0.45);
+  color: #d9a441;
+}
+
+.task-compact-gauge.task-compact-warn .task-compact-fill {
+  background: rgba(224, 160, 32, 0.32);
+}
+
+.task-compact-gauge.task-compact-danger {
+  border-color: rgba(255, 107, 107, 0.5);
+  color: var(--ui-danger);
+}
+
+.task-compact-gauge.task-compact-danger .task-compact-fill {
+  background: color-mix(in srgb, var(--ui-danger) 34%, transparent);
+}
+
+.task-compact-gauge.task-compact-busy .task-compact-fill {
+  background: color-mix(in srgb, var(--ui-accent) 22%, transparent);
+  animation: task-compact-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes task-compact-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 .trace-item.trace-compact {

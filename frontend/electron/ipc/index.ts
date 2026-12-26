@@ -742,10 +742,18 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     draftTaskInWorkWindow({ id: randomUUID(), text, attachments })
     return { ok: true }
   })
-  ipcMain.handle(IPC_AGENT.PICK_WORKSPACE, async (event) => {
+  ipcMain.handle(IPC_AGENT.PICK_WORKSPACE, async (event, rawDefault: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender) ?? ctx.window
+    // 手输路径校验通过后作为对话框初始位置；空/无效值一律不传（回退系统默认位置）
+    let defaultPath: string | undefined
+    try {
+      defaultPath = resolveWorkspace(typeof rawDefault === 'string' ? rawDefault : '')
+    } catch {
+      defaultPath = undefined
+    }
     const result = await dialog.showOpenDialog(win, {
       title: '选择任务工作区',
+      defaultPath,
       properties: ['openDirectory', 'createDirectory']
     })
     if (result.canceled || result.filePaths.length === 0) return null

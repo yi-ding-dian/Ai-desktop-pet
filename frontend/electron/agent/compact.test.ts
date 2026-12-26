@@ -217,9 +217,9 @@ function main(): void {
     assert.equal(lastTool.content[0].text, 'recent-3')
   })
 
-  check('阈值判断：默认 80%', () => {
-    assert.equal(shouldAutoCompact(800, 1000), true)
-    assert.equal(shouldAutoCompact(799, 1000), false)
+  check('阈值判断：默认 95%', () => {
+    assert.equal(shouldAutoCompact(950, 1000), true)
+    assert.equal(shouldAutoCompact(949, 1000), false)
     assert.equal(shouldAutoCompact(0, 1000), false)
     assert.equal(shouldAutoCompact(500, 0), false)
     assert.equal(shouldAutoCompact(undefined, 1000), false)

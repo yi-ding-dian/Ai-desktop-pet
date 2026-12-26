@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import {
   IPC_AGENT,
   IPC_WORK,
+  WORK_TITLEBAR_HEIGHT,
   type AgentTaskDraftPayload,
   type WorkConversationDeletedPayload,
   type WorkConversationRenamedPayload,
@@ -637,6 +638,27 @@ function createWorkWindow(): BrowserWindow {
     minWidth: WORK_MIN_WIDTH,
     minHeight: WORK_MIN_HEIGHT,
     edgeMargin: WORK_EDGE_MARGIN,
+    // 2026-12-26：最大化铺满工作区时会被夹取逻辑钉死拖不动，第一次真实拖动先复原成原矩形，
+    // 并按按下时的指针位置重新定位（保持指针在标题栏上的相对横向位置 + 标题栏内纵向偏移）
+    onMoveStart: ({ origin, press }) => {
+      if (fullscreenActive) return null
+      const saved = leaveMaximized()
+      if (!saved) return null
+      let rect = saved
+      if (press && origin.width > 0) {
+        const ratio = Math.min(1, Math.max(0, (press.x - origin.x) / origin.width))
+        const grabY = Math.min(WORK_TITLEBAR_HEIGHT, Math.max(0, press.y - origin.y))
+        rect = {
+          x: Math.round(press.x - ratio * saved.width),
+          y: Math.round(press.y - grabY),
+          width: saved.width,
+          height: saved.height
+        }
+      }
+      restorePetFromMaximized(rect)
+      sendMaximizedState()
+      return rect
+    },
     onBoundsChanged: (rect) => {
       // 全屏切换期间程序化改窗口矩形：不要把全屏尺寸写成窗口记忆/复原目标
       if (fullscreenActive) return
@@ -855,41 +877,55 @@ function sendMaximizedState(): void {
   sendToWork(IPC_WORK.MAXIMIZED, maximizedFrom !== null)
 }
 
+/** 退出最大化状态并取出应恢复的矩形（不做窗口/宠物动作；不在最大化态返回 null） */
+function leaveMaximized(): Rect | null {
+  if (!maximizedFrom) return null
+  const rect = maximizedFrom
+  maximizedFrom = null
+  return rect
+}
+
+/** 宠物回到最大化前的位置（rect 为窗口复原后的矩形；无记忆时贴到 rect 左侧） */
+function restorePetFromMaximized(rect: Rect): void {
+  const pet = petWin
+  if (petMaximizeRestore) {
+    if (pet && !pet.isDestroyed()) {
+      pet.setBounds(petMaximizeRestore)
+      if (pet.isVisible()) pet.moveTop()
+    }
+    petMaximizeRestore = null
+  } else {
+    petDock.place(rect)
+  }
+}
+
 function toggleMaximize(): void {
   const win = workWin
   if (win === null || win.isDestroyed()) return
   if (folded) unfoldWork()
   if (maximizedFrom) {
-    // 还原：窗口回原矩形，宠物也回最大化前的位置
-    const rect = maximizedFrom
-    maximizedFrom = null
-    applyFramelessBounds(win, rect)
-    const pet = petWin
-    if (petMaximizeRestore) {
-      if (pet && !pet.isDestroyed()) {
-        pet.setBounds(petMaximizeRestore)
-        if (pet.isVisible()) pet.moveTop()
-      }
-      petMaximizeRestore = null
-    } else {
-      petDock.place(rect)
+    const rect = leaveMaximized()
+    if (rect) {
+      restorePetFromMaximized(rect)
+      applyFramelessBounds(win, rect)
+      sendMaximizedState()
     }
-  } else {
-    maximizedFrom = framelessBounds(win)
-    const wa = screen.getDisplayMatching(win.getBounds()).workArea
-    const pet = petWin
-    if (pet && !pet.isDestroyed() && pet.isVisible()) {
-      petMaximizeRestore = pet.getBounds()
-    }
-    const rect = { x: wa.x, y: wa.y, width: wa.width, height: wa.height }
-    applyFramelessBounds(win, rect)
-    // 最大化后宠物按“桌面宠物左缘吸附”落位（窗口贴 wa.x，渲染侧切左边缘姿态）；
-    // 之后可自由拖动，拖到任意屏幕边都会吸附（最大化期间不屏蔽边缘逻辑）
-    const size = petDock.size()
-    petDock.placeAt({ x: wa.x, y: wa.y + Math.round((wa.height - size.height) / 2) })
-    // 窗口铺满后可能盖住宠物（例如用户关过「置顶」）：显式提到最上层
-    if (pet && !pet.isDestroyed() && pet.isVisible()) pet.moveTop()
+    return
   }
+  maximizedFrom = framelessBounds(win)
+  const wa = screen.getDisplayMatching(win.getBounds()).workArea
+  const pet = petWin
+  if (pet && !pet.isDestroyed() && pet.isVisible()) {
+    petMaximizeRestore = pet.getBounds()
+  }
+  const rect = { x: wa.x, y: wa.y, width: wa.width, height: wa.height }
+  applyFramelessBounds(win, rect)
+  // 最大化后宠物按“桌面宠物左缘吸附”落位（窗口贴 wa.x，渲染侧切左边缘姿态）；
+  // 之后可自由拖动，拖到任意屏幕边都会吸附（最大化期间不屏蔽边缘逻辑）
+  const size = petDock.size()
+  petDock.placeAt({ x: wa.x, y: wa.y + Math.round((wa.height - size.height) / 2) })
+  // 窗口铺满后可能盖住宠物（例如用户关过「置顶」）：显式提到最上层
+  if (pet && !pet.isDestroyed() && pet.isVisible()) pet.moveTop()
   sendMaximizedState()
 }
 

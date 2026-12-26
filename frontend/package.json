@@ -7,7 +7,7 @@
   "main": "out/main/main.js",
   "private": true,
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "npm run prepare:mcp-runtime && electron-vite dev",
     "prepare:mcp-runtime": "node scripts/prepare-mcp-runtime.mjs",
     "build": "npm run prepare:mcp-runtime && electron-vite build",
     "preview": "electron-vite preview",

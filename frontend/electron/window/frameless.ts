@@ -31,7 +31,6 @@ import {
 import type { Rect } from './index'
 import {
   applyRequestedBounds,
-  applyRequestedPosition,
   clearRequestedBounds,
   noteRequestedBounds,
   readRequestedBounds
@@ -42,6 +41,12 @@ export interface FramelessOptions extends FramelessSizeLimits {
   canInteract?: () => boolean
   /** 用户拖动/缩放后回调（程序化 setBounds 不触发；黑板用它写形态记忆 + 宠物讲台跟随） */
   onBoundsChanged?: (rect: Rect) => void
+  /**
+   * 本次手势第一次真实移动前回调（2026-12-26：最大化窗口拖动先复原成原矩形再跟随）：
+   * 返回非空矩形则以它为拖动起点并立即应用，否则按原起点拖动。
+   * info.origin 为手势起点的请求矩形（最大化时即铺满矩形），info.press 为按下时屏幕坐标（DIP，旧协议为 null）。
+   */
+  onMoveStart?: (info: { origin: Rect; press: { x: number; y: number } | null }) => Rect | null
   /** 自定义工作区查询（默认按目标矩形所在显示器） */
   workAreaFor?: (rect: Rect) => Rect
   /** 窗口创建时的初始请求矩形（只记账，不额外 setBounds） */
@@ -52,6 +57,10 @@ interface FramelessState {
   options: FramelessOptions
   /** 标题栏拖动的手势起点矩形（phase=start 快照；move 以它为基准算累计位移） */
   moveOrigin: Rect | null
+  /** 本次手势是否已处理过首次真实移动（onMoveStart 只调一次） */
+  movePrepared: boolean
+  /** 本次手势按下时的屏幕坐标（DIP；旧渲染侧未提供时为 null） */
+  pressPoint: { x: number; y: number } | null
 }
 
 const attached = new WeakMap<BrowserWindow, FramelessState>()
@@ -88,7 +97,8 @@ function flushPendingMove(): void {
     : unionWorkAreas(screen.getAllDisplays().map((display) => display.workArea))
   const next = moveFramelessRect(origin, dx, dy, wa, state.options)
   if (!next) return
-  applyRequestedPosition(win, next.x, next.y)
+  // 带缓存宽高走 setBounds（不能用 setPosition：Windows 小数 DPI 下会每帧把窗口撑大）
+  applyRequestedBounds(win, next)
   state.options.onBoundsChanged?.(next)
 }
 
@@ -109,6 +119,14 @@ export function initFramelessWindows(): void {
       // 新手势开始：丢掉上一手势残留在合帧队列里的帧
       if (pendingMove && pendingMove.win === win) pendingMove = null
       state.moveOrigin = { ...readRequestedBounds(win) }
+      state.movePrepared = false
+      state.pressPoint =
+        typeof payload.screenX === 'number' &&
+        typeof payload.screenY === 'number' &&
+        Number.isFinite(payload.screenX) &&
+        Number.isFinite(payload.screenY)
+          ? { x: payload.screenX, y: payload.screenY }
+          : null
       return
     }
     if (payload.phase === 'end') {
@@ -128,6 +146,20 @@ export function initFramelessWindows(): void {
     if (!state.moveOrigin) {
       state.moveOrigin = { ...readRequestedBounds(win) }
       return
+    }
+    // 首次真实移动：最大值窗口先复原成普通矩形，再以复原矩形为起点跟随（仅点一下不触发）
+    if (!state.movePrepared) {
+      state.movePrepared = true
+      const restored =
+        state.options.onMoveStart?.({
+          origin: { ...state.moveOrigin },
+          press: state.pressPoint
+        }) ?? null
+      if (restored) {
+        applyRequestedBounds(win, restored)
+        state.moveOrigin = { ...restored }
+        state.options.onBoundsChanged?.(restored)
+      }
     }
     // 合帧：同一轮事件循环里的多条 move 只保留最新一条，主进程慢时不积压追赶
     pendingMove = { win, state, dx: payload.dx, dy: payload.dy }
@@ -159,7 +191,12 @@ export function initFramelessWindows(): void {
 export function attachFrameless(win: BrowserWindow, options: FramelessOptions): () => void {
   initFramelessWindows()
   if (options.initialBounds) noteRequestedBounds(win, options.initialBounds)
-  const state: FramelessState = { options, moveOrigin: null }
+  const state: FramelessState = {
+    options,
+    moveOrigin: null,
+    movePrepared: false,
+    pressPoint: null
+  }
   attached.set(win, state)
 
   const onClosed = (): void => {

@@ -79,7 +79,7 @@ export function useFramelessMove(options: UseFramelessMoveOptions = {}): Framele
       api.move({ phase: 'end', dx: ev.screenX - startX, dy: ev.screenY - startY })
     }
 
-    api.move({ phase: 'start', dx: 0, dy: 0 })
+    api.move({ phase: 'start', dx: 0, dy: 0, screenX: startX, screenY: startY })
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onUp)

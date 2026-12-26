@@ -107,7 +107,7 @@ export default function AgentPanel({ form, setField }: PanelProps): ReactElement
 
       <SwitchRow
         label="自动压缩上下文"
-        hint="上下文占用达到 80% 时，在下一轮开始前自动把较早对话摘要压缩（摘要 + 最近一轮原文）；任务页也可手动点「压缩上下文」。下次新任务生效。"
+        hint="上下文占用达到 95% 时，在下一轮开始前自动把较早对话摘要压缩（摘要 + 最近一轮原文）；任务页也可手动点「压缩上下文」。下次新任务生效。"
         checked={form.agentAutoCompact}
         onCheckedChange={(value) => setField('agentAutoCompact', value)}
       />

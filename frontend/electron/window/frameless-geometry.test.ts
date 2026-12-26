@@ -20,7 +20,6 @@ import {
 import type { Rect } from './index'
 import {
   applyRequestedBounds,
-  applyRequestedPosition,
   clearRequestedBounds,
   noteRequestedBounds,
   readRequestedBounds
@@ -222,13 +221,22 @@ check(
 applyRequestedBounds(win, { x: 30, y: 40, width: 900, height: 700 })
 check('applyRequestedBounds 会写窗口并记账', fake.setCalls === 1 && readRequestedBounds(win).width === 900)
 
-applyRequestedPosition(win, 60, 70)
+// 最大化矩形拖动的几何特性（工作窗靠 onMoveStart 先复原规避）
+const MAX_WA = { x: 0, y: 0, width: 1440, height: 912 }
+const MAX_LIMITS: FramelessSizeLimits = { minWidth: 560, minHeight: 520, edgeMargin: 10 }
+const maxFirstDrag = moveFramelessRect(MAX_WA, 40, 40, MAX_WA, MAX_LIMITS)
 check(
-  'applyRequestedPosition 只 setPosition、不改宽高（2026-12-25）',
-  fake.setCalls === 1 &&
-    fake.posCalls === 1 &&
-    readRequestedBounds(win).x === 60 &&
-    readRequestedBounds(win).width === 900
+  '最大化铺满工作区的矩形：直接拖动会被夹成工作区减边距并钉在左上',
+  maxFirstDrag !== null &&
+    maxFirstDrag.x === 10 &&
+    maxFirstDrag.y === 10 &&
+    maxFirstDrag.width === 1420 &&
+    maxFirstDrag.height === 892,
+  JSON.stringify(maxFirstDrag)
+)
+check(
+  '钉住后再次拖动返回 null（所以最大化拖动必须先复原矩形）',
+  maxFirstDrag !== null && moveFramelessRect(maxFirstDrag, 80, 80, MAX_WA, MAX_LIMITS) === null
 )
 
 fake.setCalls = 0

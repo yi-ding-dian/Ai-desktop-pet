@@ -360,8 +360,8 @@ export interface PetBridgeApi {
     getState(): Promise<AgentState>
     /** 校验手输的工作区路径（与开始任务同一套规则） */
     validateWorkspace(path: string): Promise<AgentWorkspaceCheck>
-    /** 弹原生文件夹对话框选工作区（取消返回 null） */
-    pickWorkspace(): Promise<string | null>
+    /** 弹原生文件夹对话框选工作区（defaultPath 为初始定位目录；取消返回 null） */
+    pickWorkspace(defaultPath?: string): Promise<string | null>
     /** 回应确认卡（用户点允许/拒绝） */
     approve(payload: AgentApprovePayload): void
     /** 回答提问卡 */

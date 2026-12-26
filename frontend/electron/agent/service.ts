@@ -1135,7 +1135,7 @@ export class AgentService {
       this.cancel(session.state.id, 'timeout')
     }, TASK_TIMEOUT_MS)
     try {
-      // 自动压缩（2026-12-25）：上一轮结束时的上下文占用达到阈值（默认 80%）时，
+      // 自动压缩（2026-12-25）：上一轮结束时的上下文占用达到阈值（默认 95%）时，
       // 在本轮开始前先整段压缩（摘要 + 最近一轮原文）；失败不阻断本轮
       const ctx = session.state.context
       if (session.autoCompact && !session.compacting && shouldAutoCompact(ctx?.used, ctx?.window)) {

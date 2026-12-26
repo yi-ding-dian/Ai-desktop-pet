@@ -75,7 +75,7 @@ export interface FormValues {
   agentThinkingLevel: string
   /** 命令沙箱（2026-12-25；Linux bwrap：bash 默认沙箱内执行；默认开） */
   agentSandbox: boolean
-  /** 自动压缩上下文（2026-12-25；占用达 80% 在下一轮开始前自动摘要压缩；默认开） */
+  /** 自动压缩上下文（2026-12-25；占用达 95% 在下一轮开始前自动摘要压缩；默认开） */
   agentAutoCompact: boolean
 }
 

@@ -39,6 +39,9 @@ export interface FramelessMovePayload {
   /** 相对手势起点的累计位移（DIP）；phase=start/end 时可为 0 */
   dx: number
   dy: number
+  /** 按下时的屏幕坐标（DIP；phase=start 时提供，最大化拖动复原据此让窗口对准指针） */
+  screenX?: number
+  screenY?: number
 }
 
 /**

@@ -13,8 +13,8 @@
  */
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 
-/** 自动压缩阈值：上下文占用达到 80% 时在下一轮开始前触发 */
-export const COMPACT_THRESHOLD = 0.8
+/** 自动压缩阈值：上下文占用达到 95% 时在下一轮开始前触发（2026-12-26 从 80% 调到 95%） */
+export const COMPACT_THRESHOLD = 0.95
 /** 每次请求前保留最近多少个工具结果完整（其余达到阈值后批量轻清理） */
 export const KEEP_RECENT_TOOL_RESULTS = 8
 /**
