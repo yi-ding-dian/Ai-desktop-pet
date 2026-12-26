@@ -753,6 +753,8 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   llmStatusMonitor.onStatus((status) => pushToWorkWindow(IPC_AGENT.LLM_STATUS, status))
   llmStatusMonitor.start()
   // 后台任务等待确认/回答：系统通知 + 点击直达该任务
+  // Electron Notification 必须保留实例引用，否则对象被 GC 后 click 回调不会触发（点击无反应）
+  const activeNotifications = new Set<Notification>()
   agentService.onAttention((attention) => {
     if (!Notification.isSupported()) return
     const title = attention.kind === 'approval' ? '任务需要你确认' : '任务在等你回答'
@@ -762,10 +764,17 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       body,
       icon: resolveAppIconImage()
     })
+    activeNotifications.add(notification)
+    const release = (): void => {
+      activeNotifications.delete(notification)
+    }
     notification.on('click', () => {
+      release()
       agentService.select(attention.id)
       focusTaskInWorkWindow(attention.id)
     })
+    notification.on('close', release)
+    notification.on('failed', release)
     notification.show()
   })
 }
