@@ -4,11 +4,16 @@
  *  - 布局：标题栏 / 消息滚动区 + 右侧导航 / 底部输入条；
  *  - Markdown 正文复用 shared/markdown/markdown.css。
  *
- * 2026-10-24 按域拆分（本文件只剩入口与 @import）：styles/ 下依次是
- *  - work-shell.css         窗口外壳 + 对话/任务共用的左栏列表与顶栏骨架
- *  - work-chat.css          对话模式的消息区、输入条、附件、导航、悬浮卡
- *  - work-task.css          任务模式面板（卡片、确认/提问/计划、步骤流、统计）
- *  - work-conversation.css  对话左栏 .conv-*（必须最后：覆盖共用 .task-* 样式）
+ * 2026-10-24 按域拆分（本文件只剩入口与 @import）；2026-12-27 任务面板样式再按能力拆细
+ * （轨迹抽屉样式已随组件迁到 task/trace/trace.css，不在本入口）。styles/ 下依次是
+ *  - work-shell.css          窗口外壳 + 对话/任务共用的左栏列表与顶栏骨架
+ *  - work-chat.css           对话模式的消息区、输入条、附件、导航、悬浮卡
+ *  - work-task.css           任务面板主体（骨架、输入表单、卡片、确认卡、总结、执行模式/提问卡）
+ *  - work-task-composer.css  输入条微调、长命令条、历史高亮、输出与消息 meta、空态 hero
+ *  - work-task-flow.css      消息流/步骤/思考/工具行/统计/附件/悬浮预览/压缩能量条/折叠
+ *  - work-task-diff.css      文件修改 diff 与折叠组分批展开
+ *  - work-task-plan.css      右侧悬浮计划卡
+ *  - work-conversation.css   对话左栏 .conv-*（必须最后：覆盖共用 .task-* 样式）
  * @import 顺序即级联顺序，调整前先确认覆盖关系。
  * ========================================================================= */
 
@@ -18,4 +23,8 @@
 @import './styles/work-shell.css';
 @import './styles/work-chat.css';
 @import './styles/work-task.css';
+@import './styles/work-task-composer.css';
+@import './styles/work-task-flow.css';
+@import './styles/work-task-diff.css';
+@import './styles/work-task-plan.css';
 @import './styles/work-conversation.css';

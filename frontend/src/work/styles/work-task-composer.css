@@ -1,0 +1,380 @@
+/* ============================================================================
+ * 任务面板 · 输入条与空态（2026-12-27 从 work-task.css 拆出）：
+ * 输入条紧凑化、长命令常驻状态条、历史定位高亮、Markdown 输出、消息 meta 与操作、
+ * 右侧面板骨架、居中空态（hero）卡片。
+ * ========================================================================= */
+
+/* 任务输入条更紧凑（用户反馈输入框过高）：默认一行高约 38px，按钮 28px，多行仍自动增高 */
+.task-composer .work-input {
+  min-height: 24px;
+  padding: 2px;
+  line-height: 1.4;
+}
+
+.task-composer .work-attach,
+.task-composer .work-send {
+  width: 28px;
+  height: 28px;
+}
+
+/* composer 已是纵向 gap 布局：子项自带的 margin 会叠加，这里清零 */
+.task-composer .task-attach-strip,
+.task-composer .task-notice {
+  margin-bottom: 0;
+}
+
+/* 长命令常驻状态条（2026-10-26）：滚到别处也能看到正在跑什么、跑了多久 */
+
+.task-running-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 38%, transparent);
+  border-radius: 8px;
+  background: var(--ui-accent-soft);
+  font-size: 11.5px;
+}
+
+.task-running-label {
+  flex: none;
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+
+.task-running-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-fg-dim);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+
+.task-running-time {
+  flex: none;
+  color: var(--ui-accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.task-running-action {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-panel);
+  color: var(--ui-fg-dim);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.task-running-action:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-fg);
+}
+
+/* 历史定位：目标消息短暂高亮，不改变气泡自身圆角 */
+.task-start-line.task-locate-flash,
+.task-msg.task-msg-user.task-locate-flash .task-bubble {
+  animation: task-locate-flash 1.3s ease;
+}
+
+@keyframes task-locate-flash {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  18%,
+  55% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--ui-accent) 45%, transparent);
+  }
+}
+
+.task-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.task-btn-primary:disabled {
+  border-color: var(--ui-border);
+  background: var(--ui-panel);
+  color: var(--ui-fg-faint);
+}
+
+.task-btn-primary:disabled:hover {
+  filter: none;
+  background: var(--ui-panel);
+}
+
+.task-step-time {
+  margin-left: 8px;
+  color: var(--ui-fg-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 任务面板：Markdown 输出 + 输出跟随（2026-10-23） */
+
+.task-panel {
+  position: relative;
+}
+
+.task-md {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+.task-md > :first-child {
+  margin-top: 0;
+}
+
+.task-md > :last-child {
+  margin-bottom: 0;
+}
+
+.task-jump {
+  position: absolute;
+  right: 30px;
+  bottom: 84px;
+  z-index: 5;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  background: var(--ui-panel-strong);
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.task-jump:hover {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}
+
+/* 任务面板：每条消息的时间与复制（与对话模式一致：时间常显、按钮悬浮浮现） */
+
+.task-meta {
+  margin-top: 6px;
+}
+
+.task-step:hover .work-actions,
+.task-step:focus-within .work-actions,
+.task-card:hover .work-actions,
+.task-card:focus-within .work-actions,
+.task-msg:hover .work-actions,
+.task-msg:focus-within .work-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ---------------------------------------------------------------- 右侧面板 */
+
+.task-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- 居中空态 */
+
+.task-hero {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 24px;
+}
+
+.task-hero-title {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.task-hero-sub {
+  color: var(--ui-fg-faint);
+  font-size: 13px;
+}
+
+.task-hero-card {
+  width: 100%;
+  max-width: 640px;
+  margin-top: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  background: var(--ui-panel-faint);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.task-hero-card:focus-within {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
+}
+
+.task-hero-input {
+  width: 100%;
+  min-height: 88px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ui-fg);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.7;
+  /* 2026-12-25：去掉右下角 resize 手柄（卡片整体才是输入框的视觉边界） */
+  resize: none;
+  outline: none;
+}
+
+/* 输入焦点由整张卡片（.task-hero-card:focus-within）统一高亮；
+ * 屏蔽全局 .pui-app :focus-visible 的 outline，否则卡片里会再套一圈矩形边框显得割裂 */
+.pui-app .task-hero-card textarea:focus-visible,
+.pui-app .task-hero-card input:focus-visible,
+.pui-window .task-hero-card textarea:focus-visible,
+.pui-window .task-hero-card input:focus-visible {
+  outline: none;
+}
+
+.task-hero-input::placeholder {
+  color: var(--ui-fg-faint);
+}
+
+.task-hero-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.task-ws-wrap {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-ws-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 8px;
+  background: var(--ui-panel-faint);
+}
+
+.task-ws-field:focus-within {
+  border-color: var(--ui-accent);
+}
+
+.task-ws-field-invalid {
+  border-color: rgba(255, 107, 107, 0.55);
+}
+
+.task-ws-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-fg-dim);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.task-ws-input::placeholder {
+  color: var(--ui-fg-faint);
+}
+
+.task-ws-pick {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-fg-faint);
+  cursor: pointer;
+}
+
+.task-ws-pick:hover {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}
+
+.task-ws-error {
+  color: var(--ui-danger);
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.task-ws-default {
+  flex: none;
+  padding: 6px 8px;
+  border: 1px dashed var(--ui-border-soft);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-fg-faint);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.task-ws-default:hover {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}
+
+.task-ws-default:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.task-ws-default:disabled:hover {
+  background: transparent;
+  color: var(--ui-fg-faint);
+}
+
+.task-ws-label {
+  flex: none;
+  color: var(--ui-fg-faint);
+  font-size: 11.5px;
+}
+
+.task-hero-hint {
+  margin-top: 10px;
+  color: var(--ui-fg-faint);
+  font-size: 11.5px;
+}
+
+.task-hero .task-error {
+  width: 100%;
+  max-width: 640px;
+  margin-top: 10px;
+}
