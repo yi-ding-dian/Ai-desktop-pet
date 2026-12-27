@@ -10,6 +10,7 @@ import type { WorkConversationSummary } from '../../../../electron/ipc/channels'
 import type { WorkAction, WorkState } from '../../store'
 import { workBridge } from '../../work-bridge'
 import { makeRequestId } from '../../request-id'
+import { showConfirm } from '../../../shared/ui'
 
 /** 后台快照最多保留几个（长时间使用避免无限增长） */
 const MAX_BACKGROUND_SNAPSHOTS = 8
@@ -39,8 +40,8 @@ export interface WorkConversationsControls {
   switchConversation: (id: string) => Promise<void>
   newConversation: () => void
   renameConversation: (id: string, title: string) => Promise<void>
-  deleteConversation: (id: string) => Promise<void>
-  deleteConversations: (ids: string[]) => Promise<void>
+  deleteConversation: (id: string, anchor?: HTMLElement | null) => Promise<void>
+  deleteConversations: (ids: string[], anchor?: HTMLElement | null) => Promise<void>
 }
 
 export function useWorkConversations({
@@ -233,8 +234,15 @@ export function useWorkConversations({
   )
 
   const deleteConversation = useCallback(
-    async (id: string): Promise<void> => {
-      if (!window.confirm('删除这个对话及全部消息？')) return
+    async (id: string, anchor: HTMLElement | null = null): Promise<void> => {
+      const ok = await showConfirm({
+        anchor,
+        title: '删除对话',
+        message: '确定删除这个对话及全部消息吗？删除后不可恢复。',
+        confirmText: '删除',
+        danger: true
+      })
+      if (!ok) return
       const api = workBridge()
       if (!api?.deleteConversation) return
       const result = await api.deleteConversation({ requestId: makeRequestId(), id })
@@ -278,9 +286,16 @@ export function useWorkConversations({
   // 串行而非并发：一次只发一个请求，避免几十个请求同时挤压后端/WS。
   // 结果按条统计，失败项汇总提示，不让一条失败挡住其余删除。
   const deleteConversations = useCallback(
-    async (ids: string[]): Promise<void> => {
+    async (ids: string[], anchor: HTMLElement | null = null): Promise<void> => {
       if (ids.length === 0) return
-      if (!window.confirm(`删除选中的 ${ids.length} 个对话及全部消息？`)) return
+      const ok = await showConfirm({
+        anchor,
+        title: '删除对话',
+        message: `确定删除选中的 ${ids.length} 个对话及全部消息吗？删除后不可恢复。`,
+        confirmText: '删除',
+        danger: true
+      })
+      if (!ok) return
       const api = workBridge()
       if (!api?.deleteConversation) return
       const deleted = new Set<string>()

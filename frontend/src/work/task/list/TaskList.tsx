@@ -24,7 +24,7 @@ export interface TaskListProps {
   /** 重命名任务（2026-12-25；只改显示名，不改任务原话） */
   onRename: (id: string, title: string) => void
   /** 管理模式：批量删除（父级负责确认与刷新，逐条复用单条删除接口） */
-  onDeleteMany: (ids: string[]) => void
+  onDeleteMany: (ids: string[], anchor?: HTMLElement | null) => void
   onResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void
 }
 
@@ -266,7 +266,7 @@ export default function TaskList({
                   type="button"
                   className="conv-batch-btn conv-batch-btn-danger"
                   disabled={selected.size === 0}
-                  onClick={() => onDeleteMany([...selected])}
+                  onClick={(event) => onDeleteMany([...selected], event.currentTarget)}
                 >
                   删除{selected.size > 0 ? `（${selected.size}）` : ''}
                 </button>

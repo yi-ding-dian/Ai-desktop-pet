@@ -6,6 +6,7 @@
  */
 import { useCallback } from 'react'
 import { agentBridge } from '../agent-bridge'
+import { showConfirm } from '../../../shared/ui'
 
 export interface TaskDeletionOptions {
   /** 删除前调用（例如关掉右键菜单） */
@@ -16,7 +17,7 @@ export interface TaskDeletionOptions {
 
 export interface TaskDeletionControls {
   deleteTask: (id: string) => Promise<void>
-  deleteTasks: (ids: string[]) => Promise<void>
+  deleteTasks: (ids: string[], anchor?: HTMLElement | null) => Promise<void>
 }
 
 export function useTaskDeletion({
@@ -35,9 +36,16 @@ export function useTaskDeletion({
   )
 
   const deleteTasks = useCallback(
-    async (ids: string[]): Promise<void> => {
+    async (ids: string[], anchor: HTMLElement | null = null): Promise<void> => {
       if (ids.length === 0) return
-      if (!window.confirm(`删除选中的 ${ids.length} 个任务？`)) return
+      const ok = await showConfirm({
+        anchor,
+        title: '删除任务',
+        message: `确定删除选中的 ${ids.length} 个任务吗？删除后不可恢复。`,
+        confirmText: '删除',
+        danger: true
+      })
+      if (!ok) return
       const api = agentBridge()
       if (!api) return
       let failed = 0

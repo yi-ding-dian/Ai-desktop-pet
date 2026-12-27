@@ -37,7 +37,7 @@ export interface TaskStatusBarProps {
   /** 当前上下文占用（最近一次模型调用后的输入+缓存+输出）与模型窗口（2026-12-26 能量条） */
   contextUsed?: number
   contextWindow?: number
-  onCompact: () => void
+  onCompact: (anchor: HTMLElement) => void
   onToggleThinking: () => void
   onChooseThinking: (level: string) => void
   /** 切换当前配置的模型（2026-12-25） */
@@ -297,7 +297,7 @@ export default function TaskStatusBar({
                     ' · 点击手动压缩；占用达 95% 时下一轮开始前自动压缩'
               }
               aria-label={`压缩上下文，当前占用 ${pct}%`}
-              onClick={onCompact}
+              onClick={(event) => onCompact(event.currentTarget)}
             >
               <span
                 className="task-compact-fill"
@@ -322,7 +322,7 @@ export default function TaskStatusBar({
                 ? '把较早对话生成摘要压缩（摘要 + 最近一轮原文），释放上下文空间'
                 : '任务执行或等待确认中，等这一轮结束后可压缩上下文'
           }
-          onClick={onCompact}
+          onClick={(event) => onCompact(event.currentTarget)}
         >
           {compacting ? '压缩中…' : '压缩上下文'}
         </button>

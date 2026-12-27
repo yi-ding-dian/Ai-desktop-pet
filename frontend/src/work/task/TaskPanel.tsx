@@ -46,6 +46,8 @@ import { useTaskFlow } from './useTaskFlow'
 import { useTaskSidebar } from './useTaskSidebar'
 import { useTaskWorkspace } from './useTaskWorkspace'
 import TaskStatusBar from './model-status/TaskStatusBar'
+import { formatTokens } from '../shared/format-value'
+import { showConfirm } from '../../shared/ui'
 import { useTaskStatus } from './model-status/useTaskStatus'
 import TaskContextMenu, { type TaskMenu } from './TaskContextMenu'
 import TraceDrawer from './trace/TraceDrawer'
@@ -280,19 +282,57 @@ export default function TaskPanel({
     }
   }, [])
 
-  // 压缩上下文（2026-12-25，手动）：执行/等待确认中不可压（按钮已禁用，这里兜底提示）
-  const compactContext = useCallback(async (): Promise<void> => {
-    const api = agentBridge()
-    const id = state?.id
-    if (!api?.compact || !id) return
-    setError(null)
-    try {
-      const result = await api.compact(id)
-      if (!result.ok) setError(result.error ?? '压缩失败')
-    } catch {
-      setError('压缩失败')
+  /**
+   * 上下文占用（2026-12-27）：优先用主进程实时 state.context（每次模型调用后更新）；
+   * 查看重启前的历史任务时 state.context 不落盘、也没有 Agent 可恢复，退到最后一条带统计的
+   * 步骤快照（轮末写入的 contextUsed/contextWindow 已随步骤持久化），能量条同样能显示。
+   */
+  const contextUsage = useMemo(() => {
+    const live = state?.context
+    if (live && live.window > 0 && live.used > 0) return live
+    const steps = state?.steps ?? []
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+      const stats = steps[index].stats
+      if (stats && (stats.contextWindow ?? 0) > 0 && (stats.contextUsed ?? 0) > 0) {
+        return { used: stats.contextUsed as number, window: stats.contextWindow as number }
+      }
     }
-  }, [state?.id])
+    return undefined
+  }, [state?.context, state?.steps])
+
+  // 压缩上下文（2026-12-25，手动）：执行/等待确认中不可压（按钮已禁用，这里兜底提示）
+  const compactContext = useCallback(
+    async (anchor: HTMLElement | null = null): Promise<void> => {
+      const api = agentBridge()
+      const id = state?.id
+      if (!api?.compact || !id) return
+      // 2026-12-27：手动压缩会调用模型改写较早对话，先在按钮旁弹主题化确认浮层防误点
+      const usage = contextUsage
+      const usageText =
+        usage && usage.window > 0
+          ? `当前上下文占用：${formatTokens(usage.used)} / ${formatTokens(usage.window)}（${Math.round(
+              (usage.used / usage.window) * 100
+            )}%）`
+          : undefined
+      const ok = await showConfirm({
+        anchor,
+        title: '压缩上下文',
+        message:
+          '会把较早的对话交给模型生成摘要替换（保留最近一轮原文），压缩期间需要等待模型返回。',
+        detail: usageText,
+        confirmText: '压缩'
+      })
+      if (!ok) return
+      setError(null)
+      try {
+        const result = await api.compact(id)
+        if (!result.ok) setError(result.error ?? '压缩失败')
+      } catch {
+        setError('压缩失败')
+      }
+    },
+    [contextUsage, state?.id]
+  )
 
   // 切换任务：清掉上一条历史选中文本、附件、轨迹抽屉和定位高亮
   useEffect(() => {
@@ -424,7 +464,7 @@ export default function TaskPanel({
           onSelect={(id) => void selectTask(id)}
           onContextMenu={(taskId, x, y) => setMenu({ kind: 'task', taskId, x, y })}
           onRename={(id, title) => void renameTask(id, title)}
-          onDeleteMany={(ids) => void deleteTasks(ids)}
+          onDeleteMany={(ids, anchor) => void deleteTasks(ids, anchor)}
           onResizeStart={sidebar.onResizeStart}
         />
       ) : null}
@@ -519,9 +559,9 @@ export default function TaskPanel({
                   state?.status !== 'preparing' &&
                   state?.status !== 'queued'
                 }
-                contextUsed={state?.context?.used}
-                contextWindow={state?.context?.window}
-                onCompact={() => void compactContext()}
+                contextUsed={contextUsage?.used}
+                contextWindow={contextUsage?.window}
+                onCompact={(anchor) => void compactContext(anchor)}
                 onToggleThinking={status.toggleThinking}
                 onChooseThinking={(level) => void status.chooseThinkingLevel(level)}
                 onChooseModel={(model) => void status.chooseModel(model)}

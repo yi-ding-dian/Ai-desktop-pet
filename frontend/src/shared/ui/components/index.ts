@@ -37,3 +37,11 @@ export { ModalShell } from './ModalShell'
 export type { ModalShellProps, ModalSize } from './ModalShell'
 export { ResizableModal } from './ResizableModal'
 export type { ResizableModalProps } from './ResizableModal'
+export { ConfirmPopover, showConfirm } from './ConfirmPopover'
+export type {
+  ConfirmAnchor,
+  ConfirmAnchorPoint,
+  ConfirmAnchorRect,
+  ConfirmPopoverProps,
+  ShowConfirmOptions
+} from './ConfirmPopover'

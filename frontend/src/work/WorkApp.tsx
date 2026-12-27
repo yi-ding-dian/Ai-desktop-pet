@@ -595,8 +595,8 @@ export default function WorkApp(): ReactElement {
             onNew={newConversation}
             onSelect={(id) => void switchConversation(id)}
             onRename={(id, title) => void renameConversation(id, title)}
-            onDelete={(id) => void deleteConversation(id)}
-            onDeleteMany={(ids) => void deleteConversations(ids)}
+            onDelete={(id, anchor) => void deleteConversation(id, anchor)}
+            onDeleteMany={(ids, anchor) => void deleteConversations(ids, anchor)}
           />
           <div className="conv-main">
             <div className="work-body">

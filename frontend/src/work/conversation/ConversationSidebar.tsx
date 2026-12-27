@@ -29,9 +29,9 @@ export interface ConversationSidebarProps {
   onNew: () => void
   onSelect: (id: string) => void
   onRename: (id: string, title: string) => void
-  onDelete: (id: string) => void
+  onDelete: (id: string, anchor?: HTMLElement | null) => void
   /** 批量删除（父级负责确认与刷新，逐条复用单条删除接口） */
-  onDeleteMany: (ids: string[]) => void
+  onDeleteMany: (ids: string[], anchor?: HTMLElement | null) => void
 }
 
 export default function ConversationSidebar({
@@ -379,7 +379,7 @@ export default function ConversationSidebar({
                             title="删除对话"
                             onClick={(event) => {
                               event.stopPropagation()
-                              onDelete(item.id)
+                              onDelete(item.id, event.currentTarget)
                             }}
                           >
                             ×
@@ -405,7 +405,7 @@ export default function ConversationSidebar({
               type="button"
               className="conv-batch-btn conv-batch-btn-danger"
               disabled={selected.size === 0}
-              onClick={() => onDeleteMany([...selected])}
+              onClick={(event) => onDeleteMany([...selected], event.currentTarget)}
             >
               删除{selected.size > 0 ? `（${selected.size}）` : ''}
             </button>

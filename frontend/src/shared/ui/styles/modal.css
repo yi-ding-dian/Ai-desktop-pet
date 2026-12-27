@@ -107,3 +107,145 @@
 .pui-modal-resizable .pui-resize:hover::after {
   opacity: 0.55;
 }
+
+/* ============================================================================
+ * 确认浮层（2026-12-27）：ConfirmPopover / showConfirm —— 锚定在触发元素/点击位置旁，
+ * 不带遮罩；颜色全部主题变量。类名 .pui-confirm-*（在 body 下，不依赖 .pui-window 作用域）。
+ * ========================================================================= */
+
+.pui-confirm {
+  position: fixed;
+  z-index: 130;
+  width: 310px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-bg);
+  color: var(--ui-fg);
+  box-shadow: var(--ui-shadow);
+  font-family: var(--ui-font-sans);
+  font-size: var(--ui-font-size-sm);
+  animation: pui-pop-in var(--ui-duration-base) var(--ui-ease-standard) both;
+}
+
+.pui-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.pui-confirm-icon {
+  flex: none;
+  color: var(--ui-warm);
+  font-size: 13px;
+}
+
+.pui-confirm-title {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.pui-confirm-msg {
+  margin-top: 6px;
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pui-confirm-detail {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 7px;
+  background: var(--ui-panel);
+  color: var(--ui-fg-dim);
+  font-size: 11px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pui-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.pui-confirm-btn {
+  padding: 3px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  background: var(--ui-panel);
+  color: var(--ui-fg-dim);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.pui-confirm-btn:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-fg);
+}
+
+.pui-confirm-btn:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.pui-confirm-btn-primary,
+.pui-confirm-btn-primary:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  font-weight: 600;
+}
+
+.pui-confirm-btn-primary:hover {
+  background: var(--ui-accent-strong);
+  border-color: var(--ui-accent-strong);
+}
+
+.pui-confirm-btn-danger,
+.pui-confirm-btn-danger:hover {
+  border-color: var(--ui-danger);
+  background: var(--ui-danger);
+  color: #fff;
+  font-weight: 600;
+}
+
+.pui-confirm-btn-danger:focus-visible {
+  outline-color: var(--ui-danger);
+}
+
+/* 小尖角：旋转 45° 的方块，朝锚点一侧保留边框、其余隐藏 */
+.pui-confirm-arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  transform: rotate(45deg);
+}
+
+.pui-confirm-placement-bottom .pui-confirm-arrow {
+  top: -5px;
+  border-right: none;
+  border-bottom: none;
+}
+
+.pui-confirm-placement-top .pui-confirm-arrow {
+  bottom: -5px;
+  border-top: none;
+  border-left: none;
+}

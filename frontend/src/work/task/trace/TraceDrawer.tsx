@@ -3,11 +3,20 @@
  * 展示该轮（或整个任务）的全量执行轨迹：模型调用（思考/正文/耗时/token/费用）、
  * 工具调用（完整参数/结果/耗时）、权限决策、提问与待办。支持复制与导出 JSONL / Markdown。
  */
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import {
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement
+} from 'react'
 import type { AgentTraceRecord } from '../../../../electron/ipc/channels'
 import { copyText } from '../../shared/clipboard'
 import { agentBridge } from '../agent-bridge'
 import { formatCost, formatTokens } from '../../shared/format-value'
+import { showConfirm } from '../../../shared/ui'
 import {
   computeTraceStats,
   filterTraceByRound,
@@ -30,6 +39,7 @@ import {
   traceTypeCounts,
   type TraceTypeKey
 } from './trace-filter'
+import TraceChipRow from './TraceChipRow'
 import './trace.css'
 
 export interface TraceDrawerProps {
@@ -50,6 +60,34 @@ function prettyJson(value: unknown): string {
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** 轨迹抽屉宽度（2026-12-27 左缘可拖动）：默认 600px，范围 420px ~ 窗口宽-40px，存 localStorage */
+const TRACE_WIDTH_KEY = 'pet.work.trace.width'
+const TRACE_WIDTH_DEFAULT = 600
+const TRACE_WIDTH_MIN = 420
+const TRACE_WIDTH_RESERVED = 40
+
+function loadTraceWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(TRACE_WIDTH_KEY))
+    if (Number.isFinite(saved) && saved >= TRACE_WIDTH_MIN) return Math.round(saved)
+  } catch {
+    /* 隐私模式：用默认宽度 */
+  }
+  return TRACE_WIDTH_DEFAULT
+}
+
+/** 当前任务层的 CSS zoom（work 窗 Ctrl+滚轮缩放，默认 1） */
+function zoomOf(el: HTMLElement | null): number {
+  const layer = el?.closest('.work-task-layer') as HTMLElement | null
+  const zoom = Number(layer?.style.zoom)
+  return Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+}
+
+/** 抽屉允许的最大 CSS 宽度：可视窗口再留一点遮罩（点击可关闭抽屉） */
+function maxTraceWidth(zoom: number): number {
+  return Math.max(TRACE_WIDTH_MIN, (window.innerWidth - TRACE_WIDTH_RESERVED) / zoom)
 }
 
 /** 关键词高亮（单块最多 200 处，避免 40k 字输出把 DOM 撑爆） */
@@ -155,6 +193,18 @@ export default function TraceDrawer({
   )
   const typeCounts = useMemo(() => traceTypeCounts(scopeRecords), [scopeRecords])
   const toolCounts = useMemo(() => traceToolCounts(scopeRecords), [scopeRecords])
+  /** 隐藏零计数类型（已选中的即使当前范围无数据也保留） */
+  const typeItems = useMemo(
+    () =>
+      TRACE_TYPE_FILTERS.filter(
+        ({ key }) => typeCounts[key] > 0 || types.includes(key)
+      ).map(({ key, label }) => ({ key, label, count: typeCounts[key] })),
+    [typeCounts, types]
+  )
+  const toolItems = useMemo(
+    () => toolCounts.map(({ key, label, count }) => ({ key, label, count })),
+    [toolCounts]
+  )
   /** 自动放行决策（按 toolCallId 配对到工具调用条目上显示，不占独立行） */
   const autoAllowByCall = useMemo(() => {
     const map = new Map<string, string>()
@@ -166,6 +216,116 @@ export default function TraceDrawer({
     return map
   }, [scopeRecords])
   const searchRef = useRef<HTMLInputElement | null>(null)
+  const asideRef = useRef<HTMLElement | null>(null)
+  const [width, setWidth] = useState(loadTraceWidth)
+  const [resizing, setResizing] = useState(false)
+  const resizeRef = useRef<{
+    right: number
+    zoom: number
+    rafId: number
+    pending: number | null
+  } | null>(null)
+  const widthRef = useRef(width)
+  widthRef.current = width
+
+  // 卸载时清理拖动中的 rAF
+  useEffect(
+    () => () => {
+      if (resizeRef.current?.rafId) cancelAnimationFrame(resizeRef.current.rafId)
+    },
+    []
+  )
+
+  // 窗口缩小（或缩放变化）时把宽度夹回可视范围
+  useEffect(() => {
+    const clampWidth = (): void => {
+      const aside = asideRef.current
+      const max = maxTraceWidth(zoomOf(aside))
+      setWidth((prev) => Math.min(Math.max(TRACE_WIDTH_MIN, prev), max))
+    }
+    clampWidth()
+    window.addEventListener('resize', clampWidth)
+    return () => window.removeEventListener('resize', clampWidth)
+  }, [])
+
+  const saveWidth = (value: number): void => {
+    try {
+      localStorage.setItem(TRACE_WIDTH_KEY, String(Math.round(value)))
+    } catch {
+      /* 隐私模式：仅本次生效 */
+    }
+  }
+
+  const onResizeStart = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const aside = asideRef.current
+    if (!aside) return
+    const rect = aside.getBoundingClientRect()
+    resizeRef.current = {
+      right: rect.right,
+      zoom: zoomOf(aside),
+      rafId: 0,
+      pending: null
+    }
+    setResizing(true)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      /* 指针捕获不可用：窗口内拖动仍可工作 */
+    }
+  }
+
+  const onResizeMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const drag = resizeRef.current
+    if (!drag) return
+    // 右缘固定：可视宽度 = 右缘 - 指针 x，再按 zoom 换算回 CSS 宽度
+    const visualWidth = drag.right - event.clientX
+    const next = Math.round(
+      Math.min(Math.max(visualWidth / drag.zoom, TRACE_WIDTH_MIN), maxTraceWidth(drag.zoom))
+    )
+    widthRef.current = next
+    drag.pending = next
+    // 拖动中直接改 DOM style + rAF 合帧：不走 React 重渲染（列表上千条记录，每帧 setState 会卡）
+    if (!drag.rafId) {
+      drag.rafId = requestAnimationFrame(() => {
+        const current = resizeRef.current
+        if (!current) return
+        current.rafId = 0
+        if (current.pending !== null && asideRef.current) {
+          asideRef.current.style.width = `${current.pending}px`
+        }
+      })
+    }
+  }
+
+  const onResizeEnd = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const drag = resizeRef.current
+    if (!drag) return
+    resizeRef.current = null
+    if (drag.rafId) cancelAnimationFrame(drag.rafId)
+    const final = drag.pending ?? widthRef.current
+    if (asideRef.current) asideRef.current.style.width = `${final}px`
+    widthRef.current = final
+    // 松手时只提交一次 state 和持久化
+    setWidth(final)
+    setResizing(false)
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* 忽略 */
+    }
+    saveWidth(final)
+  }
+
+  const resetWidth = (): void => {
+    const next = Math.round(
+      Math.min(TRACE_WIDTH_DEFAULT, maxTraceWidth(zoomOf(asideRef.current)))
+    )
+    setWidth(next)
+    saveWidth(next)
+  }
 
   const toggleType = (key: TraceTypeKey): void => {
     setTypes((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]))
@@ -195,11 +355,18 @@ export default function TraceDrawer({
     window.setTimeout(() => setCopied(false), 1500)
   }
 
-  const exportTrace = async (format: 'jsonl' | 'md'): Promise<void> => {
+  const exportTrace = async (
+    format: 'jsonl' | 'md',
+    anchor: HTMLElement | null = null
+  ): Promise<void> => {
     if (filterActive) {
-      const ok = window.confirm(
-        `当前启用了筛选，将只导出筛选后的 ${visible.length} / ${scopeRecords.length} 条记录（不含被筛掉的）。\n\n继续导出 ${format === 'md' ? 'Markdown' : 'JSONL'} 吗？`
-      )
+      const ok = await showConfirm({
+        anchor,
+        title: '导出筛选结果',
+        message: `当前启用了筛选，将只导出筛选后的 ${visible.length} / ${scopeRecords.length} 条记录（不含被筛掉的）。`,
+        detail: `导出格式：${format === 'md' ? 'Markdown' : 'JSONL'}`,
+        confirmText: '导出'
+      })
       if (!ok) return
     }
     const content = format === 'jsonl' ? traceToJsonl(visible) : traceToMarkdown(visible)
@@ -507,14 +674,34 @@ export default function TraceDrawer({
     return nodes
   }
 
+  // 列表元素按筛选结果缓存：抽屉调宽（resizing 状态切换）等无关重渲染复用它，上千条记录不重算
+  const recordNodes = useMemo(
+    () => renderRecords(visible),
+    [visible, scope, queryTokens, searching, autoAllowByCall]
+  )
+
   return (
     <div className="trace-overlay" onClick={onClose}>
       <aside
-        className="trace-drawer"
+        ref={asideRef}
+        className={`trace-drawer${resizing ? ' trace-drawer-resizing' : ''}`}
+        style={{ width }}
         role="dialog"
         aria-label={title}
         onClick={(event) => event.stopPropagation()}
       >
+        <div
+          className="trace-resize"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整轨迹抽屉宽度"
+          title="拖动调整宽度，双击恢复默认"
+          onPointerDown={onResizeStart}
+          onPointerMove={onResizeMove}
+          onPointerUp={onResizeEnd}
+          onPointerCancel={onResizeEnd}
+          onDoubleClick={resetWidth}
+        />
         <header className="trace-head">
           <div className="trace-head-top">
             <span className="trace-title">{title}</span>
@@ -530,14 +717,14 @@ export default function TraceDrawer({
               <button
                 type="button"
                 className="work-action"
-                onClick={() => void exportTrace('jsonl')}
+                onClick={(event) => void exportTrace('jsonl', event.currentTarget)}
               >
                 导出 JSONL
               </button>
               <button
                 type="button"
                 className="work-action"
-                onClick={() => void exportTrace('md')}
+                onClick={(event) => void exportTrace('md', event.currentTarget)}
               >
                 导出 MD
               </button>
@@ -593,39 +780,21 @@ export default function TraceDrawer({
                 </button>
               ) : null}
             </div>
-            <div className="trace-chip-row">
-              <span className="trace-chip-label">类型</span>
-              {TRACE_TYPE_FILTERS.map(({ key, label }) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`trace-chip-btn${types.includes(key) ? ' trace-chip-on' : ''}${
-                    typeCounts[key] === 0 ? ' trace-chip-empty' : ''
-                  }`}
-                  title={`${label}：${typeCounts[key]} 条（点击筛选，可多选）`}
-                  onClick={() => toggleType(key)}
-                >
-                  {label}
-                  <span className="trace-chip-num">{typeCounts[key]}</span>
-                </button>
-              ))}
-            </div>
-            {toolCounts.length > 0 ? (
-              <div className="trace-chip-row">
-                <span className="trace-chip-label">工具</span>
-                {toolCounts.map(({ key, label, count }) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`trace-chip-btn${tools.includes(key) ? ' trace-chip-on' : ''}`}
-                    title={`${label}：${count} 次调用（点击筛选，可多选）`}
-                    onClick={() => toggleTool(key)}
-                  >
-                    {label}
-                    <span className="trace-chip-num">{count}</span>
-                  </button>
-                ))}
-              </div>
+            <TraceChipRow
+              label="类型"
+              items={typeItems}
+              selected={types}
+              paused={resizing}
+              onToggle={(key) => toggleType(key as TraceTypeKey)}
+            />
+            {toolItems.length > 0 ? (
+              <TraceChipRow
+                label="工具"
+                items={toolItems}
+                selected={tools}
+                paused={resizing}
+                onToggle={toggleTool}
+              />
             ) : null}
           </div>
           {notice ? <div className="trace-notice">{notice}</div> : null}
@@ -662,7 +831,7 @@ export default function TraceDrawer({
                   </div>
                 </div>
               ) : null}
-              {renderRecords(visible)}
+              {recordNodes}
             </>
           )}
         </div>
