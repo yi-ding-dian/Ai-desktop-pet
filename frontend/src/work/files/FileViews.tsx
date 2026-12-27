@@ -7,6 +7,7 @@ import type { WorkspaceDirEntry } from '../../../electron/ipc/channels'
 import { agentBridge } from '../task/agent-bridge'
 import { errorText } from '../task/error-text'
 import { GridIcon, MiniIcon } from './FileIcons'
+import ImageThumb from './ImageThumb'
 import {
   fileChangeLabel,
   fileChangeLetter,
@@ -50,11 +51,12 @@ function metaText(item: FileItem): string {
 export function FileGrid({
   items,
   flat,
+  workspace,
   selected,
   onSelect,
   onOpenDir,
   onOpenFile
-}: FileViewHandlers & { items: FileItem[]; flat?: boolean }): ReactElement {
+}: FileViewHandlers & { items: FileItem[]; flat?: boolean; workspace?: string }): ReactElement {
   return (
     <div className="work-files-grid pui-scroll">
       {items.map((item) => {
@@ -80,7 +82,18 @@ export function FileGrid({
             }}
           >
             <span className="work-files-grid-icon">
-              <GridIcon isDir={item.isDir} name={item.name} size={40} />
+              <ImageThumb
+                workspace={workspace ?? ''}
+                rel={item.rel}
+                name={item.name}
+                size={item.size}
+                mtime={item.mtime}
+                isDir={item.isDir}
+                deleted={item.deleted}
+                linkBroken={item.linkBroken}
+                box={40}
+                fallback={<GridIcon isDir={item.isDir} name={item.name} size={40} />}
+              />
               {item.change ? <FileBadge entry={item.change} /> : null}
             </span>
             <span className={`work-files-grid-name${item.isDir ? ' dir' : ''}`}>{item.name}</span>
@@ -101,11 +114,12 @@ export function FileGrid({
 export function FileList({
   items,
   flat,
+  workspace,
   selected,
   onSelect,
   onOpenDir,
   onOpenFile
-}: FileViewHandlers & { items: FileItem[]; flat?: boolean }): ReactElement {
+}: FileViewHandlers & { items: FileItem[]; flat?: boolean; workspace?: string }): ReactElement {
   return (
     <div className="work-files-list pui-scroll" role="list">
       <div className="work-files-row work-files-row-head" aria-hidden="true">
@@ -137,7 +151,18 @@ export function FileList({
           }}
         >
           <span className="work-files-row-icon">
-            <MiniIcon isDir={item.isDir} name={item.name} size={16} />
+            <ImageThumb
+              workspace={workspace ?? ''}
+              rel={item.rel}
+              name={item.name}
+              size={item.size}
+              mtime={item.mtime}
+              isDir={item.isDir}
+              deleted={item.deleted}
+              linkBroken={item.linkBroken}
+              box={16}
+              fallback={<MiniIcon isDir={item.isDir} name={item.name} size={16} />}
+            />
           </span>
           <span className="work-files-row-name">
             <span className="work-files-row-title">{item.name}</span>
@@ -221,7 +246,18 @@ function DirTreeNode({
           {item.isDir ? (expanded ? '▾' : '▸') : ''}
         </span>
         <span className="work-files-tree-icon">
-          <MiniIcon isDir={item.isDir} name={item.name} size={15} />
+          <ImageThumb
+            workspace={workspace}
+            rel={item.rel}
+            name={item.name}
+            size={item.size}
+            mtime={item.mtime}
+            isDir={item.isDir}
+            deleted={item.deleted}
+            linkBroken={item.linkBroken}
+            box={15}
+            fallback={<MiniIcon isDir={item.isDir} name={item.name} size={15} />}
+          />
         </span>
         <span className="work-files-tree-name">{item.name}</span>
         {item.change ? <FileBadge entry={item.change} /> : null}
@@ -292,11 +328,13 @@ export function DirTree({
 /** 树视图（搜索结果）：按目录把命中的文件分组展示（目录默认展开，可折叠） */
 export function ItemTree({
   nodes,
+  workspace,
   selected,
   onSelectFile,
   onOpenFile
 }: {
   nodes: ItemTreeNode[]
+  workspace?: string
   selected: string | null
   onSelectFile: (item: FileItem) => void
   onOpenFile: (item: FileItem) => void
@@ -349,7 +387,16 @@ export function ItemTree({
         >
           <span className="work-files-tree-caret" aria-hidden="true" />
           <span className="work-files-tree-icon">
-            <MiniIcon isDir={false} name={node.name} size={15} />
+            <ImageThumb
+              workspace={workspace ?? ''}
+              rel={item.rel}
+              name={item.name}
+              size={item.size}
+              mtime={item.mtime}
+              linkBroken={item.linkBroken}
+              box={15}
+              fallback={<MiniIcon isDir={false} name={node.name} size={15} />}
+            />
           </span>
           <span className="work-files-tree-name">{node.name}</span>
           {item.change ? <FileBadge entry={item.change} /> : null}

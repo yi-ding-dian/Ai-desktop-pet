@@ -17,8 +17,12 @@ import type {
   McpConfig,
   McpServerStatus,
   LineOperator,
+  OpenWithAppsResult,
+  OpenWithLaunchResult,
   WorkspaceContentResult,
   WorkspaceDirResult,
+  WorkspaceFileRead,
+  WorkspaceFileWriteResult,
   WorkspaceLineScanResult,
   WorkspaceSearchResult
 } from './agent'
@@ -446,6 +450,14 @@ export interface PetBridgeApi {
       operator: LineOperator,
       value: number
     ): Promise<WorkspaceLineScanResult>
+    /** 读工作区文件（预览用：文本带编码/行尾信息，图片给 data URL；只限工作区内） */
+    readFile(workspace: string, rel: string): Promise<WorkspaceFileRead>
+    /** 保存工作区文本文件（只写 UTF-8 文本；内容由前端按原行尾风格还原） */
+    writeFile(workspace: string, rel: string, content: string): Promise<WorkspaceFileWriteResult>
+    /** 按扩展名检测可用外部程序（「编辑」菜单的打开方式；icon 为 PNG data URL） */
+    openWithApps(ext: string): Promise<OpenWithAppsResult>
+    /** 用指定外部程序打开工作区文件（exec = '__CHOOSE__' 弹系统「打开方式」选择器） */
+    openWith(workspace: string, rel: string, exec: string): Promise<OpenWithLaunchResult>
   }
   work: {
     /** 打开工作窗（单例；已存在则 show + focus） */

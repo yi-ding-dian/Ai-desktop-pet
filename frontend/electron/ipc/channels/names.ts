@@ -414,5 +414,13 @@ export const IPC_AGENT = {
   /** 工作区文件内容搜索（invoke(workspace, query) → WorkspaceContentResult；搜索模式「内容」；2026-12-27） */
   SEARCH_CONTENT: 'agent:search-content',
   /** 工作区按行数筛选（invoke(workspace, operator, value) → WorkspaceLineScanResult；搜索模式「行数」；2026-12-27） */
-  SEARCH_LINES: 'agent:search-lines'
+  SEARCH_LINES: 'agent:search-lines',
+  /** 读工作区文件（invoke(workspace, rel) → WorkspaceFileRead；文件标签预览：文本/图片；2026-12-27） */
+  READ_FILE: 'agent:read-file',
+  /** 保存工作区文本文件（invoke(workspace, rel, content) → WorkspaceFileWriteResult；文件标签编辑保存；2026-12-27） */
+  WRITE_FILE: 'agent:write-file',
+  /** 按扩展名检测可用外部程序（invoke(ext) → OpenWithAppsResult；「编辑」菜单的打开方式；2026-12-27） */
+  OPEN_WITH_APPS: 'agent:open-with-apps',
+  /** 用指定外部程序打开工作区文件（invoke(workspace, rel, exec) → OpenWithLaunchResult；2026-12-27） */
+  OPEN_WITH: 'agent:open-with'
 } as const

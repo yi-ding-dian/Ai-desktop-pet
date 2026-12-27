@@ -25,6 +25,9 @@ export type {
   AgentWorkspaceCheck,
   ExecutionMode,
   LineOperator,
+  OpenWithApp,
+  OpenWithAppsResult,
+  OpenWithLaunchResult,
   WorkspaceContentHit,
   WorkspaceContentResult,
   WorkspaceDirEntry,
@@ -32,6 +35,8 @@ export type {
   WorkspaceDirResult,
   WorkspaceLineMatch,
   WorkspaceLineScanResult,
+  WorkspaceFileRead,
+  WorkspaceFileWriteResult,
   WorkspaceSearchItem,
   WorkspaceSearchResult
 } from '../../agent/types'

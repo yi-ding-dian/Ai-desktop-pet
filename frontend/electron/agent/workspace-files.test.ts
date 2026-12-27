@@ -9,6 +9,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { parseAppCommand } from '../platform/open-with'
+import {
+  MAX_PREVIEW_BYTES,
+  readWorkspaceFile,
+  writeWorkspaceFile
+} from './workspace-file-content'
 import {
   listWorkspaceDir,
   searchWorkspaceContent,
@@ -175,6 +181,72 @@ function main(): void {
 
     assert.throws(() => searchWorkspaceLines(root, 'eq', 5), /行数条件无效/)
     assert.throws(() => searchWorkspaceLines(root, 'gte', 0), /行数条件无效/)
+  })
+
+  check('读文件：UTF-8 文本带行尾风格；CRLF 归一为 LF；可编辑', () => {
+    fs.writeFileSync(path.join(root, 'crlf.txt'), 'a\r\nb\r\n')
+    const res = readWorkspaceFile(root, 'crlf.txt')
+    assert.equal(res.ok, true)
+    if (!res.ok || res.kind !== 'text') throw new Error('应为文本')
+    assert.equal(res.text, 'a\nb\n')
+    assert.equal(res.eol, 'crlf')
+    assert.equal(res.encoding, 'utf-8')
+    assert.equal(res.editable, true)
+    assert.equal(res.size, 6)
+  })
+
+  check('读文件：二进制 / 目录 / 越界 / 超大给出可读错误', () => {
+    const bin = readWorkspaceFile(root, 'binary.dat')
+    assert.equal(bin.ok, false)
+    if (!bin.ok) assert.equal(bin.kind, 'binary')
+    const dir = readWorkspaceFile(root, 'sub')
+    assert.equal(dir.ok, false)
+    if (!dir.ok) assert.match(dir.error, /不是文件/)
+    const escape = readWorkspaceFile(root, '../outside.txt')
+    assert.equal(escape.ok, false)
+    if (!escape.ok) assert.match(escape.error, /超出工作区范围/)
+    fs.writeFileSync(path.join(root, 'large.txt'), 'x'.repeat(MAX_PREVIEW_BYTES + 1))
+    const large = readWorkspaceFile(root, 'large.txt')
+    assert.equal(large.ok, false)
+    if (!large.ok) assert.equal(large.kind, 'tooLarge')
+    fs.rmSync(path.join(root, 'large.txt'))
+  })
+
+  check('读文件：图片返回 data URL', () => {
+    fs.writeFileSync(path.join(root, 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    const res = readWorkspaceFile(root, 'pic.png')
+    assert.equal(res.ok, true)
+    if (!res.ok || res.kind !== 'image') throw new Error('应为图片')
+    assert.ok(res.dataUrl.startsWith('data:image/png;base64,'))
+    assert.equal(res.size, 4)
+  })
+
+  check('写文件：保存成功并更新大小/时间；越界 / 二进制 / 目录拒绝', () => {
+    const target = path.join(root, 'crlf.txt')
+    const saved = writeWorkspaceFile(root, 'crlf.txt', 'a\r\nb\r\nc\r\n')
+    assert.equal(saved.ok, true)
+    if (!saved.ok) throw new Error('应保存成功')
+    assert.equal(fs.readFileSync(target, 'utf8'), 'a\r\nb\r\nc\r\n')
+    assert.equal(saved.size, fs.statSync(target).size)
+    const out = writeWorkspaceFile(root, '../outside.txt', 'x')
+    assert.equal(out.ok, false)
+    const bin = writeWorkspaceFile(root, 'binary.dat', 'x')
+    assert.equal(bin.ok, false)
+    if (!bin.ok) assert.match(bin.error, /二进制/)
+    const dir = writeWorkspaceFile(root, 'sub', 'x')
+    assert.equal(dir.ok, false)
+  })
+
+  check('打开方式：注册命令模板拆 argv（带引号程序路径 + %1 占位；无占位符则补末位参数）', () => {
+    assert.deepEqual(
+      parseAppCommand('"C:\\Program Files\\Code\\Code.exe" "%1"', 'D:\\a b\\x.html'),
+      ['C:\\Program Files\\Code\\Code.exe', 'D:\\a b\\x.html']
+    )
+    assert.deepEqual(parseAppCommand('%SystemRoot%\\system32\\NOTEPAD.EXE %1'.replace('%SystemRoot%', 'C:\\Windows'), 'D:\\a b\\x.txt'), [
+      'C:\\Windows\\system32\\NOTEPAD.EXE',
+      'D:\\a b\\x.txt'
+    ])
+    assert.deepEqual(parseAppCommand('notepad.exe', 'D:\\x.txt'), ['notepad.exe', 'D:\\x.txt'])
   })
 
   fs.rmSync(base, { recursive: true, force: true })

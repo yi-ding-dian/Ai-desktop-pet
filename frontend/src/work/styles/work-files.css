@@ -1035,3 +1035,23 @@ body.work-files-resizing * {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ---------- 图片缩略图（2026-12-27）：网格/列表/树里直接显示图片自身预览，不用双击进预览 ---------- */
+
+.work-files-thumb-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+}
+
+.work-files-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+  user-select: none;
+  -webkit-user-drag: none;
+}

@@ -394,6 +394,50 @@ export type WorkspaceLineScanResult =
   | { ok: true; items: WorkspaceLineMatch[]; scanned: number; truncated?: boolean }
   | { ok: false; error: string }
 
+/** agent:read-file 的结果（文件标签预览：文本带编码/行尾信息，图片给 data URL；2026-12-27） */
+export type WorkspaceFileRead =
+  | {
+      ok: true
+      kind: 'text'
+      /** 正文（已把 CRLF 归一为 LF；保存时按 eol 还原） */
+      text: string
+      size: number
+      mtime: number
+      encoding: 'utf-8' | 'gbk'
+      eol: 'lf' | 'crlf'
+      /** 是否允许编辑（仅 UTF-8 文本可编辑；GBK 只读预览） */
+      editable: boolean
+    }
+  | { ok: true; kind: 'image'; dataUrl: string; size: number; mtime: number }
+  | { ok: false; error: string; kind?: 'binary' | 'tooLarge' | 'unsupported' }
+
+/** agent:write-file 的结果（保存文本文件后的大小/时间） */
+export type WorkspaceFileWriteResult =
+  | { ok: true; size: number; mtime: number }
+  | { ok: false; error: string }
+
+/** agent:open-with-apps 检测到的外部程序（icon 为 PNG data URL，可缺省；2026-12-27） */
+export interface OpenWithApp {
+  name: string
+  exec: string
+  icon?: string
+}
+
+/** agent:open-with-apps 的结果 */
+export interface OpenWithAppsResult {
+  ok: boolean
+  apps: OpenWithApp[]
+  /** 是否提供「选择其他应用…」（Windows 系统「打开方式」选择器） */
+  chooseOpen: boolean
+  error?: string
+}
+
+/** agent:open-with 的结果 */
+export interface OpenWithLaunchResult {
+  ok: boolean
+  error?: string
+}
+
 /** agent:start 的入参 */
 export interface AgentStartPayload {
   task: string

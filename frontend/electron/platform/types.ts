@@ -49,3 +49,16 @@ export interface BackendLaunchNames {
 export interface AppIdentityHost {
   setAppUserModelId(id: string): void
 }
+
+/** 「用其它程序打开」检测到的外部程序（icon 为 PNG data URL；取不到图标时缺省） */
+export interface OpenWithAppInfo {
+  name: string
+  exec: string
+  icon?: string
+}
+
+/** 启动外部程序的回执 */
+export interface OpenWithLaunchResult {
+  ok: boolean
+  error?: string
+}

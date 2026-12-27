@@ -78,8 +78,12 @@ import {
   type WorkRenameConversationRequestPayload,
   type WorkSendRequestPayload,
   type WorkSendResultPayload,
+  type OpenWithAppsResult,
+  type OpenWithLaunchResult,
   type WorkspaceContentResult,
   type WorkspaceDirResult,
+  type WorkspaceFileRead,
+  type WorkspaceFileWriteResult,
   type WorkspaceLineScanResult,
   type WorkspaceSearchResult
 } from './ipc/channels'
@@ -715,6 +719,22 @@ const api: PetBridgeApi = {
       value: number
     ): Promise<WorkspaceLineScanResult> {
       return ipcRenderer.invoke(IPC_AGENT.SEARCH_LINES, workspace, operator, value)
+    },
+
+    readFile(workspace: string, rel: string): Promise<WorkspaceFileRead> {
+      return ipcRenderer.invoke(IPC_AGENT.READ_FILE, workspace, rel)
+    },
+
+    writeFile(workspace: string, rel: string, content: string): Promise<WorkspaceFileWriteResult> {
+      return ipcRenderer.invoke(IPC_AGENT.WRITE_FILE, workspace, rel, content)
+    },
+
+    openWithApps(ext: string): Promise<OpenWithAppsResult> {
+      return ipcRenderer.invoke(IPC_AGENT.OPEN_WITH_APPS, ext)
+    },
+
+    openWith(workspace: string, rel: string, exec: string): Promise<OpenWithLaunchResult> {
+      return ipcRenderer.invoke(IPC_AGENT.OPEN_WITH, workspace, rel, exec)
     },
 
     saveTrace(payload: {

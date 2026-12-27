@@ -38,6 +38,7 @@ import {
   IconTree
 } from '../../shared/icons'
 import { getPetBridge } from '../../shared/pet-bridge'
+import { showConfirm } from '../../shared/ui'
 import { agentBridge } from '../task/agent-bridge'
 import { errorText } from '../task/error-text'
 import TaskSidebar from '../task/list/TaskSidebar'
@@ -50,6 +51,7 @@ import {
   ItemTree,
   type FileViewHandlers
 } from './FileViews'
+import FilePreview from './preview/FilePreview'
 import { ContentHitsView, LineResultsView } from './SearchViews'
 import {
   buildChangeTree,
@@ -182,6 +184,9 @@ export default function FileBrowser({
   const [notice, setNotice] = useState<string | null>(null)
   /** 树视图重挂载用（刷新时让已展开的目录重新取数据） */
   const [treeKey, setTreeKey] = useState(0)
+  /** 正在预览/编辑的文件（相对工作区路径；null = 浏览列表；2026-12-27） */
+  const [previewRel, setPreviewRel] = useState<string | null>(null)
+  const previewDirtyRef = useRef(false)
 
   // ---- 隐藏文件开关（2026-12-27，对齐 svn-git：默认隐藏 . 开头的条目） ----
   const [showHidden, setShowHidden] = useState<boolean>(loadShowHidden)
@@ -251,6 +256,8 @@ export default function FileBrowser({
     setSearchError(null)
     setSearchLoading(false)
     setModeMenuOpen(false)
+    setPreviewRel(null)
+    previewDirtyRef.current = false
   }, [workspace, activeTaskId])
 
   const chooseView = useCallback((next: ViewMode): void => {
@@ -286,8 +293,35 @@ export default function FileBrowser({
     [openPath, workspace]
   )
 
+  /** 双击文件：打开预览/编辑（替换右侧文件区；2026-12-27） */
+  const openPreview = useCallback((path: string): void => {
+    setSelected(null)
+    setNotice(null)
+    setPreviewRel(path)
+  }, [])
+
+  const handlePreviewDirty = useCallback((dirty: boolean): void => {
+    previewDirtyRef.current = dirty
+  }, [])
+
+  /** 预览里保存成功：刷新当前目录（大小/修改时间）和树视图 */
+  const handlePreviewSaved = useCallback((): void => {
+    refresh()
+    setTreeKey((value) => value + 1)
+  }, [refresh])
+
   /** 左栏点会话：切换当前任务（主进程会推送新状态 → 本视图跟着切到该任务的工作区文件夹） */
   const selectTask = useCallback(async (id: string): Promise<void> => {
+    if (previewDirtyRef.current) {
+      const ok = await showConfirm({
+        anchor: null,
+        title: '放弃未保存的修改？',
+        message: '切换会话会关闭当前文件预览，未保存的修改会丢失。',
+        confirmText: '放弃并切换',
+        danger: true
+      })
+      if (!ok) return
+    }
     const api = agentBridge()
     if (!api?.select) return
     try {
@@ -591,7 +625,7 @@ export default function FileBrowser({
       setNotice(null)
       setRel(item.rel)
     },
-    onOpenFile: (item: FileItem) => openFile(item.rel)
+    onOpenFile: (item: FileItem) => openPreview(item.rel)
   }
 
   let body: ReactElement
@@ -622,7 +656,7 @@ export default function FileBrowser({
           selected={selected}
           changes={changes}
           onSelect={setSelected}
-          onOpen={openFile}
+          onOpen={openPreview}
         />
       )
     }
@@ -640,16 +674,17 @@ export default function FileBrowser({
           </div>
         )
       } else if (view === 'grid') {
-        body = <FileGrid items={searchItems} flat {...handlers} />
+        body = <FileGrid items={searchItems} flat workspace={workspace} {...handlers} />
       } else if (view === 'list') {
-        body = <FileList items={searchItems} flat {...handlers} />
+        body = <FileList items={searchItems} flat workspace={workspace} {...handlers} />
       } else {
         body = (
           <ItemTree
             nodes={searchTree}
+            workspace={workspace}
             selected={selected}
             onSelectFile={(item) => setSelected(item.rel)}
-            onOpenFile={(item) => openFile(item.rel)}
+            onOpenFile={(item) => openPreview(item.rel)}
           />
         )
       }
@@ -667,7 +702,7 @@ export default function FileBrowser({
           selected={selected}
           changes={changes}
           onSelect={setSelected}
-          onOpen={openFile}
+          onOpen={openPreview}
         />
       )
     }
@@ -675,16 +710,16 @@ export default function FileBrowser({
     if (matched.length === 0) {
       body = <div className="work-files-state">没有符合筛选条件的改动文件。</div>
     } else if (view === 'grid') {
-      body = <FileGrid items={flatItems} flat {...handlers} />
+      body = <FileGrid items={flatItems} flat workspace={workspace} {...handlers} />
     } else if (view === 'list') {
-      body = <FileList items={flatItems} flat {...handlers} />
+      body = <FileList items={flatItems} flat workspace={workspace} {...handlers} />
     } else {
       body = (
         <ChangeTree
           nodes={changeTree}
           selected={selected}
           onSelectFile={setSelected}
-          onOpenFile={openFile}
+          onOpenFile={openPreview}
         />
       )
     }
@@ -706,9 +741,9 @@ export default function FileBrowser({
   } else if (dirItems.length === 0) {
     body = <div className="work-files-state">这个文件夹是空的。</div>
   } else if (view === 'grid') {
-    body = <FileGrid items={dirItems} {...handlers} />
+    body = <FileGrid items={dirItems} workspace={workspace} {...handlers} />
   } else if (view === 'list') {
-    body = <FileList items={dirItems} {...handlers} />
+    body = <FileList items={dirItems} workspace={workspace} {...handlers} />
   } else {
     body = (
       <DirTree
@@ -722,18 +757,45 @@ export default function FileBrowser({
     )
   }
 
+  // 会话区（与任务标签同一套左栏）：点会话切到对应任务 → 文件视图跟到它的工作区文件夹
+  const sidebar = (
+    <TaskSidebar
+      activeId={activeTaskId || undefined}
+      compose={false}
+      onNew={() => onNewTask?.()}
+      onSelect={(id) => void selectTask(id)}
+      onError={(message) => {
+        if (message) setNotice(message)
+      }}
+    />
+  )
+
+  // 预览 / 编辑模式：替换右侧文件区（左侧会话区保留；返回按钮在预览顶栏右上角）
+  if (previewRel && workspace) {
+    return (
+      <div className="task-layout">
+        {sidebar}
+        <div className="task-main">
+          <div className="work-files" ref={filesRef}>
+            <FilePreview
+              key={`${workspace}|${previewRel}`}
+              workspace={workspace}
+              rel={previewRel}
+              change={changes.get(previewRel)}
+              onClose={() => setPreviewRel(null)}
+              onSaved={handlePreviewSaved}
+              onDirtyChange={handlePreviewDirty}
+              onOpenExternal={openFile}
+            />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="task-layout">
-      {/* 会话区（与任务标签同一套左栏）：点会话切到对应任务 → 文件视图跟到它的工作区文件夹 */}
-      <TaskSidebar
-        activeId={activeTaskId || undefined}
-        compose={false}
-        onNew={() => onNewTask?.()}
-        onSelect={(id) => void selectTask(id)}
-        onError={(message) => {
-          if (message) setNotice(message)
-        }}
-      />
+      {sidebar}
       <div className="task-main">
         <div className="work-files" ref={filesRef}>
           <header className="work-files-bar">

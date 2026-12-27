@@ -1,0 +1,448 @@
+/* ============================================================================
+ * 文件预览 / 编辑（2026-12-27；FilePreview 组件专用，全部 .work-files-pv-* / .work-files-preview 前缀）。
+ * 交互元素选择器带 .work-root 前缀，压过 work.css 里 .pui-window :where(button, input…) 的重置。
+ * ========================================================================= */
+
+.work-files-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- 顶栏：文件名/路径/标签 + 操作按钮（返回列表在最右） ---------- */
+
+.work-files-pv-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 14px 8px;
+  min-width: 0;
+}
+
+.work-files-pv-title {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.work-files-pv-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.work-files-pv-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.work-files-pv-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--ui-fg-faint);
+  font-family: var(--ui-font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.work-files-pv-meta {
+  flex: none;
+  color: var(--ui-fg-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.work-files-pv-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 4px;
+  color: var(--ui-fg-dim);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.work-files-pv-dirty {
+  flex: none;
+  color: var(--ui-warm);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.work-files-pv-notice {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--ui-success);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.work-files-pv-notice.error {
+  color: var(--ui-danger);
+}
+
+.work-files-pv-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.work-root .work-files-pv-back {
+  font-weight: 600;
+}
+
+/* ---------- 代码 / 文本预览（行号 + 语法高亮） ---------- */
+
+.work-files-pv-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--ui-border-soft);
+}
+
+.work-files-pv-code {
+  padding: 8px 0 14px;
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+  line-height: 19px;
+}
+
+.work-files-pv-line {
+  display: flex;
+  align-items: flex-start;
+  min-height: 19px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 19px;
+}
+
+.work-files-pv-line:hover {
+  background: var(--ui-hover);
+}
+
+.work-files-pv-lineno {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  width: 54px;
+  padding-right: 12px;
+  box-sizing: border-box;
+  background: var(--ui-bg);
+  color: var(--ui-fg-faint);
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-files-pv-line:hover .work-files-pv-lineno {
+  background: var(--ui-solid-hover, var(--ui-bg));
+}
+
+.work-files-pv-src {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: 16px;
+  color: var(--ui-fg);
+  white-space: pre;
+}
+
+/* ---------- Markdown 渲染预览 ---------- */
+
+.work-files-pv-markdown {
+  padding: 16px 22px 28px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--ui-fg);
+}
+
+.work-files-pv-markdown .md-render {
+  max-width: 920px;
+}
+
+/* ---------- 图片预览 ---------- */
+
+.work-files-pv-image {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border-top: 1px solid var(--ui-border-soft);
+}
+
+.work-files-pv-image img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.work-files-pv-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: rgba(0, 0, 0, 0.72);
+  cursor: zoom-out;
+}
+
+.work-files-pv-lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5);
+  user-select: none;
+}
+
+/* ---------- 编辑器（行号栏 + 高亮层 + 透明 textarea 叠加；行高需与行号栏严格一致） ---------- */
+
+.work-files-pv-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  border-top: 1px solid var(--ui-border-soft);
+  font-family: var(--ui-font-mono);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.work-files-pv-gutter {
+  flex: none;
+  width: 56px;
+  box-sizing: border-box;
+  padding: 10px 10px 10px 0;
+  overflow: hidden;
+  text-align: right;
+  color: var(--ui-fg-faint);
+  background: var(--ui-panel-faint);
+  border-right: 1px solid var(--ui-border-soft);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-files-pv-gutter-line {
+  height: 20px;
+  white-space: pre;
+}
+
+.work-files-pv-codearea {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 高亮层：与 textarea 完全同尺寸/同字体/同内边距/同换行策略，叠在下面；滚动由 textarea 驱动同步 */
+.work-files-pv-hl {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ui-fg);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre;
+  tab-size: 2;
+  pointer-events: none;
+}
+
+.work-files-pv-hl-line {
+  height: 20px;
+  white-space: pre;
+}
+
+.work-root .work-files-pv-textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ui-fg);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre;
+  overflow: auto;
+  tab-size: 2;
+  caret-color: var(--ui-accent);
+}
+
+/* 有高亮层时：文字透明只留光标与选区，高亮层从下面透出来 */
+.work-root .work-files-pv-textarea.overlay {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--ui-fg);
+}
+
+.work-root .work-files-pv-textarea.overlay::selection {
+  background: color-mix(in srgb, var(--ui-accent) 30%, transparent);
+}
+
+/* 压过基座 .pui-window :focus-visible 的通用强调色 outline（编辑器自身铺满区域，不需要焦点环） */
+.work-root .work-files-pv-textarea:focus-visible,
+.pui-window .work-files-pv-textarea:focus-visible {
+  outline: none;
+}
+
+/* ---------- 「编辑 / 打开方式」下拉菜单（2026-12-27，对齐 svn-git：直接编辑 + 用其它程序打开） ---------- */
+
+.work-files-pv-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.work-files-pv-caret {
+  margin-left: 1px;
+  color: var(--ui-fg-faint);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.work-files-pv-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 210px;
+  max-width: 320px;
+  padding: 4px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-panel-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.work-root .work-files-pv-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-fg-dim);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.work-root .work-files-pv-menu-item:hover:not(:disabled) {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}
+
+.work-root .work-files-pv-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.work-files-pv-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--ui-border-soft);
+}
+
+.work-files-pv-menu-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.work-files-pv-menu-icon img {
+  display: block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.work-files-pv-menu-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.work-files-pv-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- HTML 渲染预览（2026-12-27）：沙箱 iframe（allow-scripts，不给同源权限） ---------- */
+
+.work-files-pv-html {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.work-files-pv-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  display: block;
+  border: 0;
+  background: #fff;
+}

@@ -48,6 +48,16 @@ import {
   searchWorkspaceLines
 } from '../agent/workspace-files'
 import {
+  readWorkspaceFile,
+  resolveWorkspaceFileAbs,
+  writeWorkspaceFile
+} from '../agent/workspace-file-content'
+import {
+  chooseOpenSupported,
+  listOpenWithApps,
+  openWithApp
+} from '../platform/open-with'
+import {
   draftTaskInWorkWindow,
   focusTaskInWorkWindow,
   pushTaskStatusToWorkBadge,
@@ -716,6 +726,49 @@ export function registerIpcHandlers(ctx: IpcContext): void {
         return { ok: true, items, scanned, ...(truncated ? { truncated: true } : {}) }
       } catch (err) {
         return { ok: false, error: (err as Error).message || '扫描失败' }
+      }
+    }
+  )
+  // 工作区文件预览 / 编辑（2026-12-27）：读文本或图片、保存 UTF-8 文本（只限工作区内）
+  ipcMain.handle(IPC_AGENT.READ_FILE, (_event, workspace: unknown, rel: unknown) =>
+    readWorkspaceFile(workspace, rel)
+  )
+  ipcMain.handle(
+    IPC_AGENT.WRITE_FILE,
+    (_event, workspace: unknown, rel: unknown, content: unknown) =>
+      writeWorkspaceFile(workspace, rel, content)
+  )
+  // 「编辑」菜单的打开方式（2026-12-27）：按扩展名检测系统关联程序；指定程序打开工作区文件
+  ipcMain.handle(IPC_AGENT.OPEN_WITH_APPS, async (_event, ext: unknown) => {
+    try {
+      const apps = await listOpenWithApps(typeof ext === 'string' ? ext : '')
+      return { ok: true, apps, chooseOpen: chooseOpenSupported() }
+    } catch (err) {
+      return {
+        ok: false,
+        apps: [],
+        chooseOpen: false,
+        error: (err as Error).message || '检测打开方式失败'
+      }
+    }
+  })
+  ipcMain.handle(
+    IPC_AGENT.OPEN_WITH,
+    async (
+      _event,
+      workspace: unknown,
+      rel: unknown,
+      exec: unknown
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const abs = resolveWorkspaceFileAbs(workspace, rel)
+        if (typeof exec !== 'string' || !exec.trim()) {
+          const error = await shell.openPath(abs)
+          return error ? { ok: false, error: `打不开：${error}` } : { ok: true }
+        }
+        return await openWithApp(abs, exec)
+      } catch (err) {
+        return { ok: false, error: (err as Error).message || '打开失败' }
       }
     }
   )
