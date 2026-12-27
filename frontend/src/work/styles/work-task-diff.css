@@ -72,6 +72,17 @@
   user-select: none;
 }
 
+/* 行号列（2026-12-27）：旧行号 | 新行号，右对齐等宽数字；新增行只有新行号、删除行只有旧行号 */
+.task-diff-no {
+  flex: none;
+  width: 26px;
+  text-align: right;
+  color: var(--ui-fg-faint);
+  opacity: 0.75;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .task-diff-text {
   white-space: pre-wrap;
   word-break: break-all;

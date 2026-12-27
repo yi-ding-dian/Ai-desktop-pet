@@ -3,6 +3,8 @@
  *
  * 默认只显示前 10 行（看相关上下文即可），可展开全部（后端最多记录 120 行，
  * 超出部分提示未记录/见轨迹）。+ 绿色、- 红色、上下文灰色，改动块间省略行灰色斜体。
+ * 2026-12-27 起每行带旧/新行号（两列，旧行号 | 新行号；新增行只有新行号，
+ * 删除行只有旧行号）；旧记录没有行号时不显示这两列。
  */
 import { useState, type ReactElement } from 'react'
 import type { AgentStepDiff } from '../../../../electron/ipc/channels'
@@ -15,6 +17,10 @@ export default function TaskDiff({ diff }: { diff: AgentStepDiff }): ReactElemen
   const totalKnown = diff.lines.length + (diff.omitted ?? 0)
   const hasMore = diff.lines.length > DEFAULT_VISIBLE_LINES || (diff.omitted ?? 0) > 0
   const visible = expanded ? diff.lines : diff.lines.slice(0, DEFAULT_VISIBLE_LINES)
+  /** 行号（2026-12-27）：新记录带旧/新行号；旧记录没有 → 不渲染行号列，保持原样 */
+  const showLineNos = diff.lines.some(
+    (line) => line.oldLine !== undefined || line.newLine !== undefined
+  )
   return (
     <div className="task-diff">
       <div className="task-diff-head">
@@ -32,6 +38,16 @@ export default function TaskDiff({ diff }: { diff: AgentStepDiff }): ReactElemen
       <div className="task-diff-lines">
         {visible.map((line, index) => (
           <div key={index} className={`task-diff-line task-diff-line-${line.kind}`}>
+            {showLineNos ? (
+              <>
+                <span className="task-diff-no" aria-hidden="true">
+                  {line.oldLine ?? ''}
+                </span>
+                <span className="task-diff-no" aria-hidden="true">
+                  {line.newLine ?? ''}
+                </span>
+              </>
+            ) : null}
             <span className="task-diff-prefix" aria-hidden="true">
               {line.kind === 'add'
                 ? '+'

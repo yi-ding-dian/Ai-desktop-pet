@@ -77,7 +77,11 @@ import {
   type WorkPresencePayload,
   type WorkRenameConversationRequestPayload,
   type WorkSendRequestPayload,
-  type WorkSendResultPayload
+  type WorkSendResultPayload,
+  type WorkspaceContentResult,
+  type WorkspaceDirResult,
+  type WorkspaceLineScanResult,
+  type WorkspaceSearchResult
 } from './ipc/channels'
 import { PLATFORM } from './platform'
 import type { MoveResult, Point, Rect, WindowGeometry } from './window'
@@ -691,6 +695,26 @@ const api: PetBridgeApi = {
 
     getMcpStatus(connect?: boolean, serverId?: string): Promise<McpServerStatus[]> {
       return ipcRenderer.invoke(IPC_AGENT.MCP_GET_STATUS, connect === true, typeof serverId === 'string' ? serverId : '')
+    },
+
+    listDir(workspace: string, rel = ''): Promise<WorkspaceDirResult> {
+      return ipcRenderer.invoke(IPC_AGENT.LIST_DIR, workspace, rel)
+    },
+
+    searchFiles(workspace: string, query: string): Promise<WorkspaceSearchResult> {
+      return ipcRenderer.invoke(IPC_AGENT.SEARCH_FILES, workspace, query)
+    },
+
+    searchContent(workspace: string, query: string): Promise<WorkspaceContentResult> {
+      return ipcRenderer.invoke(IPC_AGENT.SEARCH_CONTENT, workspace, query)
+    },
+
+    searchLines(
+      workspace: string,
+      operator: 'gte' | 'gt' | 'lt',
+      value: number
+    ): Promise<WorkspaceLineScanResult> {
+      return ipcRenderer.invoke(IPC_AGENT.SEARCH_LINES, workspace, operator, value)
     },
 
     saveTrace(payload: {

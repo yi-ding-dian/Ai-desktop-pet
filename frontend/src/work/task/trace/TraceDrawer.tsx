@@ -39,7 +39,7 @@ import {
   traceTypeCounts,
   type TraceTypeKey
 } from './trace-filter'
-import TraceChipRow from './TraceChipRow'
+import FilterChipRow from '../../shared/FilterChipRow'
 import './trace.css'
 
 export interface TraceDrawerProps {
@@ -780,7 +780,7 @@ export default function TraceDrawer({
                 </button>
               ) : null}
             </div>
-            <TraceChipRow
+            <FilterChipRow
               label="类型"
               items={typeItems}
               selected={types}
@@ -788,7 +788,7 @@ export default function TraceDrawer({
               onToggle={(key) => toggleType(key as TraceTypeKey)}
             />
             {toolItems.length > 0 ? (
-              <TraceChipRow
+              <FilterChipRow
                 label="工具"
                 items={toolItems}
                 selected={tools}

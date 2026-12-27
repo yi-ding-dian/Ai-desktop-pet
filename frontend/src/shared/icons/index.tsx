@@ -442,3 +442,150 @@ export function IconMcp({ size = 16, className }: PetIconProps): ReactElement {
     </svg>
   )
 }
+
+/*
+ * ------------------------------------------------------------------ 文件浏览工具条图标
+ * 2026-12-27 从 svn-git（src/client/ui/icons.tsx）移植，图形/配色保持一致（工作窗「文件」标签工具条用）。
+ */
+
+/** 修改（变更筛选）：蓝色左右箭头 + 紫色斜杠 */
+export function IconDiff({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M8 7l-4 4 4 4M16 7l4 4-4 4" stroke="#58a6ff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M13 4l-2 16" stroke="#a371f7" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 新增（变更筛选）：绿色圆 + 白加号 */
+export function IconPlus({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="pet-ic-plus" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#3fb950" />
+          <stop offset="1" stopColor="#1a7f37" />
+        </linearGradient>
+      </defs>
+      <circle cx="12" cy="12" r="10" fill="url(#pet-ic-plus)" />
+      <path d="M12 7v10M7 12h10" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 删除（变更筛选）：红色垃圾桶 */
+export function IconClean({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="pet-ic-clean" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f85149" />
+          <stop offset="1" stopColor="#b62324" />
+        </linearGradient>
+      </defs>
+      <path d="M5 6h14l-1.2 14a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8z" fill="url(#pet-ic-clean)" />
+      <path d="M3.5 6h17" stroke="#b62324" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M9 2.8h6l1 3.2H8z" fill="#e0b25c" />
+      <path d="M10 10.5v6M14 10.5v6" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 列表视图：蓝灰三横线 */
+export function IconList({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M4 6h16M4 12h16M4 18h16" stroke="#58a6ff" strokeWidth="2.6" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 树视图：绿蓝分支结构 */
+export function IconTree({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M6 3v10M6 13c0 4 8 3 8 7" stroke="#3fb950" strokeWidth="2.2" strokeLinecap="round" />
+      <circle cx="6" cy="3" r="2.3" fill="#3fb950" />
+      <circle cx="6" cy="14" r="2.3" fill="#58a6ff" />
+      <circle cx="14" cy="20.5" r="2.3" fill="#e0b25c" />
+    </svg>
+  )
+}
+
+/** 浏览视图：紫蓝四宫格 */
+export function IconGrid({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="#58a6ff" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" fill="#a371f7" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" fill="#a371f7" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="#58a6ff" />
+    </svg>
+  )
+}
+
+/** 刷新：蓝绿循环箭头 */
+export function IconRefresh({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="pet-ic-refresh" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#58a6ff" />
+          <stop offset="1" stopColor="#3fb950" />
+        </linearGradient>
+      </defs>
+      <path d="M20 12a8 8 0 1 1-2.3-5.6" stroke="url(#pet-ic-refresh)" strokeWidth="2.6" strokeLinecap="round" />
+      <path d="M20 3.5v4h-4" stroke="#58a6ff" strokeWidth="2.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 打开文件夹：琥珀黄文件夹 */
+export function IconFolder({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="pet-ic-folder" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#f0c36d" />
+          <stop offset="1" stopColor="#e8a13c" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M3 5.5A1.5 1.5 0 0 1 4.5 4h5l2 2.5h8A1.5 1.5 0 0 1 21 8v10.5A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5z"
+        fill="url(#pet-ic-folder)"
+      />
+    </svg>
+  )
+}
+
+/** 回到根目录：绿色房子（移植自 svn-git） */
+export function IconHome({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M4 11l8-7 8 7" stroke="#3fb950" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M6 10v10h12V10" stroke="#3fb950" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10 20v-6h4v6" stroke="#3fb950" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** 显示隐藏文件（开）：绿色睁眼（移植自 svn-git） */
+export function IconEye({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z" stroke="#3fb950" strokeWidth="2" />
+      <circle cx="12" cy="12" r="3" fill="#3fb950" />
+    </svg>
+  )
+}
+
+/** 隐藏文件（关）：灰色闭眼 + 下睫毛（移植自 svn-git） */
+export function IconEyeClosed({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M4 9.5 Q12 17 20 9.5" stroke="#8b949e" strokeWidth="2" strokeLinecap="round" />
+      <path d="M8.5 12.8l-1.2 2M12 14v2.2M15.5 12.8l1.2 2" stroke="#8b949e" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}

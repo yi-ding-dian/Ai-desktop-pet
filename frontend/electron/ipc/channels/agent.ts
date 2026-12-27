@@ -5,6 +5,8 @@ export type {
   AgentAttachment,
   AgentAttention,
   AgentExecutePlanPayload,
+  AgentFileChange,
+  AgentFileChangeKind,
   AgentFollowUpPayload,
   AgentLlmStatus,
   AgentQuestionAnswerPayload,
@@ -21,7 +23,17 @@ export type {
   AgentTodoItem,
   AgentWaitingKind,
   AgentWorkspaceCheck,
-  ExecutionMode
+  ExecutionMode,
+  LineOperator,
+  WorkspaceContentHit,
+  WorkspaceContentResult,
+  WorkspaceDirEntry,
+  WorkspaceDirListing,
+  WorkspaceDirResult,
+  WorkspaceLineMatch,
+  WorkspaceLineScanResult,
+  WorkspaceSearchItem,
+  WorkspaceSearchResult
 } from '../../agent/types'
 export type {
   AgentMemoryGroup,

@@ -13,7 +13,9 @@
   max-width: calc(100% - 32px);
   max-height: calc(100% - 140px);
   box-sizing: border-box;
-  display: none;
+  /* 2026-12-27：所有宽度都显示（窄窗由组件默认收起成小胶囊，点开可展开）；
+     之前这里 display:none + 仅 ≥1500px 才显示，175% 缩放下窗口永远到不了 1500，卡片就消失了 */
+  display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
@@ -186,16 +188,13 @@
 }
 
 
-/* 宽屏（含 F11 全屏）：右侧悬浮计划卡代替消息流内待办卡，并给内容区/输入框右侧让出卡片位置 */
+/* 消息流内的待办卡不再显示：计划统一走右侧悬浮卡（2026-12-27） */
+.task-inline-todos {
+  display: none;
+}
+
+/* 宽屏（含 F11 全屏）：悬浮计划卡默认展开，给内容区/输入框右侧让出卡片位置 */
 @media (min-width: 1500px) {
-  .task-plan-float {
-    display: flex;
-  }
-
-  .task-inline-todos {
-    display: none;
-  }
-
   .task-main.has-plan .task-scroll {
     padding-right: 253px;
   }

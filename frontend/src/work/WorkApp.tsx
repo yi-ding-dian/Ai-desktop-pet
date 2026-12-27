@@ -47,6 +47,7 @@ import WindowTabs from './conversation/WindowTabs'
 import { copyTextToClipboard } from './conversation/format'
 import MessageNavigator from './MessageNavigator'
 import TaskPanel from './task/TaskPanel'
+import FileBrowser from './files/FileBrowser'
 import { buildChatHistory } from './input/chat-history'
 import type { ComposerHistoryItem } from './input/chat-history'
 import {
@@ -96,6 +97,10 @@ export default function WorkApp(): ReactElement {
   } = useWorkBrowserTabs()
   /** 任务标签是否在前（2026-10-23）：与对话/网页标签互斥，对话模式行为完全不变 */
   const [taskOpen, setTaskOpen] = useState(false)
+  /** 文件标签是否在前（2026-12-27）：工作区只读浏览 + 本任务改动过滤，与对话/任务/网页标签互斥 */
+  const [filesOpen, setFilesOpen] = useState(false)
+  /** 文件标签左栏点「新任务」：递增通知任务面板切到新任务草稿页（2026-12-27） */
+  const [newTaskTick, setNewTaskTick] = useState(0)
   /** 通知点击要聚焦的任务（传给 TaskPanel 选中后清空） */
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null)
   /** 宠物窗带文件的消息（任务草稿）；TaskPanel 处理后清空 */
@@ -224,10 +229,12 @@ export default function WorkApp(): ReactElement {
     try {
       const agent = getPetBridge().agent
       offFocus = agent.onFocusTask((id) => {
+        setFilesOpen(false)
         setTaskOpen(true)
         setFocusTaskId(id)
       })
       offDraft = agent.onTaskDraft?.((draft) => {
+        setFilesOpen(false)
         setTaskOpen(true)
         setTaskDraft(draft)
       })
@@ -535,18 +542,28 @@ export default function WorkApp(): ReactElement {
           activeId={browser.activeId}
           browsing={browsing}
           taskOpen={taskOpen}
+          filesOpen={filesOpen}
           menuOpen={tabsMenuOpen}
           onToggleMenu={() => setTabsMenuOpen((open) => !open)}
           onChat={() => {
             setTaskOpen(false)
+            setFilesOpen(false)
             browserActivate(null)
           }}
           onTask={() => {
             browserActivate(null)
+            setFilesOpen(false)
             setTaskOpen(true)
+          }}
+          onFiles={() => {
+            browserActivate(null)
+            setTaskOpen(false)
+            setFilesOpen(true)
+            setTabsMenuOpen(false)
           }}
           onActivate={(id) => {
             setTaskOpen(false)
+            setFilesOpen(false)
             browserActivate(id)
             setTabsMenuOpen(false)
           }}
@@ -565,9 +582,9 @@ export default function WorkApp(): ReactElement {
         />
       ) : null}
 
-      {taskOpen ? (
+      {taskOpen || filesOpen ? (
         <div
-          className={`work-task-layer${browsing ? ' work-chat-hidden' : ''}`}
+          className={`work-task-layer${browsing || filesOpen ? ' work-chat-hidden' : ''}`}
           style={{ zoom }}
         >
           <TaskPanel
@@ -577,12 +594,29 @@ export default function WorkApp(): ReactElement {
             draft={taskDraft}
             onDraftHandled={() => setTaskDraft(null)}
             immersive={immersive}
+            hidden={filesOpen}
+            newTaskTick={newTaskTick}
+          />
+        </div>
+      ) : null}
+
+      {filesOpen ? (
+        <div
+          className={`work-files-layer${browsing ? ' work-chat-hidden' : ''}`}
+          style={{ zoom }}
+        >
+          <FileBrowser
+            onNewTask={() => {
+              setFilesOpen(false)
+              setTaskOpen(true)
+              setNewTaskTick((value) => value + 1)
+            }}
           />
         </div>
       ) : null}
 
       <div
-        className={`work-chat-layer${browsing || taskOpen ? ' work-chat-hidden' : ''}`}
+        className={`work-chat-layer${browsing || taskOpen || filesOpen ? ' work-chat-hidden' : ''}`}
         style={{ zoom }}
       >
         <div className="task-layout">
@@ -640,7 +674,7 @@ export default function WorkApp(): ReactElement {
       </div>
 
       <MessageContextMenu
-        menu={browsing ? null : contextMenu}
+        menu={browsing || filesOpen ? null : contextMenu}
         message={state.messages.find((item) => item.id === contextMenu?.messageId)}
         onCopy={(message) => {
           void copyMessage(message)

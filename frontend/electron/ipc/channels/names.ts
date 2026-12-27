@@ -406,5 +406,13 @@ export const IPC_AGENT = {
   /** MCP 配置保存（invoke(config) → {ok, config?, error?}；保存后断开旧连接，下次任务按新配置重连） */
   MCP_SET_CONFIG: 'agent:mcp-set-config',
   /** MCP 服务器状态（invoke(connect?) → McpServerStatus[]；connect=true 时主动连接并拉取工具列表） */
-  MCP_GET_STATUS: 'agent:mcp-status'
+  MCP_GET_STATUS: 'agent:mcp-status',
+  /** 工作区目录只读列表（invoke(workspace, rel) → WorkspaceDirResult；文件标签浏览用；2026-12-27） */
+  LIST_DIR: 'agent:list-dir',
+  /** 工作区文件名搜索（invoke(workspace, query) → WorkspaceSearchResult；文件标签「搜索文件…」；2026-12-27） */
+  SEARCH_FILES: 'agent:search-files',
+  /** 工作区文件内容搜索（invoke(workspace, query) → WorkspaceContentResult；搜索模式「内容」；2026-12-27） */
+  SEARCH_CONTENT: 'agent:search-content',
+  /** 工作区按行数筛选（invoke(workspace, operator, value) → WorkspaceLineScanResult；搜索模式「行数」；2026-12-27） */
+  SEARCH_LINES: 'agent:search-lines'
 } as const

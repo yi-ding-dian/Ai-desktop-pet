@@ -1,4 +1,4 @@
-/** 标题栏下的标签行：对话 / 任务 / 网页标签 + 「+N」溢出菜单。 */
+/** 标题栏下的标签行：对话 / 任务 / 文件 / 网页标签 + 「+N」溢出菜单。 */
 import type { ReactElement } from 'react'
 import type { WorkBrowserTab } from '../../../electron/ipc/channels'
 import { hostOf } from './format'
@@ -9,10 +9,13 @@ export interface WindowTabsProps {
   activeId: string | null
   browsing: boolean
   taskOpen: boolean
+  /** 文件标签（工作区只读浏览 + 本任务改动过滤；2026-12-27） */
+  filesOpen: boolean
   menuOpen: boolean
   onToggleMenu: () => void
   onChat: () => void
   onTask: () => void
+  onFiles: () => void
   onActivate: (id: string) => void
   onClose: (id: string) => void
 }
@@ -23,16 +26,18 @@ export default function WindowTabs({
   activeId,
   browsing,
   taskOpen,
+  filesOpen,
   menuOpen,
   onToggleMenu,
   onChat,
   onTask,
+  onFiles,
   onActivate,
   onClose
 }: WindowTabsProps): ReactElement {
   return (
     <div className="work-tabs" role="tablist" aria-label="工作模式标签">
-      <div className={`work-tab${browsing || taskOpen ? '' : ' work-tab-active'}`}>
+      <div className={`work-tab${browsing || taskOpen || filesOpen ? '' : ' work-tab-active'}`}>
         <button type="button" className="work-tab-main" onClick={onChat}>
           <span className="work-tab-title">对话</span>
         </button>
@@ -40,6 +45,11 @@ export default function WindowTabs({
       <div className={`work-tab${taskOpen ? ' work-tab-active' : ''}`}>
         <button type="button" className="work-tab-main" onClick={onTask}>
           <span className="work-tab-title">任务</span>
+        </button>
+      </div>
+      <div className={`work-tab${filesOpen ? ' work-tab-active' : ''}`}>
+        <button type="button" className="work-tab-main" onClick={onFiles}>
+          <span className="work-tab-title">文件</span>
         </button>
       </div>
       {visibleTabs.map((tab) => (

@@ -69,6 +69,10 @@ export type AgentStepDiffLineKind = 'add' | 'del' | 'ctx' | 'meta'
 export interface AgentStepDiffLine {
   kind: AgentStepDiffLineKind
   text: string
+  /** 改动前文件里的行号（1 起；新增行没有；无法定位时为缺省） */
+  oldLine?: number
+  /** 改动后文件里的行号（1 起；删除行没有；无法定位时为缺省） */
+  newLine?: number
 }
 
 /** 文件修改步骤的 diff 摘要（2026-12-25；任务面板展示“改了什么”） */
@@ -79,6 +83,15 @@ export interface AgentStepDiff {
   deleted: number
   /** 因记录行数上限被省略的行数（缺省 = 未截断） */
   omitted?: number
+}
+
+/** 工具调用对工作区文件的影响类型（2026-12-27；文件标签页变更过滤用） */
+export type AgentFileChangeKind = 'created' | 'modified' | 'deleted'
+
+/** 工具调用触及的文件（相对工作区、正斜杠；仅记录工作区内的路径） */
+export interface AgentFileChange {
+  path: string
+  change: AgentFileChangeKind
 }
 
 export interface AgentStep {
@@ -111,6 +124,8 @@ export interface AgentStep {
   detail?: string
   /** 文件修改步骤的 diff 摘要（edit_file / write_file；2026-12-25） */
   diff?: AgentStepDiff
+  /** 本步骤触及的工作区文件与变更类型（edit_file / write_file / delete_path；2026-12-27） */
+  fileChange?: AgentFileChange
   status: AgentStepStatus
   startedAt: number
   endedAt?: number
@@ -305,6 +320,79 @@ export interface AgentWorkspaceCheck {
   path?: string
   error?: string
 }
+
+/** 工作区目录列表的一项（agent:list-dir；只读浏览用，2026-12-27） */
+export interface WorkspaceDirEntry {
+  name: string
+  isDir: boolean
+  /** 字节数（目录为 0；符号链接失效时为 0） */
+  size: number
+  /** 修改时间（毫秒时间戳；链接失效时为 0） */
+  mtime: number
+  isSymlink?: boolean
+  /** 符号链接目标不存在 */
+  linkBroken?: boolean
+}
+
+/** 工作区目录列表结果（相对 workspace realpath） */
+export interface WorkspaceDirListing {
+  /** 解析后的工作区 realpath（后续请求以它为准） */
+  workspace: string
+  /** 相对工作区的目录路径（正斜杠；根目录为 ''） */
+  rel: string
+  entries: WorkspaceDirEntry[]
+  /** 条目数超过上限被截断（只返回前 N 项） */
+  truncated?: boolean
+}
+
+/** agent:list-dir 的结果包装（失败给出可直接展示的原因） */
+export type WorkspaceDirResult =
+  | { ok: true; listing: WorkspaceDirListing }
+  | { ok: false; error: string }
+
+/** 工作区文件名搜索命中项（agent:search-files；2026-12-27；只搜文件不搜目录） */
+export interface WorkspaceSearchItem extends WorkspaceDirEntry {
+  /** 相对工作区路径（正斜杠） */
+  rel: string
+}
+
+/** agent:search-files 的结果包装 */
+export type WorkspaceSearchResult =
+  | { ok: true; items: WorkspaceSearchItem[]; truncated?: boolean }
+  | { ok: false; error: string }
+
+/** 文件内容搜索命中（agent:search-content；2026-12-27） */
+export interface WorkspaceContentHit {
+  /** 相对工作区路径（正斜杠） */
+  path: string
+  /** 命中所在行号（1 起） */
+  line: number
+  /** 命中行内容（截断后；命中点在行尾时从命中点前开窗） */
+  text: string
+}
+
+/** agent:search-content 的结果包装 */
+export type WorkspaceContentResult =
+  | { ok: true; hits: WorkspaceContentHit[]; truncated?: boolean }
+  | { ok: false; error: string }
+
+/** 行数筛选运算符：gte = ≥（无符号默认）、gt = >、lt = < */
+export type LineOperator = 'gte' | 'gt' | 'lt'
+
+/** 行数筛选命中的文件（agent:search-lines） */
+export interface WorkspaceLineMatch {
+  rel: string
+  name: string
+  /** 文件行数 */
+  lines: number
+  size: number
+  mtime: number
+}
+
+/** agent:search-lines 的结果包装 */
+export type WorkspaceLineScanResult =
+  | { ok: true; items: WorkspaceLineMatch[]; scanned: number; truncated?: boolean }
+  | { ok: false; error: string }
 
 /** agent:start 的入参 */
 export interface AgentStartPayload {

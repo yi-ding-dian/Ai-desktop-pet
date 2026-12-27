@@ -1,0 +1,448 @@
+/**
+ * 文件标签的三种视图（2026-12-27）：浏览（网格）/ 列表 / 树。
+ * 只消费 FileItem（file-item.ts）——目录浏览与改动过滤共用同一套渲染。
+ */
+import { useMemo, useState, type ReactElement } from 'react'
+import type { WorkspaceDirEntry } from '../../../electron/ipc/channels'
+import { agentBridge } from '../task/agent-bridge'
+import { errorText } from '../task/error-text'
+import { GridIcon, MiniIcon } from './FileIcons'
+import {
+  fileChangeLabel,
+  fileChangeLetter,
+  formatFileSize,
+  formatMtime,
+  type ChangeTreeNode,
+  type FileChangeEntry,
+  type FileChangeMap
+} from './file-changes'
+import { itemsFromEntries, type FileItem, type ItemTreeNode } from './file-item'
+
+/** 改动角标（A 新增 / M 修改 / D 删除） */
+export function FileBadge({ entry }: { entry: FileChangeEntry }): ReactElement {
+  const letter = fileChangeLetter(entry.change)
+  const label = fileChangeLabel(entry.change)
+  return (
+    <span
+      className={`work-files-badge work-files-badge-${entry.change}`}
+      title={`${label}（本任务 +${entry.added} −${entry.deleted}）`}
+    >
+      {letter}
+    </span>
+  )
+}
+
+export interface FileViewHandlers {
+  selected: string | null
+  onSelect: (item: FileItem) => void
+  onOpenDir: (item: FileItem) => void
+  onOpenFile: (item: FileItem) => void
+}
+
+function metaText(item: FileItem): string {
+  if (item.deleted) return '已删除'
+  if (item.isDir) return item.change ? fileChangeLabel(item.change.change) : ''
+  if (item.linkBroken) return '链接失效'
+  return formatFileSize(item.size)
+}
+
+/** 网格视图（浏览）：图标 + 名称 + 大小/状态；双击文件夹进入、双击文件用系统程序打开 */
+export function FileGrid({
+  items,
+  flat,
+  selected,
+  onSelect,
+  onOpenDir,
+  onOpenFile
+}: FileViewHandlers & { items: FileItem[]; flat?: boolean }): ReactElement {
+  return (
+    <div className="work-files-grid pui-scroll">
+      {items.map((item) => {
+        const meta = metaText(item)
+        return (
+          <div
+            key={item.rel}
+            className={`work-files-grid-item${selected === item.rel ? ' selected' : ''}${
+              item.deleted ? ' deleted' : ''
+            }${item.linkBroken ? ' broken' : ''}`}
+            title={item.rel}
+            onClick={() => {
+              if (item.isDir) {
+                if (item.change) onSelect(item)
+              } else {
+                onSelect(item)
+              }
+            }}
+            onDoubleClick={() => {
+              if (item.deleted || item.linkBroken) return
+              if (item.isDir) onOpenDir(item)
+              else onOpenFile(item)
+            }}
+          >
+            <span className="work-files-grid-icon">
+              <GridIcon isDir={item.isDir} name={item.name} size={40} />
+              {item.change ? <FileBadge entry={item.change} /> : null}
+            </span>
+            <span className={`work-files-grid-name${item.isDir ? ' dir' : ''}`}>{item.name}</span>
+            {flat && item.dir ? (
+              <span className="work-files-grid-sub" title={item.dir}>
+                {item.dir}
+              </span>
+            ) : null}
+            {meta ? <span className="work-files-grid-meta">{meta}</span> : null}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** 列表视图：图标 + 名称（+ 所在目录）+ 角标 + 大小 + 修改时间 */
+export function FileList({
+  items,
+  flat,
+  selected,
+  onSelect,
+  onOpenDir,
+  onOpenFile
+}: FileViewHandlers & { items: FileItem[]; flat?: boolean }): ReactElement {
+  return (
+    <div className="work-files-list pui-scroll" role="list">
+      <div className="work-files-row work-files-row-head" aria-hidden="true">
+        <span className="work-files-row-icon" />
+        <span className="work-files-row-name">名称</span>
+        <span className="work-files-row-badge" />
+        <span className="work-files-row-size">大小</span>
+        <span className="work-files-row-mtime">修改时间</span>
+      </div>
+      {items.map((item) => (
+        <div
+          key={item.rel}
+          role="listitem"
+          className={`work-files-row${selected === item.rel ? ' selected' : ''}${
+            item.deleted ? ' deleted' : ''
+          }${item.isDir ? ' dir' : ''}`}
+          title={item.rel}
+          onClick={() => {
+            if (item.isDir) {
+              if (item.change) onSelect(item)
+            } else {
+              onSelect(item)
+            }
+          }}
+          onDoubleClick={() => {
+            if (item.deleted || item.linkBroken) return
+            if (item.isDir) onOpenDir(item)
+            else onOpenFile(item)
+          }}
+        >
+          <span className="work-files-row-icon">
+            <MiniIcon isDir={item.isDir} name={item.name} size={16} />
+          </span>
+          <span className="work-files-row-name">
+            <span className="work-files-row-title">{item.name}</span>
+            {flat && item.dir ? <span className="work-files-row-dir">{item.dir}</span> : null}
+          </span>
+          <span className="work-files-row-badge">
+            {item.change ? <FileBadge entry={item.change} /> : null}
+          </span>
+          <span className="work-files-row-size">{item.isDir || item.deleted ? '—' : formatFileSize(item.size)}</span>
+          <span className="work-files-row-mtime">{item.deleted ? '—' : formatMtime(item.mtime)}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** 树视图 · 目录浏览：展开目录时懒加载下一层（不一次性递归整个工作区） */
+function DirTreeNode({
+  item,
+  depth,
+  workspace,
+  changes,
+  showHidden,
+  handlers
+}: {
+  item: FileItem
+  depth: number
+  workspace: string
+  changes: FileChangeMap
+  showHidden: boolean
+  handlers: FileViewHandlers
+}): ReactElement {
+  const [expanded, setExpanded] = useState(false)
+  const [rawEntries, setRawEntries] = useState<WorkspaceDirEntry[] | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const children = useMemo(() => {
+    if (!rawEntries) return null
+    const visible = showHidden ? rawEntries : rawEntries.filter((entry) => !entry.name.startsWith('.'))
+    return itemsFromEntries(visible, item.rel, changes)
+  }, [rawEntries, item.rel, changes, showHidden])
+
+  const toggle = (): void => {
+    if (!item.isDir) return
+    const next = !expanded
+    setExpanded(next)
+    if (!next || rawEntries !== null || loading) return
+    const api = agentBridge()
+    if (!api?.listDir) {
+      setError('文件浏览不可用：请重启应用')
+      return
+    }
+    setLoading(true)
+    setError(null)
+    api
+      .listDir(workspace, item.rel)
+      .then((result) => {
+        if (result.ok) setRawEntries(result.listing.entries)
+        else setError(result.error)
+      })
+      .catch((err) => setError(errorText(err)))
+      .finally(() => setLoading(false))
+  }
+
+  const meta = metaText(item)
+  return (
+    <>
+      <div
+        className={`work-files-tree-row${item.isDir ? ' dir' : ''}${
+          handlers.selected === item.rel ? ' selected' : ''
+        }${item.deleted ? ' deleted' : ''}`}
+        style={{ paddingLeft: 8 + depth * 14 }}
+        title={item.rel}
+        onClick={() => (item.isDir ? toggle() : handlers.onSelect(item))}
+        onDoubleClick={() => {
+          if (item.deleted || item.linkBroken || item.isDir) return
+          handlers.onOpenFile(item)
+        }}
+      >
+        <span className="work-files-tree-caret" aria-hidden="true">
+          {item.isDir ? (expanded ? '▾' : '▸') : ''}
+        </span>
+        <span className="work-files-tree-icon">
+          <MiniIcon isDir={item.isDir} name={item.name} size={15} />
+        </span>
+        <span className="work-files-tree-name">{item.name}</span>
+        {item.change ? <FileBadge entry={item.change} /> : null}
+        {meta ? <span className="work-files-tree-meta">{meta}</span> : null}
+      </div>
+      {item.isDir && expanded ? (
+        loading ? (
+          <div className="work-files-tree-hint" style={{ paddingLeft: 8 + (depth + 1) * 14 }}>
+            加载中…
+          </div>
+        ) : error ? (
+          <div className="work-files-tree-hint error" style={{ paddingLeft: 8 + (depth + 1) * 14 }}>
+            {error}
+          </div>
+        ) : children && children.length > 0 ? (
+          children.map((child) => (
+            <DirTreeNode
+              key={child.rel}
+              item={child}
+              depth={depth + 1}
+              workspace={workspace}
+              changes={changes}
+              showHidden={showHidden}
+              handlers={handlers}
+            />
+          ))
+        ) : (
+          <div className="work-files-tree-hint" style={{ paddingLeft: 8 + (depth + 1) * 14 }}>
+            （空文件夹）
+          </div>
+        )
+      ) : null}
+    </>
+  )
+}
+
+/** 树视图（目录浏览入口）；refreshKey 变化时整棵树重挂载以重新取数据 */
+export function DirTree({
+  items,
+  workspace,
+  changes,
+  showHidden = false,
+  handlers
+}: {
+  items: FileItem[]
+  workspace: string
+  changes: FileChangeMap
+  showHidden?: boolean
+  handlers: FileViewHandlers
+}): ReactElement {
+  return (
+    <div className="work-files-tree pui-scroll" role="tree">
+      {items.map((item) => (
+        <DirTreeNode
+          key={item.rel}
+          item={item}
+          depth={0}
+          workspace={workspace}
+          changes={changes}
+          showHidden={showHidden}
+          handlers={handlers}
+        />
+      ))}
+    </div>
+  )
+}
+
+/** 树视图（搜索结果）：按目录把命中的文件分组展示（目录默认展开，可折叠） */
+export function ItemTree({
+  nodes,
+  selected,
+  onSelectFile,
+  onOpenFile
+}: {
+  nodes: ItemTreeNode[]
+  selected: string | null
+  onSelectFile: (item: FileItem) => void
+  onOpenFile: (item: FileItem) => void
+}): ReactElement {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const renderNodes = (list: ItemTreeNode[], depth: number): ReactElement[] =>
+    list.map((node) => {
+      if (node.dir) {
+        const closed = collapsed.has(node.path)
+        return (
+          <div key={`d:${node.path}`}>
+            <div
+              className="work-files-tree-row dir"
+              style={{ paddingLeft: 8 + depth * 14 }}
+              title={node.path}
+              onClick={() =>
+                setCollapsed((current) => {
+                  const next = new Set(current)
+                  if (next.has(node.path)) next.delete(node.path)
+                  else next.add(node.path)
+                  return next
+                })
+              }
+            >
+              <span className="work-files-tree-caret" aria-hidden="true">
+                {closed ? '▸' : '▾'}
+              </span>
+              <span className="work-files-tree-icon">
+                <MiniIcon isDir name={node.name} size={15} />
+              </span>
+              <span className="work-files-tree-name">{node.name}</span>
+            </div>
+            {closed ? null : renderNodes(node.children ?? [], depth + 1)}
+          </div>
+        )
+      }
+      const item = node.item as FileItem
+      return (
+        <div
+          key={`f:${node.path}`}
+          className={`work-files-tree-row${selected === node.path ? ' selected' : ''}${
+            item.linkBroken ? ' deleted' : ''
+          }`}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          title={node.path}
+          onClick={() => onSelectFile(item)}
+          onDoubleClick={() => {
+            if (!item.linkBroken) onOpenFile(item)
+          }}
+        >
+          <span className="work-files-tree-caret" aria-hidden="true" />
+          <span className="work-files-tree-icon">
+            <MiniIcon isDir={false} name={node.name} size={15} />
+          </span>
+          <span className="work-files-tree-name">{node.name}</span>
+          {item.change ? <FileBadge entry={item.change} /> : null}
+          <span className="work-files-tree-meta">
+            {item.linkBroken ? '链接失效' : formatFileSize(item.size)}
+          </span>
+        </div>
+      )
+    })
+  return (
+    <div className="work-files-tree pui-scroll" role="tree">
+      {renderNodes(nodes, 0)}
+    </div>
+  )
+}
+
+/** 树视图（改动过滤）：按目录把命中的改动文件分组展示（目录默认展开，可折叠） */
+export function ChangeTree({
+  nodes,
+  selected,
+  onSelectFile,
+  onOpenFile
+}: {
+  nodes: ChangeTreeNode[]
+  selected: string | null
+  onSelectFile: (path: string) => void
+  onOpenFile: (path: string) => void
+}): ReactElement {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const renderNodes = (list: ChangeTreeNode[], depth: number): ReactElement[] =>
+    list.map((node) => {
+      if (node.dir) {
+        const closed = collapsed.has(node.path)
+        return (
+          <div key={`d:${node.path}`}>
+            <div
+              className="work-files-tree-row dir"
+              style={{ paddingLeft: 8 + depth * 14 }}
+              title={node.path}
+              onClick={() =>
+                setCollapsed((current) => {
+                  const next = new Set(current)
+                  if (next.has(node.path)) next.delete(node.path)
+                  else next.add(node.path)
+                  return next
+                })
+              }
+            >
+              <span className="work-files-tree-caret" aria-hidden="true">
+                {closed ? '▸' : '▾'}
+              </span>
+              <span className="work-files-tree-icon">
+                <MiniIcon isDir name={node.name} size={15} />
+              </span>
+              <span className="work-files-tree-name">{node.name}</span>
+            </div>
+            {closed ? null : renderNodes(node.children ?? [], depth + 1)}
+          </div>
+        )
+      }
+      const entry = node.entry
+      const deleted = entry?.change === 'deleted'
+      return (
+        <div
+          key={`f:${node.path}`}
+          className={`work-files-tree-row${selected === node.path ? ' selected' : ''}${
+            deleted ? ' deleted' : ''
+          }`}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          title={node.path}
+          onClick={() => onSelectFile(node.path)}
+          onDoubleClick={() => {
+            if (!deleted) onOpenFile(node.path)
+          }}
+        >
+          <span className="work-files-tree-caret" aria-hidden="true" />
+          <span className="work-files-tree-icon">
+            <MiniIcon isDir={false} name={node.name} size={15} />
+          </span>
+          <span className="work-files-tree-name">{node.name}</span>
+          {entry ? <FileBadge entry={entry} /> : null}
+          {entry && entry.added + entry.deleted > 0 ? (
+            <span className="work-files-tree-meta">
+              <span className="work-files-stat-add">+{entry.added}</span>{' '}
+              <span className="work-files-stat-del">−{entry.deleted}</span>
+            </span>
+          ) : null}
+        </div>
+      )
+    })
+  return (
+    <div className="work-files-tree pui-scroll" role="tree">
+      {renderNodes(nodes, 0)}
+    </div>
+  )
+}

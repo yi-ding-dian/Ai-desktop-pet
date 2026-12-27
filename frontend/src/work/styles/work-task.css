@@ -21,6 +21,12 @@
   min-height: 0;
 }
 
+/* 被其它标签（网页 / 文件）盖住时隐藏。必须用复合选择器：本文件的 .work-task-layer
+ * 在 work-shell.css 的 .work-chat-hidden 之后加载，同优先级会把 display:none 覆盖掉（2026-12-27） */
+.work-task-layer.work-chat-hidden {
+  display: none;
+}
+
 .task-panel {
   flex: 1 1 auto;
   min-height: 0;

@@ -15,7 +15,12 @@ import type {
   AgentTraceRecord,
   AgentWorkspaceCheck,
   McpConfig,
-  McpServerStatus
+  McpServerStatus,
+  LineOperator,
+  WorkspaceContentResult,
+  WorkspaceDirResult,
+  WorkspaceLineScanResult,
+  WorkspaceSearchResult
 } from './agent'
 import type {
   BallAnimationCommand,
@@ -429,6 +434,18 @@ export interface PetBridgeApi {
     setMcpConfig(config: McpConfig): Promise<{ ok: boolean; config?: McpConfig; error?: string }>
     /** 查询 MCP 服务器状态；connect=true 时主动连接并拉取工具列表（可按 serverId 只连某台，用于设置页展开配置） */
     getMcpStatus(connect?: boolean, serverId?: string): Promise<McpServerStatus[]>
+    /** 工作区目录只读列表（文件标签浏览用；rel 为相对工作区的路径，根目录传 ''） */
+    listDir(workspace: string, rel?: string): Promise<WorkspaceDirResult>
+    /** 工作区文件名搜索（只搜文件不搜目录；跳过依赖/隐藏目录；最多 200 条） */
+    searchFiles(workspace: string, query: string): Promise<WorkspaceSearchResult>
+    /** 工作区文件内容搜索（跳过二进制/超大/隐藏/依赖目录；每文件最多 5 条、全局最多 200 条） */
+    searchContent(workspace: string, query: string): Promise<WorkspaceContentResult>
+    /** 工作区按行数筛选（operator：gte=≥ / gt=> / lt=<；value 正整数；最多 200 个文件） */
+    searchLines(
+      workspace: string,
+      operator: LineOperator,
+      value: number
+    ): Promise<WorkspaceLineScanResult>
   }
   work: {
     /** 打开工作窗（单例；已存在则 show + focus） */

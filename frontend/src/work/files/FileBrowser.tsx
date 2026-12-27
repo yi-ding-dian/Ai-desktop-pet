@@ -1,0 +1,993 @@
+/**
+ * 工作窗「文件」标签（2026-12-27）：左侧会话区 + 右侧工作区只读文件浏览（列表 / 树 / 浏览网格）。
+ *
+ *  - 顶部工具条（2026-12-27 改版，对齐 svn-git 布局）：变更筛选组（修改/新增/删除/全部）+ 视图切换组
+ *    + 右侧「搜索文件…」输入框、刷新、打开文件夹；下方一行下划线路径链接；
+ *  - 文件搜索：主进程按文件名递归搜索工作区（只搜文件、跳过隐藏/依赖目录，最多 200 条）；
+ *  - 改动过滤：按本任务工具改动（edit_file / write_file / delete_path）汇总 A/M/D 角标；
+ *  - 点选文件 → 底部展开改动详情（顶部可上下拖动调高，高度记 localStorage，双击恢复默认）；
+ *  - 左侧会话区复用 TaskSidebar：点会话切到对应任务 → 文件视图跟到该任务的工作区文件夹。
+ */
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement
+} from 'react'
+import type {
+  WorkspaceContentHit,
+  WorkspaceLineMatch,
+  WorkspaceSearchItem
+} from '../../../electron/ipc/channels'
+import {
+  IconClean,
+  IconDiff,
+  IconEye,
+  IconEyeClosed,
+  IconFolder,
+  IconGrid,
+  IconHome,
+  IconList,
+  IconPlus,
+  IconRefresh,
+  IconSearch,
+  IconTree
+} from '../../shared/icons'
+import { getPetBridge } from '../../shared/pet-bridge'
+import { agentBridge } from '../task/agent-bridge'
+import { errorText } from '../task/error-text'
+import TaskSidebar from '../task/list/TaskSidebar'
+import FileDetail from './FileDetail'
+import {
+  ChangeTree,
+  DirTree,
+  FileGrid,
+  FileList,
+  ItemTree,
+  type FileViewHandlers
+} from './FileViews'
+import { ContentHitsView, LineResultsView } from './SearchViews'
+import {
+  buildChangeTree,
+  fileChangeCounts,
+  listChangedFiles,
+  toAbsPath,
+  type FileChangeStatus
+} from './file-changes'
+import {
+  buildCrumbs,
+  buildItemTree,
+  itemsFromChanges,
+  itemsFromEntries,
+  itemsFromSearch,
+  type FileItem
+} from './file-item'
+import {
+  LINE_INPUT_HINT,
+  SEARCH_MODES,
+  lineConditionText,
+  parseLineCondition,
+  sanitizeLineQuery,
+  searchModeLabel,
+  searchModePlaceholder,
+  type FileSearchMode
+} from './search-utils'
+import { useWorkspaceFiles } from './useWorkspaceFiles'
+import '../styles/work-files.css'
+
+type ViewMode = 'list' | 'tree' | 'grid'
+
+const VIEW_KEY = 'pet.work.files.view'
+const DETAIL_HEIGHT_KEY = 'pet.work.files.detailHeight'
+const SEARCH_MODE_KEY = 'pet.work.files.searchMode'
+const SHOW_HIDDEN_KEY = 'pet.work.files.showHidden'
+/** 改动详情框最小高度（px） */
+const DETAIL_MIN_HEIGHT = 110
+/** 改动详情框最多占文件区的比例 */
+const DETAIL_MAX_RATIO = 0.75
+/** 搜索输入防抖（ms） */
+const SEARCH_DEBOUNCE_MS = 220
+/** 行数扫描防抖（ms，扫描比文件名搜索重一些） */
+const LINE_DEBOUNCE_MS = 350
+
+function loadSearchMode(): FileSearchMode {
+  try {
+    const saved = localStorage.getItem(SEARCH_MODE_KEY)
+    if (saved === 'file' || saved === 'content' || saved === 'line') return saved
+  } catch {
+    /* 忽略存储异常 */
+  }
+  return 'file'
+}
+
+function loadShowHidden(): boolean {
+  try {
+    return localStorage.getItem(SHOW_HIDDEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const FILTER_DEFS: { key: 'modified' | 'created' | 'deleted' | 'all'; label: string }[] = [
+  { key: 'modified', label: '修改' },
+  { key: 'created', label: '新增' },
+  { key: 'deleted', label: '删除' },
+  { key: 'all', label: '全部' }
+]
+
+const VIEW_DEFS: { key: ViewMode; label: string }[] = [
+  { key: 'list', label: '列表' },
+  { key: 'tree', label: '树' },
+  { key: 'grid', label: '浏览' }
+]
+
+function loadView(): ViewMode {
+  try {
+    const saved = localStorage.getItem(VIEW_KEY)
+    if (saved === 'list' || saved === 'tree' || saved === 'grid') return saved
+  } catch {
+    /* 忽略存储异常 */
+  }
+  return 'grid'
+}
+
+function loadDetailHeight(): number | null {
+  try {
+    const raw = Number(localStorage.getItem(DETAIL_HEIGHT_KEY))
+    if (Number.isFinite(raw) && raw >= DETAIL_MIN_HEIGHT && raw <= 1600) return Math.round(raw)
+  } catch {
+    /* 忽略存储异常 */
+  }
+  return null
+}
+
+function saveDetailHeight(value: number | null): void {
+  try {
+    if (value === null) localStorage.removeItem(DETAIL_HEIGHT_KEY)
+    else localStorage.setItem(DETAIL_HEIGHT_KEY, String(value))
+  } catch {
+    /* 忽略存储异常 */
+  }
+}
+
+export default function FileBrowser({
+  onNewTask
+}: {
+  /** 左栏点「新任务」：切回任务标签的新任务草稿页 */
+  onNewTask?: () => void
+} = {}): ReactElement {
+  const {
+    activeTaskId,
+    taskActive,
+    workspace,
+    workspaceLoading,
+    workspaceError,
+    rel,
+    setRel,
+    entries,
+    listingLoading,
+    listingError,
+    truncated,
+    refresh,
+    changes
+  } = useWorkspaceFiles()
+
+  const [view, setView] = useState<ViewMode>(loadView)
+  const [filters, setFilters] = useState<Set<FileChangeStatus>>(() => new Set())
+  const [selected, setSelected] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  /** 树视图重挂载用（刷新时让已展开的目录重新取数据） */
+  const [treeKey, setTreeKey] = useState(0)
+
+  // ---- 隐藏文件开关（2026-12-27，对齐 svn-git：默认隐藏 . 开头的条目） ----
+  const [showHidden, setShowHidden] = useState<boolean>(loadShowHidden)
+  const toggleShowHidden = useCallback((): void => {
+    setShowHidden((previous) => {
+      const next = !previous
+      try {
+        localStorage.setItem(SHOW_HIDDEN_KEY, next ? '1' : '0')
+      } catch {
+        /* 忽略存储异常 */
+      }
+      return next
+    })
+  }, [])
+
+  // ---- 搜索（2026-12-27）：文件 / 内容 / 行数 三种模式 ----
+  const [searchMode, setSearchMode] = useState<FileSearchMode>(loadSearchMode)
+  const [modeMenuOpen, setModeMenuOpen] = useState(false)
+  const modeWrapRef = useRef<HTMLDivElement | null>(null)
+  /** 文件名 / 内容模式共用的关键词输入 */
+  const [query, setQuery] = useState('')
+  const trimmedQuery = query.trim()
+  /** 行数模式单独存阈值输入（清洗后只含开头的 >/< 和数字） */
+  const [lineQuery, setLineQuery] = useState('')
+  const lineCondition = useMemo(() => parseLineCondition(lineQuery), [lineQuery])
+  const [search, setSearch] = useState<{ items: WorkspaceSearchItem[]; truncated: boolean } | null>(
+    null
+  )
+  const [contentSearch, setContentSearch] = useState<{
+    hits: WorkspaceContentHit[]
+    truncated: boolean
+  } | null>(null)
+  const [lineSearch, setLineSearch] = useState<{
+    items: WorkspaceLineMatch[]
+    scanned: number
+    truncated: boolean
+  } | null>(null)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const searchSeqRef = useRef(0)
+
+  // ---- 改动详情框拖动高度（2026-12-27） ----
+  const filesRef = useRef<HTMLDivElement | null>(null)
+  const detailRef = useRef<HTMLDivElement | null>(null)
+  const [detailHeight, setDetailHeight] = useState<number | null>(loadDetailHeight)
+  const [detailResizing, setDetailResizing] = useState(false)
+  const detailDragRef = useRef<{
+    pointerId: number
+    startY: number
+    startH: number
+    scale: number
+    latest: number
+  } | null>(null)
+  const detailRafRef = useRef(0)
+
+  // 工作区/会话切换（换任务 / 默认工作区变化）：回到干净状态
+  useEffect(() => {
+    searchSeqRef.current += 1
+    setSelected(null)
+    setFilters(new Set())
+    setNotice(null)
+    setQuery('')
+    setLineQuery('')
+    setSearch(null)
+    setContentSearch(null)
+    setLineSearch(null)
+    setSearchError(null)
+    setSearchLoading(false)
+    setModeMenuOpen(false)
+  }, [workspace, activeTaskId])
+
+  const chooseView = useCallback((next: ViewMode): void => {
+    setView(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      /* 忽略存储异常 */
+    }
+  }, [])
+
+  const onRefresh = useCallback((): void => {
+    setNotice(null)
+    refresh()
+    setTreeKey((value) => value + 1)
+  }, [refresh])
+
+  const openPath = useCallback(async (target: string): Promise<void> => {
+    try {
+      const result = await getPetBridge().system.openPath(target)
+      if (!result.ok) setNotice(result.message || '打不开这个文件')
+    } catch {
+      setNotice('打不开这个文件')
+    }
+  }, [])
+
+  const openFile = useCallback(
+    (path: string): void => {
+      if (!workspace) return
+      setNotice(null)
+      void openPath(toAbsPath(workspace, path))
+    },
+    [openPath, workspace]
+  )
+
+  /** 左栏点会话：切换当前任务（主进程会推送新状态 → 本视图跟着切到该任务的工作区文件夹） */
+  const selectTask = useCallback(async (id: string): Promise<void> => {
+    const api = agentBridge()
+    if (!api?.select) return
+    try {
+      const result = await api.select(id)
+      if (!result.ok) setNotice(result.error ?? '切换任务失败')
+    } catch {
+      setNotice('切换任务失败')
+    }
+  }, [])
+
+  /** 切换搜索模式（文件 / 内容 / 行数）：清空输入与旧模式结果，避免串味 */
+  const chooseSearchMode = useCallback(
+    (next: FileSearchMode): void => {
+      setModeMenuOpen(false)
+      if (next === searchMode) return
+      searchSeqRef.current += 1
+      setSearchMode(next)
+      try {
+        localStorage.setItem(SEARCH_MODE_KEY, next)
+      } catch {
+        /* 忽略存储异常 */
+      }
+      setQuery('')
+      setLineQuery('')
+      setSearch(null)
+      setContentSearch(null)
+      setLineSearch(null)
+      setSearchError(null)
+      setSearchLoading(false)
+    },
+    [searchMode]
+  )
+
+  // 搜索模式菜单：点外面 / Esc 关闭
+  useEffect(() => {
+    if (!modeMenuOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (modeWrapRef.current && !modeWrapRef.current.contains(event.target as Node)) {
+        setModeMenuOpen(false)
+      }
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setModeMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [modeMenuOpen])
+
+  // 搜索（文件 / 内容）：输入防抖 + 请求序号防串结果
+  useEffect(() => {
+    if (searchMode === 'line') return
+    if (!trimmedQuery || !workspace) {
+      searchSeqRef.current += 1
+      setSearch(null)
+      setContentSearch(null)
+      setSearchLoading(false)
+      setSearchError(null)
+      return
+    }
+    const api = agentBridge()
+    if (!api?.searchFiles || !api?.searchContent) {
+      setSearchError('文件搜索不可用：请重启应用')
+      return
+    }
+    const seq = ++searchSeqRef.current
+    setSearchLoading(true)
+    setSearchError(null)
+    const timer = window.setTimeout(() => {
+      if (searchMode === 'file') {
+        api
+          .searchFiles(workspace, trimmedQuery)
+          .then((result) => {
+            if (seq !== searchSeqRef.current) return
+            if (result.ok) setSearch({ items: result.items, truncated: Boolean(result.truncated) })
+            else {
+              setSearch(null)
+              setSearchError(result.error)
+            }
+          })
+          .catch((err) => {
+            if (seq !== searchSeqRef.current) return
+            setSearch(null)
+            setSearchError(errorText(err))
+          })
+          .finally(() => {
+            if (seq === searchSeqRef.current) setSearchLoading(false)
+          })
+      } else {
+        api
+          .searchContent(workspace, trimmedQuery)
+          .then((result) => {
+            if (seq !== searchSeqRef.current) return
+            if (result.ok) {
+              setContentSearch({ hits: result.hits, truncated: Boolean(result.truncated) })
+            } else {
+              setContentSearch(null)
+              setSearchError(result.error)
+            }
+          })
+          .catch((err) => {
+            if (seq !== searchSeqRef.current) return
+            setContentSearch(null)
+            setSearchError(errorText(err))
+          })
+          .finally(() => {
+            if (seq === searchSeqRef.current) setSearchLoading(false)
+          })
+      }
+    }, SEARCH_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [searchMode, trimmedQuery, workspace])
+
+  // 搜索（行数）：合法的行数条件防抖后扫描
+  useEffect(() => {
+    if (searchMode !== 'line') return
+    const condition = parseLineCondition(lineQuery)
+    if (!workspace || !condition) {
+      searchSeqRef.current += 1
+      setLineSearch(null)
+      setSearchLoading(false)
+      setSearchError(null)
+      return
+    }
+    const api = agentBridge()
+    if (!api?.searchLines) {
+      setSearchError('文件搜索不可用：请重启应用')
+      return
+    }
+    const seq = ++searchSeqRef.current
+    setSearchLoading(true)
+    setSearchError(null)
+    const timer = window.setTimeout(() => {
+      api
+        .searchLines(workspace, condition.operator, condition.value)
+        .then((result) => {
+          if (seq !== searchSeqRef.current) return
+          if (result.ok) {
+            setLineSearch({
+              items: result.items,
+              scanned: result.scanned,
+              truncated: Boolean(result.truncated)
+            })
+          } else {
+            setLineSearch(null)
+            setSearchError(result.error)
+          }
+        })
+        .catch((err) => {
+          if (seq !== searchSeqRef.current) return
+          setLineSearch(null)
+          setSearchError(errorText(err))
+        })
+        .finally(() => {
+          if (seq === searchSeqRef.current) setSearchLoading(false)
+        })
+    }, LINE_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [searchMode, lineQuery, workspace])
+
+  // 详情框拖动清理
+  useEffect(() => {
+    return () => {
+      if (detailRafRef.current) window.cancelAnimationFrame(detailRafRef.current)
+      document.body.classList.remove('work-files-resizing')
+    }
+  }, [])
+
+  const clampDetailHeight = useCallback((height: number): number => {
+    const host = filesRef.current
+    const max = host
+      ? Math.max(DETAIL_MIN_HEIGHT, Math.round(host.clientHeight * DETAIL_MAX_RATIO))
+      : 900
+    return Math.min(max, Math.max(DETAIL_MIN_HEIGHT, Math.round(height)))
+  }, [])
+
+  // 窗口缩放后把记住的高度夹回可用范围
+  useEffect(() => {
+    if (detailHeight === null) return
+    const onResize = (): void =>
+      setDetailHeight((prev) => (prev === null ? prev : clampDetailHeight(prev)))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [detailHeight, clampDetailHeight])
+
+  const startDetailDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return
+    const el = detailRef.current
+    if (!el) return
+    event.preventDefault()
+    const rect = el.getBoundingClientRect()
+    const scale = el.offsetHeight > 0 ? rect.height / el.offsetHeight : 1
+    const startH = el.offsetHeight
+    detailDragRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startH,
+      scale,
+      latest: startH
+    }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      /* 指针捕获不可用：仍按普通事件处理 */
+    }
+    setDetailResizing(true)
+    document.body.classList.add('work-files-resizing')
+  }
+
+  const moveDetailDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const drag = detailDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    // 往上拖变高（startY - clientY 为正）
+    const next = clampDetailHeight(drag.startH + (drag.startY - event.clientY) / drag.scale)
+    drag.latest = next
+    if (detailRafRef.current) return
+    detailRafRef.current = window.requestAnimationFrame(() => {
+      detailRafRef.current = 0
+      const el = detailRef.current
+      const latest = detailDragRef.current?.latest
+      if (el && latest !== undefined) {
+        el.style.maxHeight = 'none'
+        el.style.height = `${latest}px`
+      }
+    })
+  }
+
+  const endDetailDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const drag = detailDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    detailDragRef.current = null
+    if (detailRafRef.current) {
+      window.cancelAnimationFrame(detailRafRef.current)
+      detailRafRef.current = 0
+    }
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* ignore */
+    }
+    const final = clampDetailHeight(drag.latest)
+    const el = detailRef.current
+    if (el) {
+      el.style.maxHeight = 'none'
+      el.style.height = `${final}px`
+    }
+    setDetailHeight(final)
+    saveDetailHeight(final)
+    setDetailResizing(false)
+    document.body.classList.remove('work-files-resizing')
+  }
+
+  const resetDetailHeight = (): void => {
+    setDetailHeight(null)
+    saveDetailHeight(null)
+  }
+
+  const counts = useMemo(() => fileChangeCounts(changes), [changes])
+  const filtering = filters.size > 0
+  const lineActive = searchMode === 'line'
+  const searching = !lineActive && trimmedQuery.length > 0
+  const matched = useMemo(() => listChangedFiles(changes, filters), [changes, filters])
+  const flatItems = useMemo(() => itemsFromChanges(matched), [matched])
+  const dirItems = useMemo(() => {
+    // 隐藏文件开关关闭（默认）：不显示 . 开头的文件和目录（对齐 svn-git）
+    const visible = showHidden ? entries : entries.filter((entry) => !entry.name.startsWith('.'))
+    return itemsFromEntries(visible, rel, changes)
+  }, [entries, rel, changes, showHidden])
+  const changeTree = useMemo(() => buildChangeTree(matched), [matched])
+  const searchItems = useMemo(
+    () => itemsFromSearch(search?.items ?? [], changes),
+    [search, changes]
+  )
+  const searchTree = useMemo(() => buildItemTree(searchItems), [searchItems])
+  const crumbs = useMemo(() => buildCrumbs(workspace, rel), [workspace, rel])
+
+  const toggleChip = useCallback((key: string): void => {
+    if (key === 'all') {
+      setFilters(new Set())
+      return
+    }
+    setFilters((previous) => {
+      const next = new Set(previous)
+      const kind = key as FileChangeStatus
+      if (next.has(kind)) next.delete(kind)
+      else next.add(kind)
+      return next
+    })
+  }, [])
+
+  const handlers: FileViewHandlers = {
+    selected,
+    onSelect: (item: FileItem) => setSelected(item.rel),
+    onOpenDir: (item: FileItem) => {
+      setSelected(null)
+      setNotice(null)
+      setRel(item.rel)
+    },
+    onOpenFile: (item: FileItem) => openFile(item.rel)
+  }
+
+  let body: ReactElement
+  if (workspaceLoading) {
+    body = <div className="work-files-state">正在解析工作区…</div>
+  } else if (workspaceError) {
+    body = <div className="work-files-state error">{workspaceError}</div>
+  } else if (!workspace) {
+    body = <div className="work-files-state">还没有可浏览的工作区。</div>
+  } else if (lineActive && lineQuery.trim().length > 0) {
+    // 行数模式：输入了阈值才接管主列表区；空输入时照常浏览当前目录（2026-12-27）
+    if (!lineCondition) {
+      body = <div className="work-files-state">{LINE_INPUT_HINT}</div>
+    } else if (searchError) {
+      body = <div className="work-files-state error">{searchError}</div>
+    } else if (searchLoading && !lineSearch) {
+      body = <div className="work-files-state">正在按行数扫描…</div>
+    } else if (!lineSearch || lineSearch.items.length === 0) {
+      body = (
+        <div className="work-files-state">
+          {searchLoading ? '正在按行数扫描…' : '没有符合条件的文件。'}
+        </div>
+      )
+    } else {
+      body = (
+        <LineResultsView
+          items={lineSearch.items}
+          selected={selected}
+          changes={changes}
+          onSelect={setSelected}
+          onOpen={openFile}
+        />
+      )
+    }
+  } else if (searching) {
+    const current = searchMode === 'file' ? search : contentSearch
+    if (searchError) {
+      body = <div className="work-files-state error">{searchError}</div>
+    } else if (searchLoading && !current) {
+      body = <div className="work-files-state">正在搜索…</div>
+    } else if (searchMode === 'file') {
+      if (!search || search.items.length === 0) {
+        body = (
+          <div className="work-files-state">
+            {searchLoading ? '正在搜索…' : `没有找到匹配「${trimmedQuery}」的文件。`}
+          </div>
+        )
+      } else if (view === 'grid') {
+        body = <FileGrid items={searchItems} flat {...handlers} />
+      } else if (view === 'list') {
+        body = <FileList items={searchItems} flat {...handlers} />
+      } else {
+        body = (
+          <ItemTree
+            nodes={searchTree}
+            selected={selected}
+            onSelectFile={(item) => setSelected(item.rel)}
+            onOpenFile={(item) => openFile(item.rel)}
+          />
+        )
+      }
+    } else if (!contentSearch || contentSearch.hits.length === 0) {
+      body = (
+        <div className="work-files-state">
+          {searchLoading ? '正在搜索…' : `没有找到包含「${trimmedQuery}」的内容。`}
+        </div>
+      )
+    } else {
+      body = (
+        <ContentHitsView
+          hits={contentSearch.hits}
+          query={trimmedQuery}
+          selected={selected}
+          changes={changes}
+          onSelect={setSelected}
+          onOpen={openFile}
+        />
+      )
+    }
+  } else if (filtering) {
+    if (matched.length === 0) {
+      body = <div className="work-files-state">没有符合筛选条件的改动文件。</div>
+    } else if (view === 'grid') {
+      body = <FileGrid items={flatItems} flat {...handlers} />
+    } else if (view === 'list') {
+      body = <FileList items={flatItems} flat {...handlers} />
+    } else {
+      body = (
+        <ChangeTree
+          nodes={changeTree}
+          selected={selected}
+          onSelectFile={setSelected}
+          onOpenFile={openFile}
+        />
+      )
+    }
+  } else if (listingLoading && entries.length === 0) {
+    body = <div className="work-files-state">正在读取目录…</div>
+  } else if (listingError) {
+    body = (
+      <div className="work-files-state error">
+        <span>{listingError}</span>
+        <button type="button" className="work-files-tool" onClick={onRefresh}>
+          重试
+        </button>
+      </div>
+    )
+  } else if (dirItems.length === 0 && entries.length > 0 && !showHidden) {
+    body = (
+      <div className="work-files-state">这个文件夹里只有隐藏文件（点「隐藏文件」可显示）。</div>
+    )
+  } else if (dirItems.length === 0) {
+    body = <div className="work-files-state">这个文件夹是空的。</div>
+  } else if (view === 'grid') {
+    body = <FileGrid items={dirItems} {...handlers} />
+  } else if (view === 'list') {
+    body = <FileList items={dirItems} {...handlers} />
+  } else {
+    body = (
+      <DirTree
+        key={`${workspace}|${treeKey}|${showHidden ? 'h' : 'n'}`}
+        items={dirItems}
+        workspace={workspace}
+        changes={changes}
+        showHidden={showHidden}
+        handlers={handlers}
+      />
+    )
+  }
+
+  return (
+    <div className="task-layout">
+      {/* 会话区（与任务标签同一套左栏）：点会话切到对应任务 → 文件视图跟到它的工作区文件夹 */}
+      <TaskSidebar
+        activeId={activeTaskId || undefined}
+        compose={false}
+        onNew={() => onNewTask?.()}
+        onSelect={(id) => void selectTask(id)}
+        onError={(message) => {
+          if (message) setNotice(message)
+        }}
+      />
+      <div className="task-main">
+        <div className="work-files" ref={filesRef}>
+          <header className="work-files-bar">
+            <div className="work-files-tools">
+              <div className="work-files-group" role="group" aria-label="目录导航">
+                <button
+                  type="button"
+                  className="work-files-tool"
+                  title="回到工作区根目录"
+                  disabled={!workspace || !rel}
+                  onClick={() => {
+                    setSelected(null)
+                    setNotice(null)
+                    setQuery('')
+                    setLineQuery('')
+                    setRel('')
+                  }}
+                >
+                  <IconHome />
+                  根目录
+                </button>
+                <button
+                  type="button"
+                  className="work-files-tool"
+                  title={showHidden ? '隐藏以 . 开头的文件和文件夹' : '显示以 . 开头的隐藏文件和文件夹'}
+                  onClick={toggleShowHidden}
+                >
+                  {showHidden ? <IconEye /> : <IconEyeClosed />}
+                  隐藏文件
+                </button>
+              </div>
+              {taskActive ? (
+                <div className="work-files-group" role="group" aria-label="变更筛选">
+                  {FILTER_DEFS.map((def) => {
+                    const count =
+                      def.key === 'all'
+                        ? counts.total
+                        : def.key === 'modified'
+                          ? counts.modified
+                          : def.key === 'created'
+                            ? counts.created
+                            : counts.deleted
+                    const active = def.key === 'all' ? !filtering : filters.has(def.key)
+                    return (
+                      <button
+                        key={def.key}
+                        type="button"
+                        className={`work-files-tool${active ? ' active' : ''}`}
+                        title={`${def.label}：${count} 个文件（可多选；仅统计本任务里 edit_file / write_file / delete_path 成功执行的改动）`}
+                        onClick={() => toggleChip(def.key)}
+                      >
+                        {def.key === 'modified' ? (
+                          <IconDiff />
+                        ) : def.key === 'created' ? (
+                          <IconPlus />
+                        ) : def.key === 'deleted' ? (
+                          <IconClean />
+                        ) : null}
+                        {def.label}
+                        <span className="work-files-tool-num">{count}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : null}
+              <div className="work-files-group" role="group" aria-label="视图切换">
+                {VIEW_DEFS.map((def) => (
+                  <button
+                    key={def.key}
+                    type="button"
+                    className={`work-files-tool${view === def.key ? ' active' : ''}`}
+                    onClick={() => chooseView(def.key)}
+                  >
+                    {def.key === 'list' ? (
+                      <IconList />
+                    ) : def.key === 'tree' ? (
+                      <IconTree />
+                    ) : (
+                      <IconGrid />
+                    )}
+                    {def.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="work-files-bar-right">
+              <div className="work-files-search" ref={modeWrapRef}>
+                <button
+                  type="button"
+                  className="work-files-search-mode"
+                  title="切换搜索范围：文件名 / 文件内容 / 行数"
+                  aria-haspopup="menu"
+                  aria-expanded={modeMenuOpen}
+                  onClick={() => setModeMenuOpen((open) => !open)}
+                >
+                  {searchModeLabel(searchMode)}
+                  <span className="work-files-search-mode-caret" aria-hidden="true">
+                    ▾
+                  </span>
+                </button>
+                {modeMenuOpen ? (
+                  <div className="work-files-search-mode-menu" role="menu" aria-label="搜索范围">
+                    {SEARCH_MODES.map((item) => {
+                      const on = item.key === searchMode
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={on}
+                          className={`work-files-search-mode-item${on ? ' active' : ''}`}
+                          onClick={() => chooseSearchMode(item.key)}
+                        >
+                          <span className="work-files-search-mode-check" aria-hidden="true">
+                            {on ? '✓' : ''}
+                          </span>
+                          <span className="work-files-search-mode-label">{item.label}</span>
+                          <span className="work-files-search-mode-desc">{item.desc}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : null}
+                <span className="work-files-search-icon" aria-hidden="true">
+                  <IconSearch size={14} />
+                </span>
+                <input
+                  type="text"
+                  className="work-files-search-input"
+                  placeholder={searchModePlaceholder(searchMode)}
+                  aria-label="搜索"
+                  spellCheck={false}
+                  value={lineActive ? lineQuery : query}
+                  onChange={(event) => {
+                    if (lineActive) {
+                      setLineQuery(sanitizeLineQuery(event.target.value))
+                      return
+                    }
+                    setQuery(event.target.value)
+                  }}
+                />
+                {(lineActive ? lineQuery : query) ? (
+                  <button
+                    type="button"
+                    className="work-files-search-clear"
+                    aria-label="清空搜索"
+                    title="清空搜索"
+                    onClick={() => {
+                      if (lineActive) setLineQuery('')
+                      else setQuery('')
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="work-files-tool"
+                title="重新读取当前目录"
+                onClick={onRefresh}
+              >
+                <IconRefresh />
+                刷新
+              </button>
+              <button
+                type="button"
+                className="work-files-tool"
+                title="在系统文件管理器中打开当前目录"
+                disabled={!workspace}
+                onClick={() => void openPath(toAbsPath(workspace, rel))}
+              >
+                <IconFolder size={14} />
+                打开文件夹
+              </button>
+            </div>
+          </header>
+
+          <nav className="work-files-crumbs" aria-label="当前目录">
+            {crumbs.map((crumb, index) => (
+              <Fragment key={crumb.rel || '__root__'}>
+                {index > 0 ? <span className="work-files-crumb-sep">›</span> : null}
+                <button
+                  type="button"
+                  className={`work-files-crumb${index === crumbs.length - 1 ? ' current' : ''}`}
+                  title={workspace ? toAbsPath(workspace, crumb.rel) : crumb.label}
+                  onClick={() => {
+                    setSelected(null)
+                    setNotice(null)
+                    setQuery('')
+                    setLineQuery('')
+                    setRel(crumb.rel)
+                  }}
+                >
+                  {crumb.label}
+                </button>
+              </Fragment>
+            ))}
+          </nav>
+
+          {notice ? (
+            <div className="work-files-notice">
+              <span>{notice}</span>
+              <button type="button" aria-label="关闭提示" onClick={() => setNotice(null)}>
+                ×
+              </button>
+            </div>
+          ) : null}
+          {lineActive && lineCondition && lineSearch && !searchLoading ? (
+            <div className="work-files-search-info">
+              {lineConditionText(lineCondition)} · 共 {lineSearch.items.length} 个文件 · 扫描{' '}
+              {lineSearch.scanned} 个
+              {lineSearch.truncated ? '（结果过多或超时，结果可能不完整）' : ''}
+            </div>
+          ) : null}
+          {searching && searchMode === 'content' && contentSearch && !searchLoading ? (
+            <div className="work-files-search-info">
+              找到 {contentSearch.hits.length} 处匹配
+              {contentSearch.truncated ? '（结果过多或超时，仅显示前 ' + contentSearch.hits.length + ' 条）' : ''}
+            </div>
+          ) : null}
+          {searching && searchMode === 'file' && search?.truncated ? (
+            <div className="work-files-notice">搜索结果较多，只显示前 {search.items.length} 项，请输入更精确的关键词。</div>
+          ) : null}
+          {truncated && !filtering && !searching && !lineActive ? (
+            <div className="work-files-notice">条目太多，只显示前 2000 项。</div>
+          ) : null}
+
+          <div className="work-files-body">{body}</div>
+
+          {taskActive && selected ? (
+            <div
+              ref={detailRef}
+              className={`work-files-detail-wrap${detailResizing ? ' resizing' : ''}`}
+              style={detailHeight != null ? { height: detailHeight, maxHeight: 'none' } : undefined}
+            >
+              <div
+                className="work-files-detail-resizer"
+                title="上下拖动调整高度，双击恢复默认"
+                onPointerDown={startDetailDrag}
+                onPointerMove={moveDetailDrag}
+                onPointerUp={endDetailDrag}
+                onPointerCancel={endDetailDrag}
+                onDoubleClick={resetDetailHeight}
+              />
+              <FileDetail
+                path={selected}
+                change={changes.get(selected)}
+                onClose={() => setSelected(null)}
+              />
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}

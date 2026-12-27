@@ -21,12 +21,10 @@ import type {
   AgentState,
   AgentStep,
   AgentTaskDraftPayload,
-  AgentTaskSummary,
   AgentTraceRecord,
   ExecutionMode
 } from '../../../electron/ipc/channels'
 import { MAX_ATTACHMENTS, unsupportedReason } from '../../modules/chat/file-support'
-import { groupByTime } from '../shared/time'
 import LinkPreviewCard from '../conversation/LinkPreviewCard'
 import { useLinkHover } from '../conversation/useLinkHover'
 import AgentFlow from './agent-flow/AgentFlow'
@@ -35,15 +33,13 @@ import ComposerBar from './input/ComposerBar'
 import HoverCard from './agent-flow/HoverCard'
 import { buildTaskHistory } from './input/input-history'
 import NewTaskPanel from './new-task/NewTaskPanel'
-import TaskList from './list/TaskList'
+import TaskSidebar from './list/TaskSidebar'
 import TaskModeSelector from './new-task/TaskModeSelector'
 import { agentBridge } from './agent-bridge'
 import { errorText } from './error-text'
-import { useTaskDeletion } from './list/useTaskDeletion'
 import { useTaskAttachments } from './useTaskAttachments'
 import { useTaskExecution } from './useTaskExecution'
 import { useTaskFlow } from './useTaskFlow'
-import { useTaskSidebar } from './useTaskSidebar'
 import { useTaskWorkspace } from './useTaskWorkspace'
 import TaskStatusBar from './model-status/TaskStatusBar'
 import { formatTokens } from '../shared/format-value'
@@ -86,6 +82,10 @@ export interface TaskPanelProps {
   onDraftHandled?: (id: string) => void
   /** 全屏沉浸模式（F11）：隐藏任务列表，只保留状态条/消息流/输入条（2026-12-26） */
   immersive?: boolean
+  /** 被其它标签盖住但仍挂载（切到文件/网页标签时保留任务页草稿与状态；2026-12-27） */
+  hidden?: boolean
+  /** 文件标签点「新任务」：递增后切回新任务草稿页（2026-12-27） */
+  newTaskTick?: number
 }
 
 /** 去掉 IPC 包装后的可读错误（invoke reject 会带 "Error invoking remote method ..." 前缀） */
@@ -95,7 +95,9 @@ export default function TaskPanel({
   onLinkClick,
   draft = null,
   onDraftHandled,
-  immersive = false
+  immersive = false,
+  hidden = false,
+  newTaskTick = 0
 }: TaskPanelProps = {}): ReactElement {
   const [state, setState] = useState<AgentState | null>(null)
   /** 顶部：模型/余额/思考强度（2026-10-26 抽到 useTaskStatus） */
@@ -108,7 +110,6 @@ export default function TaskPanel({
    * 本会话内手动切换仍立即生效。
    */
   const [composeMode, setComposeMode] = useState<ExecutionMode>(DEFAULT_COMPOSE_MODE)
-  const [tasks, setTasks] = useState<AgentTaskSummary[]>([])
   const [task, setTask] = useState('')
   const [error, setError] = useState<string | null>(null)
   /** 工作区：默认加载、校验、选择目录、设为默认（2026-10-26 抽到 useTaskWorkspace） */
@@ -145,8 +146,6 @@ export default function TaskPanel({
     handleDropFiles,
     handlePasteFiles
   } = useTaskAttachments()
-  /** 左侧列表宽度与折叠态 */
-  const sidebar = useTaskSidebar()
   /** 引用/来源链接卡片：来源来自联网工具（AgentState.sources） */
   const linkHover = useLinkHover(state?.sources, state?.summary)
   /** 消息流交互：滚动/展开/复制/悬浮卡片/历史定位（2026-10-26 抽到 useTaskFlow） */
@@ -206,9 +205,6 @@ export default function TaskPanel({
       setState(snapshot)
       if (snapshot.status !== 'idle' && !draftActiveRef.current) setCompose(false)
     })
-    void api.getTasks().then((list) => {
-      if (alive) setTasks(list)
-    })
     void api
       .getLlmStatus()
       .then((llm) => {
@@ -221,28 +217,32 @@ export default function TaskPanel({
       setState(snapshot)
       if (snapshot.status !== 'idle' && !draftActiveRef.current) setCompose(false)
     })
-    const offTasks = api.onTasks((list) => setTasks(list))
     const offLlm = api.onLlmStatus((llm) => status.onLlmStatus(llm))
     return () => {
       alive = false
       offState()
-      offTasks()
       offLlm()
     }
   }, [])
 
-  // 面板可见性上报：面板挂载 ≠ 用户在看（切到别的标签页/工作窗被隐藏）
+  // 文件标签点「新任务」：切回新任务草稿页（2026-12-27）
+  useEffect(() => {
+    if (newTaskTick > 0) setCompose(true)
+  }, [newTaskTick])
+
+  // 面板可见性上报：面板挂载 ≠ 用户在看（切到别的标签页/工作窗被隐藏/被文件标签盖住）
   useEffect(() => {
     const api = agentBridge()
     if (!api?.panelActive) return
-    const sync = (): void => api.panelActive(document.visibilityState === 'visible')
+    const sync = (): void =>
+      api.panelActive(!hidden && document.visibilityState === 'visible')
     sync()
     document.addEventListener('visibilitychange', sync)
     return () => {
       document.removeEventListener('visibilitychange', sync)
       api.panelActive(false)
     }
-  }, [])
+  }, [hidden])
 
   const ticking = Boolean(
     state &&
@@ -263,24 +263,8 @@ export default function TaskPanel({
     if (el) el.scrollTop = el.scrollHeight
   }, [state])
 
-  // 任务删除（单条/批量）：列表由主进程 pushTasks 刷新，这里只负责调用与错误提示
+  /** 右键菜单关闭（任务列表的删除/重命名/批量删除已随左栏抽到 TaskSidebar） */
   const closeTaskMenu = useCallback((): void => setMenu(null), [])
-  const { deleteTask, deleteTasks } = useTaskDeletion({
-    onStart: closeTaskMenu,
-    onError: setError
-  })
-
-  // 任务重命名（2026-12-25）：只改列表显示名，主进程更新后 pushTasks 刷新列表
-  const renameTask = useCallback(async (id: string, title: string): Promise<void> => {
-    const api = agentBridge()
-    if (!api?.renameTask) return
-    try {
-      const result = await api.renameTask(id, title)
-      if (!result.ok) setError(result.error ?? '重命名失败')
-    } catch {
-      setError('重命名失败')
-    }
-  }, [])
 
   /**
    * 上下文占用（2026-12-27）：优先用主进程实时 state.context（每次模型调用后更新）；
@@ -426,10 +410,6 @@ export default function TaskPanel({
     void selectTask(focusTaskId).then(() => onFocusHandled?.())
   }, [focusTaskId, onFocusHandled, selectTask])
 
-  const groups = useMemo(
-    () => groupByTime(tasks, (task) => task.updatedAt || task.createdAt),
-    [tasks]
-  )
   const approval = state?.approval
   const remaining = approval ? Math.max(0, Math.ceil((approval.expiresAt - now) / 1000)) : 0
   const busy =
@@ -453,19 +433,12 @@ export default function TaskPanel({
   return (
     <div className={`task-layout${immersive ? ' task-layout-immersive' : ''}`}>
       {!immersive ? (
-        <TaskList
-          groups={groups}
-          collapsed={sidebar.collapsed}
-          width={sidebar.width}
-          compose={compose}
+        <TaskSidebar
           activeId={state?.id}
+          compose={compose}
           onNew={() => setCompose(true)}
-          onExpand={sidebar.expand}
           onSelect={(id) => void selectTask(id)}
-          onContextMenu={(taskId, x, y) => setMenu({ kind: 'task', taskId, x, y })}
-          onRename={(id, title) => void renameTask(id, title)}
-          onDeleteMany={(ids, anchor) => void deleteTasks(ids, anchor)}
-          onResizeStart={sidebar.onResizeStart}
+          onError={setError}
         />
       ) : null}
 
@@ -677,7 +650,7 @@ export default function TaskPanel({
         <TaskContextMenu
           menu={menu}
           onClose={closeTaskMenu}
-          onDeleteTask={(id) => void deleteTask(id)}
+          onDeleteTask={() => undefined}
         />
       ) : null}
 

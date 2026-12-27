@@ -1,7 +1,8 @@
 /**
- * 轨迹筛选的单行 chip 行（2026-12-27）：不换行、不出横向滚动条。
- * 宽度够就全部平铺；放不下的收进末尾「更多 ▾」下拉面板（列出全部筛选项，可连续多选）。
- * 已选中的 chip 固定排最前，保证筛选状态始终可见；抽屉宽度变化时自动重新计算能放几个。
+ * 单行筛选 chip 行（2026-12-27；原轨迹抽屉 TraceChipRow，抽出供文件标签复用）。
+ * 不换行、不出横向滚动条：宽度够就全部平铺；放不下的收进末尾「更多 ▾」下拉面板
+ * （列出全部筛选项，可连续多选）。已选中的 chip 固定排最前，保证筛选状态始终可见；
+ * 容器宽度变化时自动重新计算能放几个。
  */
 import {
   useEffect,
@@ -10,31 +11,36 @@ import {
   useState,
   type ReactElement
 } from 'react'
+import './filter-chip.css'
 
-export interface TraceChipItem {
+export interface FilterChipItem {
   key: string
   label: string
   count: number
 }
 
-export interface TraceChipRowProps {
+export interface FilterChipRowProps {
+  /** 行首标签（如「类型」「变更」） */
   label: string
-  items: TraceChipItem[]
+  items: FilterChipItem[]
   selected: string[]
   onToggle: (key: string) => void
-  /** 抽屉拖动调宽期间暂停宽度重算（松手后补算，避免每帧测量+重排加重卡顿） */
+  /** chip 提示文案后缀（默认「点击筛选，可多选」） */
+  hint?: string
+  /** 容器拖动调宽期间暂停宽度重算（松手后补算，避免每帧测量+重排加重卡顿） */
   paused?: boolean
 }
 
 const GAP = 4
 
-export default function TraceChipRow({
+export default function FilterChipRow({
   label,
   items,
   selected,
   onToggle,
+  hint = '点击筛选，可多选',
   paused = false
-}: TraceChipRowProps): ReactElement {
+}: FilterChipRowProps): ReactElement {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const rowRef = useRef<HTMLDivElement | null>(null)
   const measureRef = useRef<HTMLDivElement | null>(null)
@@ -49,7 +55,7 @@ export default function TraceChipRow({
     ...items.filter((item) => !selectedSet.has(item.key))
   ]
 
-  // 观察行宽（窗口/抽屉变宽变窄时重算）；拖动调宽期间暂停
+  // 观察行宽（窗口/容器变宽变窄时重算）；拖动调宽期间暂停
   useLayoutEffect(() => {
     const el = rowRef.current
     if (!el || paused) return
@@ -74,7 +80,10 @@ export default function TraceChipRow({
     const total =
       ordered.length === 0
         ? 0
-        : ordered.reduce((sum, item, index) => sum + (widthOf.get(item.key) ?? 0) + (index > 0 ? GAP : 0), 0)
+        : ordered.reduce(
+            (sum, item, index) => sum + (widthOf.get(item.key) ?? 0) + (index > 0 ? GAP : 0),
+            0
+          )
     if (total <= remaining) {
       setVisibleCount(ordered.length)
       return
@@ -97,7 +106,7 @@ export default function TraceChipRow({
     if (visibleCount >= ordered.length && menuOpen) setMenuOpen(false)
   }, [visibleCount, ordered.length, menuOpen])
 
-  // 菜单打开时：点外面 / Esc 关闭（Esc 捕获阶段拦下，别把整个轨迹抽屉关掉）
+  // 菜单打开时：点外面 / Esc 关闭（Esc 捕获阶段拦下，别把外层抽屉关掉）
   useEffect(() => {
     if (!menuOpen) return
     const onPointerDown = (event: PointerEvent): void => {
@@ -120,25 +129,25 @@ export default function TraceChipRow({
   const hiddenCount = ordered.length - visible.length
 
   return (
-    <div className="trace-chip-row-wrap" ref={wrapRef}>
-      <div className="trace-chip-row" ref={rowRef}>
-        <span className="trace-chip-label">{label}</span>
+    <div className="work-chip-row-wrap" ref={wrapRef}>
+      <div className="work-chip-row" ref={rowRef}>
+        <span className="work-chip-label">{label}</span>
         {visible.map((item) => (
           <button
             key={item.key}
             type="button"
-            className={`trace-chip-btn${selectedSet.has(item.key) ? ' trace-chip-on' : ''}`}
-            title={`${item.label}：${item.count} 条（点击筛选，可多选）`}
+            className={`work-chip-btn${selectedSet.has(item.key) ? ' work-chip-on' : ''}`}
+            title={`${item.label}：${item.count} 条（${hint}）`}
             onClick={() => onToggle(item.key)}
           >
             {item.label}
-            <span className="trace-chip-num">{item.count}</span>
+            <span className="work-chip-num">{item.count}</span>
           </button>
         ))}
         {hiddenCount > 0 ? (
           <button
             type="button"
-            className={`trace-chip-btn trace-chip-more${menuOpen ? ' trace-chip-on' : ''}`}
+            className={`work-chip-btn work-chip-more${menuOpen ? ' work-chip-on' : ''}`}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             title="展开其余筛选项"
@@ -149,20 +158,20 @@ export default function TraceChipRow({
         ) : null}
       </div>
       {/* 隐藏测量层：真实渲染所有 chip 以取得宽度（不占布局、不可交互） */}
-      <div className="trace-chip-measure" aria-hidden="true" ref={measureRef}>
-        <span className="trace-chip-label">{label}</span>
+      <div className="work-chip-measure" aria-hidden="true" ref={measureRef}>
+        <span className="work-chip-label">{label}</span>
         {items.map((item) => (
-          <button key={item.key} type="button" tabIndex={-1} className="trace-chip-btn">
+          <button key={item.key} type="button" tabIndex={-1} className="work-chip-btn">
             {item.label}
-            <span className="trace-chip-num">{item.count}</span>
+            <span className="work-chip-num">{item.count}</span>
           </button>
         ))}
-        <button type="button" tabIndex={-1} className="trace-chip-btn trace-chip-more">
+        <button type="button" tabIndex={-1} className="work-chip-btn work-chip-more">
           更多 {items.length} ▾
         </button>
       </div>
       {menuOpen ? (
-        <div className="trace-chip-menu" role="menu" aria-label={`${label}筛选`}>
+        <div className="work-chip-menu" role="menu" aria-label={`${label}筛选`}>
           {items.map((item) => {
             const on = selectedSet.has(item.key)
             return (
@@ -171,17 +180,17 @@ export default function TraceChipRow({
                 type="button"
                 role="menuitemcheckbox"
                 aria-checked={on}
-                className={`trace-chip-menu-item${on ? ' trace-chip-menu-item-on' : ''}`}
+                className={`work-chip-menu-item${on ? ' work-chip-menu-item-on' : ''}`}
                 onClick={() => {
                   // 面板保持打开：方便连续多选；点外面或 Esc 关闭
                   onToggle(item.key)
                 }}
               >
-                <span className="trace-chip-menu-check" aria-hidden="true">
+                <span className="work-chip-menu-check" aria-hidden="true">
                   {on ? '✓' : ''}
                 </span>
-                <span className="trace-chip-menu-label">{item.label}</span>
-                <span className="trace-chip-num">{item.count}</span>
+                <span className="work-chip-menu-label">{item.label}</span>
+                <span className="work-chip-num">{item.count}</span>
               </button>
             )
           })}

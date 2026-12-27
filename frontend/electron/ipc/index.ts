@@ -32,8 +32,21 @@ import {
   resolveDefaultWorkspace,
   saveDefaultWorkspace
 } from '../agent/default-workspace'
-import type { AgentFollowUpPayload, AgentTaskDraftPayload } from '../agent/types'
+import type {
+  AgentFollowUpPayload,
+  AgentTaskDraftPayload,
+  WorkspaceContentResult,
+  WorkspaceDirResult,
+  WorkspaceLineScanResult,
+  WorkspaceSearchResult
+} from '../agent/types'
 import { resolveWorkspace } from '../agent/workspace'
+import {
+  listWorkspaceDir,
+  searchWorkspaceContent,
+  searchWorkspaceFiles,
+  searchWorkspaceLines
+} from '../agent/workspace-files'
 import {
   draftTaskInWorkWindow,
   focusTaskInWorkWindow,
@@ -658,6 +671,53 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   )
   ipcMain.handle(IPC_AGENT.GET_TRACE, (_event, id: unknown) =>
     agentService.getTrace(typeof id === 'string' ? id : '')
+  )
+  // 工作区目录只读列表（2026-12-27）：文件标签浏览用；越界/不存在返回可读原因
+  ipcMain.handle(
+    IPC_AGENT.LIST_DIR,
+    (_event, workspace: unknown, rel: unknown): WorkspaceDirResult => {
+      try {
+        return { ok: true, listing: listWorkspaceDir(workspace, rel) }
+      } catch (err) {
+        return { ok: false, error: (err as Error).message || '目录无法读取' }
+      }
+    }
+  )
+  // 工作区文件名搜索（2026-12-27）：文件标签「搜索文件…」用；只搜文件，跳过隐藏/依赖目录
+  ipcMain.handle(
+    IPC_AGENT.SEARCH_FILES,
+    (_event, workspace: unknown, query: unknown): WorkspaceSearchResult => {
+      try {
+        const { items, truncated } = searchWorkspaceFiles(workspace, query)
+        return { ok: true, items, ...(truncated ? { truncated: true } : {}) }
+      } catch (err) {
+        return { ok: false, error: (err as Error).message || '搜索失败' }
+      }
+    }
+  )
+  // 工作区文件内容搜索（2026-12-27）：搜索模式「内容」用
+  ipcMain.handle(
+    IPC_AGENT.SEARCH_CONTENT,
+    (_event, workspace: unknown, query: unknown): WorkspaceContentResult => {
+      try {
+        const { hits, truncated } = searchWorkspaceContent(workspace, query)
+        return { ok: true, hits, ...(truncated ? { truncated: true } : {}) }
+      } catch (err) {
+        return { ok: false, error: (err as Error).message || '搜索失败' }
+      }
+    }
+  )
+  // 工作区按行数筛选（2026-12-27）：搜索模式「行数」用
+  ipcMain.handle(
+    IPC_AGENT.SEARCH_LINES,
+    (_event, workspace: unknown, operator: unknown, value: unknown): WorkspaceLineScanResult => {
+      try {
+        const { items, scanned, truncated } = searchWorkspaceLines(workspace, operator, value)
+        return { ok: true, items, scanned, ...(truncated ? { truncated: true } : {}) }
+      } catch (err) {
+        return { ok: false, error: (err as Error).message || '扫描失败' }
+      }
+    }
   )
   // 轨迹导出：内容由渲染层生成（JSONL / Markdown），这里只负责系统保存对话框 + 写文件
   ipcMain.handle(
