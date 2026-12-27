@@ -115,6 +115,65 @@ async function main(): Promise<void> {
     assert.match(prompt, /联网搜索时把年份和日期写进关键词/)
   })
 
+  check('思考占位：只有 toolCall（无思考/正文）时 message_end 立即收口（2026-12-27）', () => {
+    const s = createSession('t-think-tool', '列一下目录', '', Date.now())
+    const tr = new AgentEventTranslator({
+      touch: () => undefined,
+      audit: () => undefined,
+      trace: () => undefined
+    })
+    tr.onAgentEvent(s, { type: 'turn_start' } as AgentEvent)
+    assert.ok(s.state.steps.some((item) => item.kind === 'thinking' && item.status === 'running'))
+    tr.onAgentEvent(s, {
+      type: 'message_end',
+      message: {
+        role: 'assistant',
+        timestamp: Date.now(),
+        content: [{ type: 'toolCall', id: 'c1', name: 'list_files', arguments: {} }],
+        stopReason: 'toolUse'
+      }
+    } as unknown as AgentEvent)
+    // 空思考占位直接移除，工具执行期间不会显示「正在思考」
+    assert.ok(!s.state.steps.some((item) => item.kind === 'thinking'))
+    tr.onAgentEvent(s, {
+      type: 'tool_execution_start',
+      toolCallId: 'c1',
+      toolName: 'list_files',
+      args: {}
+    } as unknown as AgentEvent)
+    assert.ok(!s.state.steps.some((item) => item.kind === 'thinking' && item.status === 'running'))
+    assert.ok(s.state.steps.some((item) => item.kind === 'tool' && item.status === 'running'))
+  })
+
+  check('思考占位：有思考内容 + 模型报错时 message_end 收口并保留思考（2026-12-27）', () => {
+    const s = createSession('t-think-err', '想一想', '', Date.now())
+    const tr = new AgentEventTranslator({
+      touch: () => undefined,
+      audit: () => undefined,
+      trace: () => undefined
+    })
+    tr.onAgentEvent(s, { type: 'turn_start' } as AgentEvent)
+    tr.onAgentEvent(s, {
+      type: 'message_update',
+      assistantMessageEvent: { type: 'thinking_delta', delta: '先想一想' }
+    } as unknown as AgentEvent)
+    tr.onAgentEvent(s, {
+      type: 'message_end',
+      message: {
+        role: 'assistant',
+        timestamp: Date.now(),
+        content: [{ type: 'thinking', thinking: '先想一想' }],
+        stopReason: 'error',
+        errorMessage: 'boom'
+      }
+    } as unknown as AgentEvent)
+    const thinking = s.state.steps.find((item) => item.kind === 'thinking')
+    assert.ok(thinking)
+    assert.equal(thinking?.status, 'done')
+    assert.equal(thinking?.detail, '先想一想')
+    assert.ok(!s.state.steps.some((item) => item.kind === 'thinking' && item.status === 'running'))
+  })
+
   console.log('events.test 全部通过')
 }
 

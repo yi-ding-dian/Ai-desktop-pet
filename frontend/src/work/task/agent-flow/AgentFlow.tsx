@@ -171,6 +171,12 @@ function ToolRow({
   const showDetail = open || autoOpen
   /** 这一步改动的文件路径（工具开始前记下的 fileChange 优先；旧记录退回 diff.path） */
   const filePath = step.fileChange?.path || step.diff?.path || ''
+  /** 工具行标题已含同一路径（如「写入文件 .verify-tmp/start-fixture.ps1」）→ diff 卡片头不再重复显示路径 */
+  const titleHasPath =
+    Boolean(filePath) &&
+    step.title.replace(/\\/g, '/').includes(filePath.replace(/\\/g, '/'))
+  /** 运行中只有「已运行 N 秒…」进度行（与工具行右侧的「运行中 mm:ss」重复）→ 不再显示详情 */
+  const progressOnly = running && /^已运行 \d+ 秒…?$/.test((step.detail ?? '').trim())
   const changeKind = step.fileChange?.change ?? 'modified'
   const changeLetter =
     changeKind === 'created' ? 'A' : changeKind === 'deleted' ? 'D' : 'M'
@@ -198,7 +204,9 @@ function ToolRow({
         <span className="task-tool-icon" aria-hidden="true">
           {running ? <span className="task-spinner task-tool-spinner" /> : icon}
         </span>
-        <span className="task-tool-title">{step.title}</span>
+        <span className="task-tool-title" title={step.title}>
+          {step.title}
+        </span>
         {step.command ? <span className="task-tool-cmd">{step.command}</span> : null}
         <span className={`task-tool-meta${running ? ' task-tool-meta-running' : ''}`}>
           {running ? `运行中 ${formatElapsed(seconds)}` : `${seconds.toFixed(1)}s`}
@@ -209,6 +217,7 @@ function ToolRow({
       {step.diff ? (
         <TaskDiff
           diff={step.diff}
+          hidePath={titleHasPath}
           onOpen={filePath && onOpenFile ? () => onOpenFile(filePath) : undefined}
         />
       ) : step.fileChange && onOpenFile ? (
@@ -223,7 +232,9 @@ function ToolRow({
           <span className="task-file-change-open">查看文件 →</span>
         </button>
       ) : null}
-      {showDetail && step.detail ? <pre className="task-tool-detail pui-scroll">{step.detail}</pre> : null}
+      {showDetail && step.detail && !progressOnly ? (
+        <pre className="task-tool-detail pui-scroll">{step.detail}</pre>
+      ) : null}
     </div>
   )
 }

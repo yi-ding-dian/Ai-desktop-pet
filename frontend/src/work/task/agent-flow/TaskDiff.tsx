@@ -13,11 +13,14 @@ const DEFAULT_VISIBLE_LINES = 10
 
 export default function TaskDiff({
   diff,
-  onOpen
+  onOpen,
+  hidePath = false
 }: {
   diff: AgentStepDiff
   /** 切到文件标签查看这个文件（2026-12-27；不传则路径不可点） */
   onOpen?: () => void
+  /** 上方标题已包含同一路径时不再重复显示（2026-12-27；统计与「查看文件 →」保留） */
+  hidePath?: boolean
 }): ReactElement | null {
   const [expanded, setExpanded] = useState(false)
   if (diff.lines.length === 0 && !diff.omitted) return null
@@ -28,10 +31,11 @@ export default function TaskDiff({
   const showLineNos = diff.lines.some(
     (line) => line.oldLine !== undefined || line.newLine !== undefined
   )
+  const showPath = Boolean(diff.path) && !hidePath
   return (
     <div className="task-diff">
-      <div className="task-diff-head">
-        {diff.path ? (
+      <div className={`task-diff-head${showPath ? '' : ' task-diff-head-end'}`}>
+        {showPath ? (
           onOpen ? (
             <button
               type="button"

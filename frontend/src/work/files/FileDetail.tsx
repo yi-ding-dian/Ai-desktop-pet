@@ -86,7 +86,9 @@ export default function FileDetail({
                 <span className={`work-files-detail-step-kind kind-${step.change}`}>
                   {fileChangeLabel(step.change)}
                 </span>
-                <span className="work-files-detail-step-title">{step.title}</span>
+                <span className="work-files-detail-step-title" title={step.title}>
+                  {step.title}
+                </span>
                 {step.added + step.deleted > 0 ? (
                   <span className="work-files-detail-step-stat">
                     <span className="work-files-stat-add">+{step.added}</span>{' '}
@@ -106,7 +108,15 @@ export default function FileDetail({
                 <span className="work-files-detail-step-time">{clock(step.startedAt)}</span>
               </div>
               {step.diff && step.diff.lines.length > 0 ? (
-                <TaskDiff diff={step.diff} />
+                <TaskDiff
+                  diff={step.diff}
+                  hidePath={
+                    Boolean(step.diff.path) &&
+                    step.title
+                      .replace(/\\/g, '/')
+                      .includes((step.diff.path ?? '').replace(/\\/g, '/'))
+                  }
+                />
               ) : (
                 <div className="work-files-detail-note">
                   {step.change === 'deleted'

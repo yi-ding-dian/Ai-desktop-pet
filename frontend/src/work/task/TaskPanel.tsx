@@ -478,6 +478,36 @@ export default function TaskPanel({
     return null
   }, [state])
 
+  /**
+   * 运行中步骤是否在消息流视口内（2026-12-27）：在视口内时输入框上方的常驻运行条隐藏（消息流里的
+   * 工具行已显示命令/计时），滚出视口才出现，继续提供「定位 / 中止」。
+   */
+  const [runningInView, setRunningInView] = useState(false)
+  useEffect(() => {
+    const scroller = scrollRef.current
+    const stepId = runningStep?.id
+    if (!scroller || !stepId) {
+      setRunningInView(false)
+      return
+    }
+    const target = scroller.querySelector<HTMLElement>(
+      `[data-step-id="${CSS.escape(stepId)}"]`
+    )
+    if (!target) {
+      setRunningInView(false)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1]
+        setRunningInView(Boolean(entry && entry.isIntersecting))
+      },
+      { root: scroller, threshold: 0 }
+    )
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [runningStep?.id, scrollRef])
+
   return (
     <div className={`task-layout${immersive ? ' task-layout-immersive' : ''}`}>
       {!immersive ? (
@@ -662,7 +692,7 @@ export default function TaskPanel({
               busy={busy}
               resumable={state?.resumable}
               status={state?.status}
-              runningStep={runningStep}
+              runningStep={runningInView ? null : runningStep}
               now={now}
               attachments={attachments}
               previews={previews}

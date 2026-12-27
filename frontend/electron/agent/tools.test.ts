@@ -324,6 +324,86 @@ async function main(): Promise<void> {
     assert.equal(result.timedOut, true)
   })
 
+  await check('bash 脚本退出但后台孙进程继承 stdio：不卡住，按退出码返回（2026-12-27）', async () => {
+    const holder = path.join(root, 'bg-holder.cjs')
+    fs.writeFileSync(
+      holder,
+      "const { spawn } = require('node:child_process'); const os = require('node:os');" +
+        "spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: 'inherit', cwd: os.tmpdir() }).unref();" +
+        "console.log('done')\n"
+    )
+    const started = Date.now()
+    const result = await runCommand('node bg-holder.cjs', root, 2000)
+    assert.equal(result.timedOut, false)
+    assert.equal(result.code, 0)
+    assert.equal(result.output.trim(), 'done')
+    assert.ok(Date.now() - started < 4000, `耗时过长：${Date.now() - started}ms`)
+  })
+
+  await check('bash 中止：中止后快速返回 aborted（2026-12-27）', async () => {
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(), 300)
+    const started = Date.now()
+    const result = await runCommand(
+      'node -e "setTimeout(()=>{}, 60000)"',
+      root,
+      30000,
+      controller.signal
+    )
+    assert.equal(result.aborted, true)
+    assert.ok(Date.now() - started < 3000, `耗时过长：${Date.now() - started}ms`)
+  })
+
+  await check('bash 超时 + 后台孙进程占着 stdio：宽限后返回 timedOut（2026-12-27）', async () => {
+    const holder = path.join(root, 'bg-holder-timeout.cjs')
+    fs.writeFileSync(
+      holder,
+      "const { spawn } = require('node:child_process'); const os = require('node:os');" +
+        "spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: 'inherit', detached: true, cwd: os.tmpdir() }).unref();" +
+        "console.log('started');" +
+        "setTimeout(() => {}, 60000)\n"
+    )
+    const started = Date.now()
+    const result = await runCommand('node bg-holder-timeout.cjs', root, 800)
+    assert.equal(result.timedOut, true)
+    assert.ok(result.output.includes('started'))
+    assert.ok(Date.now() - started < 4000, `耗时过长：${Date.now() - started}ms`)
+  })
+
+  await check('bash 非零退出 + 后台孙进程：仍按退出码返回而不是超时（2026-12-27）', async () => {
+    const holder = path.join(root, 'bg-holder-fail.cjs')
+    fs.writeFileSync(
+      holder,
+      "const { spawn } = require('node:child_process'); const os = require('node:os');" +
+        "spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: 'inherit', detached: true, cwd: os.tmpdir() }).unref();" +
+        "console.log('before exit');" +
+        "process.exit(3)\n"
+    )
+    const started = Date.now()
+    const result = await runCommand('node bg-holder-fail.cjs', root, 15000)
+    assert.equal(result.timedOut, false)
+    assert.equal(result.code, 3)
+    assert.ok(result.output.includes('before exit'))
+    assert.ok(Date.now() - started < 4000, `耗时过长：${Date.now() - started}ms`)
+  })
+
+  await check('bash 大输出 + 后台孙进程：头尾截断仍正确结算（2026-12-27）', async () => {
+    const holder = path.join(root, 'bg-holder-big.cjs')
+    fs.writeFileSync(
+      holder,
+      "const { spawn } = require('node:child_process'); const os = require('node:os');" +
+        "spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: 'inherit', detached: true, cwd: os.tmpdir() }).unref();" +
+        "process.stdout.write('HEAD' + 'x'.repeat(300000) + 'TAIL')\n"
+    )
+    const result = await runCommand('node bg-holder-big.cjs', root, 15000)
+    assert.equal(result.timedOut, false)
+    assert.equal(result.code, 0)
+    assert.ok(result.output.startsWith('HEAD'))
+    assert.ok(result.output.includes('输出过长已截断'))
+    assert.ok(result.output.endsWith('TAIL'))
+    assert.ok(result.output.length < 260000)
+  })
+
   await check('bash 沙箱：默认沙箱、network/outside 提权、不可用降级（2026-12-25）', async () => {
     const calls: Array<{ command: string; cwd: string; mode: string }> = []
     const makeSandboxTools = (state: { enabled: boolean; available: boolean }): Map<string, AgentTool> =>

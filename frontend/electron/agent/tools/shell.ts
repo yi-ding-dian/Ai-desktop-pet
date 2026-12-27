@@ -6,6 +6,16 @@ export const BASH_OUTPUT_LIMIT = 200_000
 export const BASH_DEFAULT_TIMEOUT = 120_000
 export const BASH_MAX_TIMEOUT = 600_000
 
+/**
+ * 子进程已退出（exit）后等待 stdio 排空的宽限（2026-12-27）。
+ * 命令里用 Start-Process / 后台服务等方式拉起的孙进程可能继承工具子进程的 stdout/stderr 管道，
+ * 导致 Node 的 close 事件永远不触发（任务卡在「执行命令 运行中」）；exit 后再等一小会儿收不到 close
+ * 就按 exit 结算，已收集的输出照常返回。
+ */
+const STDIO_CLOSE_GRACE_MS = 500
+/** 超时/中止 kill 后强制结算的宽限（即使进程树/管道未完全关闭也要让工具调用返回） */
+const KILL_SETTLE_GRACE_MS = 1500
+
 /** 命令行环境白名单：不放任何 Key / Token（含宠物自身的） */
 function cleanEnv(): NodeJS.ProcessEnv {
   const keep = [
@@ -132,6 +142,8 @@ export function runCommand(
     let timedOut = false
     let aborted = false
     let settled = false
+    let exitGraceTimer: ReturnType<typeof setTimeout> | null = null
+    let killGraceTimer: ReturnType<typeof setTimeout> | null = null
 
     const append = (chunk: Buffer): void => {
       totalBytes += chunk.length
@@ -161,6 +173,10 @@ export function runCommand(
       if (why === 'timeout') timedOut = true
       else aborted = true
       killProcessTree(child.pid)
+      // 兜底：超时/中止后即使子进程或孙进程仍占着 stdio（close 不来）也要让调用返回
+      if (!settled && !killGraceTimer) {
+        killGraceTimer = setTimeout(() => finish(null), KILL_SETTLE_GRACE_MS)
+      }
     }
 
     const timer = setTimeout(() => kill('timeout'), timeoutMs)
@@ -171,7 +187,12 @@ export function runCommand(
       if (settled) return
       settled = true
       clearTimeout(timer)
+      if (exitGraceTimer) clearTimeout(exitGraceTimer)
+      if (killGraceTimer) clearTimeout(killGraceTimer)
       signal?.removeEventListener('abort', onAbort)
+      // 强制结算时释放管道（后台孙进程可能仍持有写端，不销毁会一直挂着）
+      child.stdout?.destroy()
+      child.stderr?.destroy()
       const head = decodeOutput(Buffer.concat(headChunks))
       const kept = headBytes + tailBytes
       const output =
@@ -182,6 +203,11 @@ export function runCommand(
     }
 
     child.on('error', () => finish(null))
+    // 正常退出：兜底等待 stdio 排空；若后台孙进程继承管道导致 close 一直不来，宽限后按 exit 结算
+    child.on('exit', (code) => {
+      if (settled || exitGraceTimer) return
+      exitGraceTimer = setTimeout(() => finish(code), STDIO_CLOSE_GRACE_MS)
+    })
     child.on('close', (code) => finish(code))
   })
 }

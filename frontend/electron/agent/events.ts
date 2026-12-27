@@ -83,6 +83,9 @@ export class AgentEventTranslator {
           usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }
         }
         const isAssistant = message?.role === 'assistant'
+        // 本轮模型响应已结束（含只发 toolCall、没有 thinking_end/text_delta 的情况）：
+        // 立刻收口思考占位，避免工具执行期间一直显示「正在思考…」（2026-12-27）
+        if (isAssistant) this.closeThinking(session, session.turn)
         // 生成时长 = 本次模型请求开始 → 响应结束（不含工具执行/等待）
         let durationMs = 0
         if (isAssistant && session.turnStartedAt > 0) {

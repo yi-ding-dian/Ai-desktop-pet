@@ -21,6 +21,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 路径已在上方标题里展示（2026-12-27）：只剩统计与「查看文件 →」，靠右对齐 */
+.task-diff-head.task-diff-head-end {
+  justify-content: flex-end;
+}
+
 .task-diff-path {
   flex: 1;
   min-width: 0;
