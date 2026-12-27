@@ -23,6 +23,8 @@ export interface FileItem {
   linkBroken?: boolean
   /** 磁盘上已删除（只出现在改动平铺列表里） */
   deleted?: boolean
+  /** 来自改动平铺列表（itemsFromChanges）：没有磁盘大小/修改时间，展示改用 ±行数（2026-12-27） */
+  fromChanges?: boolean
   /** 本任务改动信息（文件未被本任务触及则 undefined） */
   change?: FileChangeEntry
 }
@@ -63,6 +65,7 @@ export function itemsFromChanges(entries: readonly FileChangeEntry[]): FileItem[
       size: 0,
       mtime: 0,
       deleted: change.change === 'deleted',
+      fromChanges: true,
       change
     }
   })

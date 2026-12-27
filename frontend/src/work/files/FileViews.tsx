@@ -42,6 +42,7 @@ export interface FileViewHandlers {
 }
 
 function metaText(item: FileItem, dirSizes?: Map<string, DirSizeState>): string {
+  if (item.fromChanges) return item.deleted ? '已删除' : ''
   if (item.deleted) return '已删除'
   if (item.isDir) {
     // 文件夹大小异步统计（与 svn-git 一致：加载中 "…"，超限加 "+"；链接失效不统计）
@@ -50,6 +51,17 @@ function metaText(item: FileItem, dirSizes?: Map<string, DirSizeState>): string 
   }
   if (item.linkBroken) return '链接失效'
   return formatFileSize(item.size)
+}
+
+/** 改动行数（+新增 −删除；改动平铺列表替代磁盘大小展示；2026-12-27） */
+function ChangeLines({ entry }: { entry?: FileChangeEntry }): ReactElement | null {
+  if (!entry || entry.added + entry.deleted <= 0) return null
+  return (
+    <>
+      <span className="work-files-stat-add">+{entry.added}</span>{' '}
+      <span className="work-files-stat-del">−{entry.deleted}</span>
+    </>
+  )
 }
 
 /** 网格视图（浏览）：图标 + 名称 + 大小/状态；双击文件夹进入、双击文件用系统程序打开 */
@@ -72,6 +84,8 @@ export function FileGrid({
     <div className="work-files-grid pui-scroll">
       {items.map((item) => {
         const meta = metaText(item, dirSizes)
+        const changeLines =
+          item.fromChanges && !item.deleted && item.change && item.change.added + item.change.deleted > 0
         return (
           <div
             key={item.rel}
@@ -113,7 +127,13 @@ export function FileGrid({
                 {item.dir}
               </span>
             ) : null}
-            {meta ? <span className="work-files-grid-meta">{meta}</span> : null}
+            {meta ? (
+              <span className="work-files-grid-meta">{meta}</span>
+            ) : changeLines ? (
+              <span className="work-files-grid-meta">
+                <ChangeLines entry={item.change} />
+              </span>
+            ) : null}
           </div>
         )
       })}
@@ -189,13 +209,19 @@ export function FileList({
             {item.change ? <FileBadge entry={item.change} /> : null}
           </span>
           <span className="work-files-row-size">
-            {item.deleted
-              ? '—'
-              : item.isDir
-                ? formatDirSize(dirSizes?.get(item.rel)) || '—'
-                : formatFileSize(item.size)}
+            {item.fromChanges
+              ? item.deleted || !item.change || item.change.added + item.change.deleted <= 0
+                ? '—'
+                : <ChangeLines entry={item.change} />
+              : item.deleted
+                ? '—'
+                : item.isDir
+                  ? formatDirSize(dirSizes?.get(item.rel)) || '—'
+                  : formatFileSize(item.size)}
           </span>
-          <span className="work-files-row-mtime">{item.deleted ? '—' : formatMtime(item.mtime)}</span>
+          <span className="work-files-row-mtime">
+            {item.deleted || item.fromChanges ? '—' : formatMtime(item.mtime)}
+          </span>
         </div>
       ))}
     </div>

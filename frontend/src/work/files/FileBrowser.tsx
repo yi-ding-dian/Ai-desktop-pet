@@ -195,6 +195,8 @@ export default function FileBrowser({
 
   const [view, setView] = useState<ViewMode>(loadView)
   const [filters, setFilters] = useState<Set<FileChangeStatus>>(() => new Set())
+  /** 「仅看改动」：平铺列出本任务全部改动文件（不选具体类型时用；2026-12-27） */
+  const [onlyChanges, setOnlyChanges] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   /** 树视图重挂载用（刷新时让已展开的目录重新取数据） */
@@ -262,6 +264,7 @@ export default function FileBrowser({
     searchSeqRef.current += 1
     setSelected(null)
     setFilters(new Set())
+    setOnlyChanges(false)
     setNotice(null)
     setQuery('')
     setLineQuery('')
@@ -300,6 +303,7 @@ export default function FileBrowser({
     previewDirtyRef.current = false
     setRel(parentRel(target) ?? '')
     setSelected(target)
+    setOnlyChanges(false)
     // 已删除的文件不在目录里：切到「删除」改动筛选（平铺列表）才能选中并显示详情
     setFilters(new Set<FileChangeStatus>(entry?.change === 'deleted' ? ['deleted'] : []))
   }, [focusFile, workspace, changes, setRel])
@@ -657,6 +661,10 @@ export default function FileBrowser({
 
   const counts = useMemo(() => fileChangeCounts(changes), [changes])
   const filtering = filters.size > 0
+  /** 「仅看改动」生效：没选具体类型时平铺列出全部改动 */
+  const showingChangesAll = onlyChanges && !filtering
+  /** 改动平铺视图（选中具体改动类型 或 仅看改动） */
+  const changesView = filtering || showingChangesAll
   const lineActive = searchMode === 'line'
   const searching = !lineActive && trimmedQuery.length > 0
   const matched = useMemo(() => listChangedFiles(changes, filters), [changes, filters])
@@ -667,7 +675,7 @@ export default function FileBrowser({
     return itemsFromEntries(visible, rel, changes)
   }, [entries, rel, changes, showHidden])
   // 文件夹大小（2026-12-27，对齐 svn-git）：浏览目录时对当前目录里的文件夹异步统计（树视图不显示）
-  const dirSizeActive = !filtering && !searching && !(lineActive && lineQuery.trim().length > 0)
+  const dirSizeActive = !changesView && !searching && !(lineActive && lineQuery.trim().length > 0)
   const dirPaths = useMemo(
     () =>
       dirSizeActive
@@ -692,8 +700,10 @@ export default function FileBrowser({
   const toggleChip = useCallback((key: string): void => {
     if (key === 'all') {
       setFilters(new Set())
+      setOnlyChanges(false)
       return
     }
+    setOnlyChanges(false)
     setFilters((previous) => {
       const next = new Set(previous)
       const kind = key as FileChangeStatus
@@ -702,6 +712,16 @@ export default function FileBrowser({
       return next
     })
   }, [])
+
+  /** 「仅看改动」：点亮 = 平铺全部改动；再点一次回到目录浏览（选中具体类型时点击 = 切回全部改动） */
+  const toggleOnlyChanges = useCallback((): void => {
+    if (showingChangesAll) {
+      setOnlyChanges(false)
+      return
+    }
+    setFilters(new Set())
+    setOnlyChanges(true)
+  }, [showingChangesAll])
 
   const handlers: FileViewHandlers = {
     selected,
@@ -792,9 +812,13 @@ export default function FileBrowser({
         />
       )
     }
-  } else if (filtering) {
+  } else if (changesView) {
     if (matched.length === 0) {
-      body = <div className="work-files-state">没有符合筛选条件的改动文件。</div>
+      body = (
+        <div className="work-files-state">
+          {filters.size > 0 ? '没有符合筛选条件的改动文件。' : '本任务没有改动任何文件。'}
+        </div>
+      )
     } else if (view === 'grid') {
       body = <FileGrid items={flatItems} flat workspace={workspace} {...handlers} />
     } else if (view === 'list') {
@@ -941,7 +965,7 @@ export default function FileBrowser({
                           : def.key === 'created'
                             ? counts.created
                             : counts.deleted
-                    const active = def.key === 'all' ? !filtering : filters.has(def.key)
+                    const active = def.key === 'all' ? !changesView : filters.has(def.key)
                     return (
                       <button
                         key={def.key}
@@ -962,6 +986,14 @@ export default function FileBrowser({
                       </button>
                     )
                   })}
+                  <button
+                    type="button"
+                    className={`work-files-tool${showingChangesAll ? ' active' : ''}`}
+                    title={`仅看改动：平铺列出本任务改动的全部文件（新增 ${counts.created} · 修改 ${counts.modified} · 删除 ${counts.deleted}）；再点一次回到目录浏览`}
+                    onClick={toggleOnlyChanges}
+                  >
+                    仅看改动
+                  </button>
                 </div>
               ) : null}
               <div className="work-files-group" role="group" aria-label="视图切换">
@@ -1123,7 +1155,7 @@ export default function FileBrowser({
           {searching && searchMode === 'file' && search?.truncated ? (
             <div className="work-files-notice">搜索结果较多，只显示前 {search.items.length} 项，请输入更精确的关键词。</div>
           ) : null}
-          {truncated && !filtering && !searching && !lineActive ? (
+          {truncated && !changesView && !searching && !lineActive ? (
             <div className="work-files-notice">条目太多，只显示前 2000 项。</div>
           ) : null}
 
