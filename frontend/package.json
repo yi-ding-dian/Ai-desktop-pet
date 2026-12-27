@@ -46,8 +46,8 @@
     "test:agent-files": "esbuild electron/agent/workspace-files.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-files.test.mjs && node out/tests/agent-files.test.mjs"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "^1.4.0",
-    "@earendil-works/pi-ai": "^1.4.0",
+    "@earendil-works/pi-agent-core": "^1.12.0",
+    "@earendil-works/pi-ai": "^1.12.0",
     "@playwright/mcp": "^0.0.88",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^22.10.2",
