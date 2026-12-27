@@ -17,7 +17,7 @@
   align-items: center;
   gap: 8px;
   margin-bottom: 4px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -63,7 +63,7 @@
   background: transparent;
   color: var(--ui-accent);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -87,7 +87,7 @@
   background: var(--ui-panel-faint);
   color: var(--ui-fg-dim);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
 }
@@ -162,13 +162,13 @@
   overflow-y: auto;
   overflow-x: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
 .task-diff-line {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   padding: 0 4px;
   border-radius: 3px;
   white-space: pre;
@@ -176,18 +176,18 @@
 
 .task-diff-prefix {
   flex: none;
-  width: 10px;
+  width: 12px;
   color: var(--ui-fg-faint);
   user-select: none;
 }
 
-/* 行号列（2026-12-27）：旧行号 | 新行号，右对齐等宽数字；新增行只有新行号、删除行只有旧行号 */
+/* 行号列（2026-12-27 改单列：删除行显示旧行号，新增/上下文行显示新行号，对齐 svn-git diff 观感） */
 .task-diff-no {
   flex: none;
-  width: 26px;
+  width: 38px;
   text-align: right;
   color: var(--ui-fg-faint);
-  opacity: 0.75;
+  opacity: 0.9;
   user-select: none;
   font-variant-numeric: tabular-nums;
 }
@@ -208,7 +208,7 @@
 }
 
 .task-diff-line-ctx {
-  color: var(--ui-fg-dim);
+  color: color-mix(in srgb, var(--ui-fg) 78%, var(--ui-fg-dim));
 }
 
 .task-diff-line-meta {
@@ -223,7 +223,7 @@
   background: transparent;
   color: var(--ui-link);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
@@ -234,7 +234,7 @@
 .task-diff-omitted {
   margin-top: 2px;
   color: var(--ui-fg-faint);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* 折叠组分批展开按钮（2026-12-25） */

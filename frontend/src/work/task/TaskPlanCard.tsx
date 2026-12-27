@@ -277,7 +277,7 @@ export default function TaskPlanCard({
           >
             <span className="task-plan-progress-fill" style={{ width: `${pct}%` }} />
           </div>
-          <ul className="task-plan-list">
+          <ul className="task-plan-list pui-scroll">
             {items.map((item) => (
               <li key={item.id} className={`task-plan-item task-plan-item-${item.status}`}>
                 <span className="task-plan-mark" aria-hidden="true">

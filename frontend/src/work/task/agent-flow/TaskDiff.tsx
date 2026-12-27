@@ -1,10 +1,10 @@
 /**
  * 文件修改 diff 摘要（2026-12-25）：任务工具行下方默认展示的紧凑 diff。
  *
- * 默认只显示前 10 行（看相关上下文即可），可展开全部（后端最多记录 120 行，
- * 超出部分提示未记录/见轨迹）。+ 绿色、- 红色、上下文灰色，改动块间省略行灰色斜体。
- * 2026-12-27 起每行带旧/新行号（两列，旧行号 | 新行号；新增行只有新行号，
- * 删除行只有旧行号）；旧记录没有行号时不显示这两列。
+ * 默认只显示前 10 行（看相关上下文即可），可展开全部（后端最多记录 400 行，
+ * 超出部分提示未保存/见轨迹）。+ 绿色、- 红色、上下文灰色，改动块间省略行灰色斜体。
+ * 2026-12-27 起每行带行号（单列，对齐 svn-git diff 观感：删除行显示旧行号，
+ * 新增/上下文行显示新行号）；旧记录没有行号时不显示行号列。
  */
 import { useState, type ReactElement } from 'react'
 import type { AgentStepDiff } from '../../../../electron/ipc/channels'
@@ -63,18 +63,15 @@ export default function TaskDiff({
           </button>
         ) : null}
       </div>
-      <div className="task-diff-lines">
+      <div className="task-diff-lines pui-scroll">
         {visible.map((line, index) => (
           <div key={index} className={`task-diff-line task-diff-line-${line.kind}`}>
             {showLineNos ? (
-              <>
-                <span className="task-diff-no" aria-hidden="true">
-                  {line.oldLine ?? ''}
-                </span>
-                <span className="task-diff-no" aria-hidden="true">
-                  {line.newLine ?? ''}
-                </span>
-              </>
+              <span className="task-diff-no" aria-hidden="true">
+                {line.kind === 'del'
+                  ? (line.oldLine ?? '')
+                  : (line.newLine ?? line.oldLine ?? '')}
+              </span>
             ) : null}
             <span className="task-diff-prefix" aria-hidden="true">
               {line.kind === 'add'
@@ -100,7 +97,7 @@ export default function TaskDiff({
       ) : null}
       {expanded && (diff.omitted ?? 0) > 0 ? (
         <div className="task-diff-omitted">
-          …还有 {diff.omitted} 行未记录（完整修改见轨迹）
+          仅记录了前 {diff.lines.length} 行，其余 {diff.omitted} 行未保存（完整修改见轨迹）
         </div>
       ) : null}
     </div>

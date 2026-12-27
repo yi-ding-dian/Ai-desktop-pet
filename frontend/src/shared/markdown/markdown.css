@@ -91,14 +91,14 @@
   border-radius: 8px;
 }
 
-/* 行内代码 */
+/* 行内代码（2026-12-27：轻胶囊 + 主题色，替代偏重的中性灰块） */
 .md-body code {
   font-family: ui-monospace, 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
-  font-size: 0.9em;
-  background: var(--ui-code-inline-bg);
-  color: var(--ui-code-fg);
-  padding: 0.14em 0.4em;
-  border-radius: 5px;
+  font-size: 0.88em;
+  padding: 0.1em 0.36em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ui-accent) 10%, transparent);
+  color: color-mix(in srgb, var(--ui-fg) 78%, var(--ui-accent));
 }
 
 /* 代码块（highlight.js github-dark 之上做板体化覆盖） */

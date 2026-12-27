@@ -218,14 +218,18 @@ body,
    窗口 400 高，bottom 118 → 输入行顶边 y≈250（兔子脚底 y≈242 + 8px 缝）——
    贴脚就近说话，不在窗口底部喊话。宽度 250 居中（不再横贯窗口）。改形象尺寸/窗口尺寸时同步 */
 .chat-panel {
+  /* 聊天面板缩放（2026-12-27）：宠物缩小（0.8×/0.9×）时输入条/附件/提示一起等比缩小，
+     与兔子视觉匹配；放大档位不跟随（保持 1.0 基准，避免输入条高于窗口底部预留的 32px）。
+     --pet-scale 由 shared/pet-scale 写到 documentElement（运行时随设置即时更新）。 */
+  --chat-ui-scale: min(1, var(--pet-scale, 1));
   position: absolute;
   left: 50%;
   bottom: 0;
   transform: translateX(-50%);
-  width: min(250px, calc(100vw - 30px));
+  width: min(calc(250px * var(--chat-ui-scale)), calc(100vw - 18px));
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: calc(6px * var(--chat-ui-scale));
   /* 附件 chip 从输入行向上生长，会伸到兔子脚下。.pet-view 有 z-index:1，
      本面板不写 z-index 时按 auto(0) 参与层叠，会被兔子画布盖住；
      提到 2，让文件名 chip / 输入行始终显示在宠物之上（2026-10-25）。 */
@@ -236,26 +240,27 @@ body,
 .chat-attachments {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: calc(4px * var(--chat-ui-scale));
   justify-content: center;
 }
 
 .chat-attachment-chip {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: calc(2px * var(--chat-ui-scale));
   max-width: 100%;
-  padding: 1px 2px 1px 8px;
+  padding: calc(1px * var(--chat-ui-scale)) calc(2px * var(--chat-ui-scale))
+    calc(1px * var(--chat-ui-scale)) calc(8px * var(--chat-ui-scale));
   border: 1px solid color-mix(in srgb, var(--chat-input-fg) 12%, transparent);
-  border-radius: 9px;
+  border-radius: calc(9px * var(--chat-ui-scale));
   background: color-mix(in srgb, var(--chat-input-bg) 72%, transparent);
   color: var(--chat-input-fg);
-  font-size: 11px;
-  line-height: 18px;
+  font-size: max(10.5px, calc(11px * var(--chat-ui-scale)));
+  line-height: calc(18px * var(--chat-ui-scale));
 }
 
 .chat-attachment-name {
-  max-width: 160px;
+  max-width: calc(160px * var(--chat-ui-scale));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -266,14 +271,14 @@ body,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: max(14px, calc(16px * var(--chat-ui-scale)));
+  height: max(14px, calc(16px * var(--chat-ui-scale)));
   padding: 0;
   border: none;
   border-radius: 50%;
   background: transparent;
   color: inherit;
-  font-size: 13px;
+  font-size: max(11px, calc(13px * var(--chat-ui-scale)));
   line-height: 1;
   opacity: 0.55;
   cursor: pointer;
@@ -286,11 +291,11 @@ body,
 /* 文件拖入提示（松手后转为附件 chip） */
 .chat-drop-hint {
   align-self: center;
-  padding: 4px 10px;
-  border-radius: 9px;
+  padding: calc(4px * var(--chat-ui-scale)) calc(10px * var(--chat-ui-scale));
+  border-radius: calc(9px * var(--chat-ui-scale));
   background: color-mix(in srgb, var(--ui-accent) 88%, transparent);
   color: #fff;
-  font-size: 11px;
+  font-size: max(10.5px, calc(11px * var(--chat-ui-scale)));
   line-height: 1.4;
   pointer-events: none;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
@@ -299,14 +304,14 @@ body,
 /* 一次性提示（文件分析丢历史等）：轻量、自动消失，不挡输入行 */
 .chat-notice {
   align-self: center;
-  max-width: 340px;
-  max-height: 200px;
+  max-width: min(calc(340px * var(--chat-ui-scale)), calc(100vw - 16px));
+  max-height: calc(200px * var(--chat-ui-scale));
   overflow-y: auto;
-  padding: 6px 10px;
-  border-radius: 9px;
+  padding: calc(6px * var(--chat-ui-scale)) calc(10px * var(--chat-ui-scale));
+  border-radius: calc(9px * var(--chat-ui-scale));
   background: var(--ui-overlay);
   color: var(--ui-overlay-fg);
-  font-size: 11px;
+  font-size: max(10.5px, calc(11px * var(--chat-ui-scale)));
   line-height: 1.45;
   /* 记忆本列表等一次性提示会带换行与较长 URL：保留换行、左对齐、可滚动 */
   text-align: left;
@@ -331,13 +336,13 @@ body,
   --chat-idle-alpha: 45%;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: calc(2px * var(--chat-ui-scale));
   box-sizing: border-box;
   width: 100%;
-  height: 32px;
-  padding: 0 3px 0 4px;
+  height: calc(32px * var(--chat-ui-scale));
+  padding: 0 calc(3px * var(--chat-ui-scale)) 0 calc(4px * var(--chat-ui-scale));
   border: 1px solid color-mix(in srgb, var(--chat-input-fg) 14%, transparent);
-  border-radius: 16px;
+  border-radius: calc(16px * var(--chat-ui-scale));
   background: var(--chat-input-bg); /* 旧渲染器回退：不认 color-mix 时保持实底 */
   background: color-mix(in srgb, var(--chat-input-bg) var(--chat-idle-alpha), transparent);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
@@ -367,8 +372,8 @@ body,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: max(18px, calc(22px * var(--chat-ui-scale)));
+  height: max(18px, calc(22px * var(--chat-ui-scale)));
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -377,6 +382,18 @@ body,
   opacity: 0.45;
   cursor: pointer;
   transition: opacity 160ms ease-out;
+}
+
+/* 按钮内的 SVG 图标跟着面板缩放（图标尺寸写死在 SVG 属性上，需要 CSS 覆盖） */
+.chat-attach svg,
+.chat-send svg {
+  width: max(11px, calc(13px * var(--chat-ui-scale)));
+  height: max(11px, calc(13px * var(--chat-ui-scale)));
+}
+
+.chat-stop svg {
+  width: max(9px, calc(10px * var(--chat-ui-scale)));
+  height: max(9px, calc(10px * var(--chat-ui-scale)));
 }
 
 .chat-panel:hover .chat-attach:not(:disabled),
@@ -393,12 +410,12 @@ body,
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: 0 8px;
+  padding: 0 calc(8px * var(--chat-ui-scale));
   border: none;
-  border-radius: 14px;
+  border-radius: calc(14px * var(--chat-ui-scale));
   background: transparent;
   color: var(--chat-input-fg);
-  font-size: 12px;
+  font-size: max(11px, calc(12px * var(--chat-ui-scale)));
   outline: none;
   user-select: text;
   -webkit-user-select: text;
@@ -429,8 +446,8 @@ body,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: calc(26px * var(--chat-ui-scale));
+  height: calc(26px * var(--chat-ui-scale));
   padding: 0;
   border: none;
   border-radius: 50%;

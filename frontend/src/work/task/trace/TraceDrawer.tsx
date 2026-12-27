@@ -417,7 +417,7 @@ export default function TraceDrawer({
               {record.systemPrompt ? (
                 <details className="trace-detail">
                   <summary>系统提示词快照</summary>
-                  <pre className="trace-pre">{record.systemPrompt}</pre>
+                  <pre className="trace-pre pui-scroll">{record.systemPrompt}</pre>
                 </details>
               ) : null}
             </div>
@@ -463,7 +463,7 @@ export default function TraceDrawer({
                     <span className="trace-kind-tag trace-tag-think">思考</span>
                     {record.thinking.length} 字
                   </summary>
-                  <pre className="trace-pre trace-pre-think">
+                  <pre className="trace-pre trace-pre-think pui-scroll">
                     <Highlighted text={record.thinking} tokens={queryTokens} />
                   </pre>
                 </details>
@@ -473,7 +473,7 @@ export default function TraceDrawer({
                   <div className="trace-block-head">
                     <span className="trace-kind-tag trace-tag-reply">回复</span>
                   </div>
-                  <pre className="trace-pre trace-pre-text trace-pre-reply">
+                  <pre className="trace-pre trace-pre-text trace-pre-reply pui-scroll">
                     <Highlighted text={record.text} tokens={queryTokens} />
                   </pre>
                 </div>
@@ -512,7 +512,7 @@ export default function TraceDrawer({
                 <summary title={argsSummary}>
                   参数{argsSummary ? ` · ${argsSummary}` : ''}
                 </summary>
-                <pre className="trace-pre">
+                <pre className="trace-pre pui-scroll">
                   <Highlighted text={prettyJson(record.args)} tokens={queryTokens} />
                 </pre>
               </details>
@@ -573,7 +573,7 @@ export default function TraceDrawer({
                     </>
                   ) : null}
                 </summary>
-                <pre className="trace-pre">
+                <pre className="trace-pre pui-scroll">
                   <Highlighted text={record.output} tokens={queryTokens} />
                 </pre>
               </details>

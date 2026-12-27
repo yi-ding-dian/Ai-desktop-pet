@@ -66,7 +66,7 @@ export default function ThinkingBlock({
           {open ? '▾' : '▸'}
         </span>
       </button>
-      {open ? <div className="work-thinking-text">{reasoning}</div> : null}
+      {open ? <div className="work-thinking-text pui-scroll">{reasoning}</div> : null}
     </div>
   )
 }

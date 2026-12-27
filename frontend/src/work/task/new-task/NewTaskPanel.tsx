@@ -100,7 +100,7 @@ export default function NewTaskPanel({
   }
 
   return (
-    <div className="task-hero">
+    <div className="task-hero pui-scroll">
       <div className="task-hero-title">你好，要做什么？</div>
       <div className="task-hero-sub">写代码、分析文档、查系统、拆解任务都可以</div>
       <div

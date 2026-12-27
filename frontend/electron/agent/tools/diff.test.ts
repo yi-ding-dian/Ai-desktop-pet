@@ -147,12 +147,13 @@ function main(): void {
   })
 
   check('write_file：行数超过上限时截断并记录 omitted', () => {
-    const content = Array.from({ length: 150 }, (_, i) => `line ${i}`).join('\n')
+    const total = MAX_STEP_DIFF_LINES + 30
+    const content = Array.from({ length: total }, (_, i) => `line ${i}`).join('\n')
     const diff = buildStepDiff('write_file', { path: 'big.txt', content }, root)
     assert.ok(diff)
-    assert.equal(diff.added, 150)
+    assert.equal(diff.added, total)
     assert.equal(diff.lines.length, MAX_STEP_DIFF_LINES)
-    assert.equal(diff.omitted, 150 - MAX_STEP_DIFF_LINES)
+    assert.equal(diff.omitted, total - MAX_STEP_DIFF_LINES)
   })
 
   check('其它工具/无路径：不生成 diff', () => {

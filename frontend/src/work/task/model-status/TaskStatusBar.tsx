@@ -130,7 +130,7 @@ export default function TaskStatusBar({
             </span>
           </button>
           {thinkingOpen ? (
-            <div className="task-thinking-menu" role="menu">
+            <div className="task-thinking-menu pui-scroll" role="menu">
               {(llmStatus.profiles?.length ?? 0) > 0 ? (
                 <>
                   <div className="task-thinking-menu-head">

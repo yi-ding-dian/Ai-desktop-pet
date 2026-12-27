@@ -669,6 +669,9 @@ export default function WorkApp(): ReactElement {
               setNewTaskTick((value) => value + 1)
             }}
             focusFile={fileFocus}
+            onFocusFileHandled={(tick) =>
+              setFileFocus((current) => (current && current.tick === tick ? null : current))
+            }
             onShowTask={() => openTaskTab()}
             onShowTaskAtStep={(stepId) => openTaskTab(stepId)}
           />

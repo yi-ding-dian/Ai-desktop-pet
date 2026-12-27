@@ -164,7 +164,8 @@ export default function FileBrowser({
   onNewTask,
   onShowTask,
   onShowTaskAtStep,
-  focusFile = null
+  focusFile = null,
+  onFocusFileHandled
 }: {
   /** 左栏点「新任务」：切回任务标签的新任务草稿页 */
   onNewTask?: () => void
@@ -174,6 +175,8 @@ export default function FileBrowser({
   onShowTaskAtStep?: (stepId: string) => void
   /** 任务/文件联动：任务页「查看文件 →」跳过来的目标文件（workspace 匹配后应用，tick 去重；2026-12-27） */
   focusFile?: { rel: string; workspace: string; tick: number } | null
+  /** 定位已应用：通知上层清掉 focusFile（避免后续手动进入文件页还带着旧定位请求；2026-12-27） */
+  onFocusFileHandled?: (tick: number) => void
 } = {}): ReactElement {
   const {
     activeTaskId,
@@ -306,7 +309,33 @@ export default function FileBrowser({
     setOnlyChanges(false)
     // 已删除的文件不在目录里：切到「删除」改动筛选（平铺列表）才能选中并显示详情
     setFilters(new Set<FileChangeStatus>(entry?.change === 'deleted' ? ['deleted'] : []))
-  }, [focusFile, workspace, changes, setRel])
+    onFocusFileHandled?.(focus.tick)
+  }, [focusFile, workspace, changes, setRel, onFocusFileHandled])
+
+  // 选中任务默认视角（2026-12-27）：
+  //  - 有改动 → 「仅看改动」+ 树（先看这个任务改了什么）；不写 localStorage，目录浏览的视图偏好保留；
+  //  - 无改动 → 退回目录浏览并用用户偏好的视图；
+  //  - 从任务页 diff「查看文件 →」定位具体文件时不套默认（保留定位结果）；
+  //  - 同一任务只应用一次：用户手动点「全部」/切视图后不自动改回；切到别的任务再回来才重新应用。
+  const autoTaskRef = useRef('')
+  useEffect(() => {
+    if (!taskActive || !workspace) {
+      autoTaskRef.current = ''
+      return
+    }
+    const id = activeTaskId || workspace
+    if (autoTaskRef.current === id) return
+    autoTaskRef.current = id
+    if (focusFile && focusFile.workspace === workspace) return
+    if (changes.size > 0) {
+      setFilters(new Set())
+      setOnlyChanges(true)
+      setView('tree')
+    } else {
+      setOnlyChanges(false)
+      setView(loadView())
+    }
+  }, [taskActive, workspace, activeTaskId, changes, focusFile])
 
   /** 切回任务标签前：预览有未保存修改时先确认（2026-12-27） */
   const confirmLeavePreview = useCallback(async (): Promise<boolean> => {
@@ -701,6 +730,8 @@ export default function FileBrowser({
     if (key === 'all') {
       setFilters(new Set())
       setOnlyChanges(false)
+      // 回到目录浏览：恢复用户偏好的视图（自动默认的树视图不落盘，不覆盖浏览偏好）
+      setView(loadView())
       return
     }
     setOnlyChanges(false)
@@ -717,6 +748,7 @@ export default function FileBrowser({
   const toggleOnlyChanges = useCallback((): void => {
     if (showingChangesAll) {
       setOnlyChanges(false)
+      setView(loadView())
       return
     }
     setFilters(new Set())
@@ -816,7 +848,9 @@ export default function FileBrowser({
     if (matched.length === 0) {
       body = (
         <div className="work-files-state">
-          {filters.size > 0 ? '没有符合筛选条件的改动文件。' : '本任务没有改动任何文件。'}
+          {filters.size > 0
+            ? '没有符合筛选条件的改动文件。'
+            : '本任务没有改动任何文件（点「全部」浏览工作区）。'}
         </div>
       )
     } else if (view === 'grid') {

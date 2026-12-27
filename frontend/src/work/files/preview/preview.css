@@ -123,16 +123,16 @@
 .work-files-pv-code {
   padding: 8px 0 14px;
   font-family: var(--ui-font-mono);
-  font-size: 12px;
-  line-height: 19px;
+  font-size: 12.5px;
+  line-height: 20px;
 }
 
 .work-files-pv-line {
   display: flex;
   align-items: flex-start;
-  min-height: 19px;
+  min-height: 20px;
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 19px;
+  contain-intrinsic-block-size: auto 20px;
 }
 
 .work-files-pv-line:hover {

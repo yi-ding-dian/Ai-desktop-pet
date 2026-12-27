@@ -12,8 +12,8 @@ import { isAbsolute, relative, sep } from 'node:path'
 import { resolveDeletionTarget, resolveMutationTarget } from '../workspace'
 import type { AgentFileChange, AgentStepDiff, AgentStepDiffLine } from '../types'
 
-/** 一个步骤最多记录的 diff 行数（含上下文/省略行） */
-export const MAX_STEP_DIFF_LINES = 120
+/** 一个步骤最多记录的 diff 行数（含上下文/省略行；2026-12-27 120→400，常见大文件可完整记录） */
+export const MAX_STEP_DIFF_LINES = 400
 /** 改动前后各带多少行上下文 */
 const CONTEXT_LINES = 2
 /** 读取旧文件内容的大小上限（超过则不做上下文/行级 diff） */

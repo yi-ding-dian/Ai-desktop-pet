@@ -101,7 +101,7 @@ function ThinkingBlock({
       </button>
       {open ? (
         <pre
-          className="task-think-body"
+          className="task-think-body pui-scroll"
           ref={bodyRef}
           onScroll={(event) => {
             const el = event.currentTarget
@@ -223,7 +223,7 @@ function ToolRow({
           <span className="task-file-change-open">查看文件 →</span>
         </button>
       ) : null}
-      {showDetail && step.detail ? <pre className="task-tool-detail">{step.detail}</pre> : null}
+      {showDetail && step.detail ? <pre className="task-tool-detail pui-scroll">{step.detail}</pre> : null}
     </div>
   )
 }
@@ -752,7 +752,7 @@ export default function AgentFlow({
             <pre className="task-approval-cmd">{approval.command}</pre>
           ) : null}
           {approval.preview ? (
-            <pre className="task-approval-preview">{approval.preview}</pre>
+            <pre className="task-approval-preview pui-scroll">{approval.preview}</pre>
           ) : null}
           <div className="task-approval-actions">
             <button type="button" className="task-btn" onClick={() => onApprove(false)}>
