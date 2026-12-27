@@ -4,30 +4,33 @@
  * 工具调用（完整参数/结果/耗时）、权限决策、提问与待办。支持复制与导出 JSONL / Markdown。
  */
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import type { AgentTraceRecord } from '../../../electron/ipc/channels'
-import { copyText } from '../shared/clipboard'
-import { agentBridge } from './agent-bridge'
-import { formatCost, formatTokens } from '../shared/format-value'
+import type { AgentTraceRecord } from '../../../../electron/ipc/channels'
+import { copyText } from '../../shared/clipboard'
+import { agentBridge } from '../agent-bridge'
+import { formatCost, formatTokens } from '../../shared/format-value'
 import {
   computeTraceStats,
   filterTraceByRound,
-  filterTraceRecords,
   findRoundOfTurn,
   formatTraceClock,
   formatTraceDuration,
   hitRateOf,
   tokensPerSecondOf,
+  traceToJsonl,
+  traceToMarkdown,
+  traceSandboxLabel
+} from './trace-markdown'
+import {
+  filterTraceRecords,
   TRACE_TYPE_FILTERS,
   traceArgsSummary,
   traceQueryTokens,
-  traceToJsonl,
-  traceToMarkdown,
-  traceSandboxLabel,
   traceToolCounts,
   traceToolTitle,
   traceTypeCounts,
   type TraceTypeKey
-} from './trace-markdown'
+} from './trace-filter'
+import './trace.css'
 
 export interface TraceDrawerProps {
   taskId: string

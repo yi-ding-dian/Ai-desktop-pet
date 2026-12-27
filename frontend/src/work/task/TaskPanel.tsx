@@ -48,7 +48,7 @@ import { useTaskWorkspace } from './useTaskWorkspace'
 import TaskStatusBar from './model-status/TaskStatusBar'
 import { useTaskStatus } from './model-status/useTaskStatus'
 import TaskContextMenu, { type TaskMenu } from './TaskContextMenu'
-import TraceDrawer from './TraceDrawer'
+import TraceDrawer from './trace/TraceDrawer'
 
 const STATUS_TEXT: Record<AgentState['status'], string> = {
   idle: '待命',

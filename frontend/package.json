@@ -40,7 +40,7 @@
     "test:agent-sandbox": "esbuild electron/agent/sandbox/sandbox.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-sandbox.test.mjs && node out/tests/agent-sandbox.test.mjs",
     "test:agent-compact": "esbuild electron/agent/compact.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-compact.test.mjs && node out/tests/agent-compact.test.mjs",
     "test:agent-diff": "esbuild electron/agent/tools/diff.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-diff.test.mjs && node out/tests/agent-diff.test.mjs",
-    "test:agent-trace": "esbuild electron/agent/trace.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-trace.test.mjs && esbuild src/work/task/trace-markdown.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-trace-markdown.test.mjs && node out/tests/agent-trace.test.mjs && node out/tests/work-trace-markdown.test.mjs",
+    "test:agent-trace": "esbuild electron/agent/trace.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-trace.test.mjs && esbuild src/work/task/trace/trace-markdown.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-trace-markdown.test.mjs && esbuild src/work/task/trace/trace-filter.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-trace-filter.test.mjs && node out/tests/agent-trace.test.mjs && node out/tests/work-trace-markdown.test.mjs && node out/tests/work-trace-filter.test.mjs",
     "test:mcp": "esbuild electron/mcp/mcp.test.ts --bundle --platform=node --format=esm --outfile=out/tests/mcp.test.mjs && node out/tests/mcp.test.mjs"
   },
   "devDependencies": {
