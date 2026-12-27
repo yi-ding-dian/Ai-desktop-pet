@@ -16,6 +16,7 @@ import {
   writeWorkspaceFile
 } from './workspace-file-content'
 import {
+  getWorkspaceDirSize,
   listWorkspaceDir,
   searchWorkspaceContent,
   searchWorkspaceFiles,
@@ -41,7 +42,17 @@ function check(name: string, fn: () => void): void {
   }
 }
 
-function main(): void {
+async function checkAsync(name: string, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn()
+    console.log(`ok - ${name}`)
+  } catch (err) {
+    console.error(`FAIL - ${name}`)
+    throw err
+  }
+}
+
+async function main(): Promise<void> {
   check('根目录：目录在前，文件按自然排序，带大小与时间', () => {
     const listing = listWorkspaceDir(root, '')
     assert.equal(listing.workspace, root)
@@ -249,8 +260,49 @@ function main(): void {
     assert.deepEqual(parseAppCommand('notepad.exe', 'D:\\x.txt'), ['notepad.exe', 'D:\\x.txt'])
   })
 
+  await checkAsync('文件夹大小：递归累加普通文件（含隐藏/依赖目录），不跟随符号链接', async () => {
+    const sized = path.join(root, 'sized')
+    fs.mkdirSync(path.join(sized, 'deep'), { recursive: true })
+    fs.mkdirSync(path.join(sized, '.hidden-dir'), { recursive: true })
+    fs.writeFileSync(path.join(sized, 'a.txt'), 'abc') // 3
+    fs.writeFileSync(path.join(sized, 'deep', 'b.txt'), '12345') // 5
+    fs.writeFileSync(path.join(sized, '.hidden-dir', 'c.txt'), 'xy') // 2
+    fs.writeFileSync(path.join(base, 'outside-2.txt'), 'z'.repeat(100)) // 工作区外，不应计入
+    let linked = false
+    try {
+      fs.symlinkSync(base, path.join(sized, 'link-out'), 'junction')
+      linked = true
+    } catch {
+      /* 无权限创建链接的环境跳过 */
+    }
+    const res = await getWorkspaceDirSize(root, 'sized', true)
+    assert.equal(res.size, 10)
+    assert.equal(res.files, 3)
+    assert.equal(res.partial, false)
+    if (linked) {
+      const listing = listWorkspaceDir(root, 'sized')
+      assert.ok(listing.entries.some((entry) => entry.name === 'link-out' && entry.isSymlink))
+    }
+  })
+
+  await checkAsync('文件夹大小：缓存命中不重扫；force=true 重新统计新文件', async () => {
+    const sized = path.join(root, 'sized')
+    fs.writeFileSync(path.join(sized, 'd.txt'), 'wxyz') // 4
+    const cached = await getWorkspaceDirSize(root, 'sized')
+    assert.equal(cached.size, 10)
+    const forced = await getWorkspaceDirSize(root, 'sized', true)
+    assert.equal(forced.size, 14)
+    assert.equal(forced.files, 4)
+  })
+
+  await checkAsync('文件夹大小：越界 / 文件 / 不存在给出可读错误', async () => {
+    await assert.rejects(() => getWorkspaceDirSize(root, '..'), /超出工作区范围/)
+    await assert.rejects(() => getWorkspaceDirSize(root, 'b.txt'), /不是文件夹/)
+    await assert.rejects(() => getWorkspaceDirSize(root, 'no-such-dir'), /目录不存在或无法访问/)
+  })
+
   fs.rmSync(base, { recursive: true, force: true })
   console.log('workspace-files.test 全部通过')
 }
 
-main()
+void main()

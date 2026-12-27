@@ -33,6 +33,7 @@ export type {
   WorkspaceDirEntry,
   WorkspaceDirListing,
   WorkspaceDirResult,
+  WorkspaceDirSizeResult,
   WorkspaceLineMatch,
   WorkspaceLineScanResult,
   WorkspaceFileRead,

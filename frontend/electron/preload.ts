@@ -82,6 +82,7 @@ import {
   type OpenWithLaunchResult,
   type WorkspaceContentResult,
   type WorkspaceDirResult,
+  type WorkspaceDirSizeResult,
   type WorkspaceFileRead,
   type WorkspaceFileWriteResult,
   type WorkspaceLineScanResult,
@@ -703,6 +704,10 @@ const api: PetBridgeApi = {
 
     listDir(workspace: string, rel = ''): Promise<WorkspaceDirResult> {
       return ipcRenderer.invoke(IPC_AGENT.LIST_DIR, workspace, rel)
+    },
+
+    dirSize(workspace: string, rel = '', force = false): Promise<WorkspaceDirSizeResult> {
+      return ipcRenderer.invoke(IPC_AGENT.DIR_SIZE, workspace, rel, force === true)
     },
 
     searchFiles(workspace: string, query: string): Promise<WorkspaceSearchResult> {

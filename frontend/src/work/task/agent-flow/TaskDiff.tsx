@@ -11,7 +11,14 @@ import type { AgentStepDiff } from '../../../../electron/ipc/channels'
 
 const DEFAULT_VISIBLE_LINES = 10
 
-export default function TaskDiff({ diff }: { diff: AgentStepDiff }): ReactElement | null {
+export default function TaskDiff({
+  diff,
+  onOpen
+}: {
+  diff: AgentStepDiff
+  /** 切到文件标签查看这个文件（2026-12-27；不传则路径不可点） */
+  onOpen?: () => void
+}): ReactElement | null {
   const [expanded, setExpanded] = useState(false)
   if (diff.lines.length === 0 && !diff.omitted) return null
   const totalKnown = diff.lines.length + (diff.omitted ?? 0)
@@ -25,14 +32,35 @@ export default function TaskDiff({ diff }: { diff: AgentStepDiff }): ReactElemen
     <div className="task-diff">
       <div className="task-diff-head">
         {diff.path ? (
-          <span className="task-diff-path" title={diff.path}>
-            {diff.path}
-          </span>
+          onOpen ? (
+            <button
+              type="button"
+              className="task-diff-path task-diff-path-link"
+              title={`在「文件」标签查看 ${diff.path}`}
+              onClick={onOpen}
+            >
+              {diff.path}
+            </button>
+          ) : (
+            <span className="task-diff-path" title={diff.path}>
+              {diff.path}
+            </span>
+          )
         ) : null}
         <span className="task-diff-stat task-diff-stat-add">+{diff.added}</span>
         <span className="task-diff-stat task-diff-stat-del">−{diff.deleted}</span>
         {hasMore && !expanded ? (
           <span className="task-diff-count">共 {totalKnown} 行差量</span>
+        ) : null}
+        {onOpen ? (
+          <button
+            type="button"
+            className="task-diff-open"
+            title="切到「文件」标签查看这个文件（含完整改动详情）"
+            onClick={onOpen}
+          >
+            查看文件 →
+          </button>
         ) : null}
       </div>
       <div className="task-diff-lines">

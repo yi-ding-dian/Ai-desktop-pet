@@ -14,6 +14,7 @@
  *  - work-task-diff.css      文件修改 diff 与折叠组分批展开
  *  - work-task-plan.css      右侧悬浮计划卡
  *  - work-files.css          文件标签（只读工作区浏览 + 本任务改动过滤 + 改动详情；2026-12-27）
+ *  - work-context.css        任务 / 文件标签联动（成组标签 + 改动角标 + 上下文条；2026-12-27）
  *  - work-conversation.css   对话左栏 .conv-*（必须最后：覆盖共用 .task-* 样式）
  * @import 顺序即级联顺序，调整前先确认覆盖关系。
  * ========================================================================= */
@@ -29,4 +30,5 @@
 @import './styles/work-task-diff.css';
 @import './styles/work-task-plan.css';
 @import './styles/work-files.css';
+@import './styles/work-context.css';
 @import './styles/work-conversation.css';

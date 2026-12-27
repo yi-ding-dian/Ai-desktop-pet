@@ -908,6 +908,45 @@ body.work-files-resizing * {
   font-variant-numeric: tabular-nums;
 }
 
+/* 改动来自当前任务（2026-12-27，任务/文件联动） */
+.work-files-detail-origin {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.work-root .work-files-detail-step-jump {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.work-root .work-files-detail-step-jump:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-strong);
+}
+
+.work-root .work-files-detail-step-jump:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
+}
+
 .work-files-detail-step-time {
   flex: none;
   margin-left: auto;

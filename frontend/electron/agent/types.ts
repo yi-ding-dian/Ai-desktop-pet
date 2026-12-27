@@ -350,6 +350,14 @@ export type WorkspaceDirResult =
   | { ok: true; listing: WorkspaceDirListing }
   | { ok: false; error: string }
 
+/**
+ * agent:dir-size 的结果（文件夹总大小；2026-12-27，对齐 svn-git directory-size）：
+ * partial=true 表示超出文件数 / 耗时上限提前停止，size 只是已统计部分。
+ */
+export type WorkspaceDirSizeResult =
+  | { ok: true; size: number; files: number; partial?: boolean }
+  | { ok: false; error: string }
+
 /** 工作区文件名搜索命中项（agent:search-files；2026-12-27；只搜文件不搜目录） */
 export interface WorkspaceSearchItem extends WorkspaceDirEntry {
   /** 相对工作区路径（正斜杠） */

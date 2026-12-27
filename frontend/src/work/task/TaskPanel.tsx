@@ -47,6 +47,8 @@ import { showConfirm } from '../../shared/ui'
 import { useTaskStatus } from './model-status/useTaskStatus'
 import TaskContextMenu, { type TaskMenu } from './TaskContextMenu'
 import TraceDrawer from './trace/TraceDrawer'
+import TaskContextBar from '../shared/TaskContextBar'
+import { collectFileChanges, fileChangeCounts } from '../files/file-changes'
 
 const STATUS_TEXT: Record<AgentState['status'], string> = {
   idle: '待命',
@@ -86,6 +88,12 @@ export interface TaskPanelProps {
   hidden?: boolean
   /** 文件标签点「新任务」：递增后切回新任务草稿页（2026-12-27） */
   newTaskTick?: number
+  /** 任务/文件联动：上下文条「查看文件 →」切到文件标签（2026-12-27） */
+  onShowFiles?: () => void
+  /** 任务/文件联动：diff 卡片「查看文件 →」切到文件标签并定位到该文件（2026-12-27） */
+  onOpenFile?: (path: string, workspace: string) => void
+  /** 任务/文件联动：从文件页「在任务中查看」跳过来，定位到指定步骤（2026-12-27） */
+  focusStep?: { stepId: string; tick: number } | null
 }
 
 /** 去掉 IPC 包装后的可读错误（invoke reject 会带 "Error invoking remote method ..." 前缀） */
@@ -97,7 +105,10 @@ export default function TaskPanel({
   onDraftHandled,
   immersive = false,
   hidden = false,
-  newTaskTick = 0
+  newTaskTick = 0,
+  onShowFiles,
+  onOpenFile,
+  focusStep = null
 }: TaskPanelProps = {}): ReactElement {
   const [state, setState] = useState<AgentState | null>(null)
   /** 顶部：模型/余额/思考强度（2026-10-26 抽到 useTaskStatus） */
@@ -166,6 +177,7 @@ export default function TaskPanel({
     handleScroll,
     jumpToBottom,
     locateHistoryItem,
+    locateStep,
     toggleExpanded,
     resetHighlight
   } = useTaskFlow({ linkHover, onNotice: setFileNotice })
@@ -331,6 +343,42 @@ export default function TaskPanel({
   const stickToBottom = useCallback((): void => {
     stickRef.current = true
   }, [stickRef])
+
+  // 文件页「在任务中查看」：定位并高亮指定步骤；步骤被旧过程折叠时强制展开完整过程再重试（2026-12-27）
+  const [focusFullTick, setFocusFullTick] = useState(0)
+  useEffect(() => {
+    if (!focusStep) return
+    const stepId = focusStep.stepId
+    let cancelled = false
+    let attempts = 0
+    let timer = 0
+    const tryLocate = (): void => {
+      if (cancelled) return
+      if (locateStep(stepId)) return
+      attempts += 1
+      if (attempts === 1) setFocusFullTick((value) => value + 1)
+      if (attempts <= 12) {
+        timer = window.setTimeout(tryLocate, 100)
+        return
+      }
+      setFileNotice('这一步太久了，已不在当前视图里')
+      window.setTimeout(() => {
+        if (!cancelled) setFileNotice(null)
+      }, 3000)
+    }
+    // 等切回任务标签后布局稳定再定位
+    timer = window.setTimeout(tryLocate, 60)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [focusStep, locateStep])
+
+  /** 本次任务改动统计（上下文条用；与标签上「文件 N」角标同口径） */
+  const taskCounts = useMemo(
+    () => fileChangeCounts(collectFileChanges(state?.steps ?? [])),
+    [state?.steps]
+  )
 
   // 任务执行：启动/发送/切换/审批/回答/计划（2026-10-26 抽到 useTaskExecution）
   const {
@@ -543,6 +591,17 @@ export default function TaskPanel({
               />
             </header>
 
+            {state && state.status !== 'idle' && state.id ? (
+              <TaskContextBar
+                variant="task"
+                taskActive
+                title={state.task}
+                status={state.status}
+                counts={taskCounts}
+                onShowFiles={onShowFiles}
+              />
+            ) : null}
+
             <div
               className="task-scroll pui-scroll"
               ref={scrollRef}
@@ -583,6 +642,12 @@ export default function TaskPanel({
                   setMenu({ kind: 'command', text: command, x, y })
                 }
                 onApprove={approve}
+                onOpenFile={
+                  onOpenFile
+                    ? (path) => onOpenFile(path, state?.workspace ?? '')
+                    : undefined
+                }
+                focusFullTick={focusFullTick}
               />
             </div>
 

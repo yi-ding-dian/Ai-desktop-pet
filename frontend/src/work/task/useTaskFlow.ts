@@ -40,6 +40,8 @@ export interface TaskFlowControls {
   handleScroll: () => void
   jumpToBottom: () => void
   locateHistoryItem: (item: ComposerHistoryItem) => void
+  /** 定位到指定步骤并短暂高亮（从文件页「在任务中查看」跳转；2026-12-27）；找不到返回 false */
+  locateStep: (stepId: string) => boolean
   toggleExpanded: (step: AgentStep) => void
   /** 切换任务时清掉定位高亮 */
   resetHighlight: () => void
@@ -182,6 +184,26 @@ export function useTaskFlow({
     [onNotice]
   )
 
+  /** 定位到指定步骤并短暂高亮（从文件页「在任务中查看」跳转；2026-12-27）：找不到返回 false，由调用方重试 */
+  const locateStep = useCallback((stepId: string): boolean => {
+    const scroller = scrollRef.current
+    if (!scroller) return false
+    const target = scroller.querySelector<HTMLElement>(
+      `[data-step-id="${CSS.escape(stepId)}"]`
+    )
+    if (!target) return false
+    stickRef.current = false
+    setShowJump(true)
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    setFlashId(stepId)
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashId(null)
+      flashTimerRef.current = null
+    }, 1_300)
+    return true
+  }, [])
+
   const clearHoverCard = useCallback((): void => setHoverCard(null), [])
 
   const toggleExpanded = useCallback((step: AgentStep): void => {    setExpanded((current) => {
@@ -208,6 +230,7 @@ export function useTaskFlow({
     handleScroll,
     jumpToBottom,
     locateHistoryItem,
+    locateStep,
     toggleExpanded,
     resetHighlight
   }

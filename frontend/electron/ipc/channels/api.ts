@@ -21,6 +21,7 @@ import type {
   OpenWithLaunchResult,
   WorkspaceContentResult,
   WorkspaceDirResult,
+  WorkspaceDirSizeResult,
   WorkspaceFileRead,
   WorkspaceFileWriteResult,
   WorkspaceLineScanResult,
@@ -440,6 +441,8 @@ export interface PetBridgeApi {
     getMcpStatus(connect?: boolean, serverId?: string): Promise<McpServerStatus[]>
     /** 工作区目录只读列表（文件标签浏览用；rel 为相对工作区的路径，根目录传 ''） */
     listDir(workspace: string, rel?: string): Promise<WorkspaceDirResult>
+    /** 工作区文件夹总大小（网格/列表异步显示；force=true 跳过主进程 30 秒缓存重新扫描） */
+    dirSize(workspace: string, rel?: string, force?: boolean): Promise<WorkspaceDirSizeResult>
     /** 工作区文件名搜索（只搜文件不搜目录；跳过依赖/隐藏目录；最多 200 条） */
     searchFiles(workspace: string, query: string): Promise<WorkspaceSearchResult>
     /** 工作区文件内容搜索（跳过二进制/超大/隐藏/依赖目录；每文件最多 5 条、全局最多 200 条） */

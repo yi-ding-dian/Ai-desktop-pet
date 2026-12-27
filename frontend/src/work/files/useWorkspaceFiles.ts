@@ -19,6 +19,9 @@ export interface WorkspaceFilesState {
   activeTaskId: string
   /** 当前是否有选中的任务（false = 默认工作区普通浏览，不显示改动角标） */
   taskActive: boolean
+  /** 当前任务文字 / 状态（文件页上下文条显示用；无任务时为空串 / 'idle'；2026-12-27） */
+  taskTitle: string
+  taskStatus: AgentState['status']
   workspace: string
   /** 工作区地址解析中 / 解析失败原因 */
   workspaceLoading: boolean
@@ -164,6 +167,8 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
   return {
     activeTaskId: taskState?.id ?? '',
     taskActive,
+    taskTitle: taskActive && taskState ? (taskState.task ?? '') : '',
+    taskStatus: taskActive && taskState ? taskState.status : 'idle',
     workspace,
     workspaceLoading,
     workspaceError,

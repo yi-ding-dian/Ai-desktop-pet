@@ -8,7 +8,15 @@
  *  - 只读：readdir + stat，不读文件内容；
  *  - 单目录条目上限 MAX_DIR_ENTRIES，超出截断并标 truncated。
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs'
+import {
+  lstatSync,
+  promises as fsp,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  type Dirent
+} from 'node:fs'
 import { join } from 'node:path'
 import { isInsideRoot, resolveWorkspace, WorkspaceError } from './workspace'
 import type {
@@ -75,8 +83,11 @@ function compareEntries(a: WorkspaceDirEntry, b: WorkspaceDirEntry): number {
   return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
 }
 
-/** 列出工作区内某个目录的直接子项（只读）；失败抛出 WorkspaceError（文案可展示） */
-export function listWorkspaceDir(rawWorkspace: unknown, rawRel: unknown): WorkspaceDirListing {
+/** 校验并解析工作区内某个目录的 realpath（越界 / 不存在 / 不是目录抛 WorkspaceError） */
+function resolveDirReal(
+  rawWorkspace: unknown,
+  rawRel: unknown
+): { root: string; rel: string; dirReal: string } {
   if (typeof rawWorkspace !== 'string') throw new WorkspaceError('工作区不能为空')
   const root = resolveWorkspace(rawWorkspace)
   const rel = normalizeRel(rawRel)
@@ -102,6 +113,12 @@ export function listWorkspaceDir(rawWorkspace: unknown, rawRel: unknown): Worksp
     throw new WorkspaceError('目录不存在或无法访问')
   }
   if (!isDir) throw new WorkspaceError('不是文件夹')
+  return { root, rel, dirReal }
+}
+
+/** 列出工作区内某个目录的直接子项（只读）；失败抛出 WorkspaceError（文案可展示） */
+export function listWorkspaceDir(rawWorkspace: unknown, rawRel: unknown): WorkspaceDirListing {
+  const { root, rel, dirReal } = resolveDirReal(rawWorkspace, rawRel)
 
   let names: string[]
   try {
@@ -412,4 +429,119 @@ export function searchWorkspaceLines(
     a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' })
   )
   return { items, scanned, truncated }
+}
+
+// ------------------------------------------------------------------ 文件夹大小（2026-12-27）
+
+/** 单次统计上限：文件数 / 耗时（超限返回已统计部分 + partial；对齐 svn-git directory-size.ts） */
+export const DIR_SIZE_MAX_FILES = 50_000
+export const DIR_SIZE_MAX_MS = 3_000
+const DIR_SIZE_CACHE_TTL_MS = 30_000
+const DIR_SIZE_CACHE_MAX = 500
+
+export interface DirSizeSummary {
+  size: number
+  files: number
+  /** 超出文件数 / 耗时上限提前停止：size 只是已统计部分（前端显示 "123 MB+"） */
+  partial: boolean
+}
+
+/** 进程级缓存：同一目录反复切换/渲染不重复扫盘（insertion order 即最旧） */
+const dirSizeCache = new Map<string, DirSizeSummary & { ts: number }>()
+
+async function calcDirSizeRaw(dir: string): Promise<DirSizeSummary> {
+  const started = Date.now()
+  let size = 0
+  let files = 0
+  let partial = false
+  const stack: string[] = [dir]
+  while (stack.length > 0) {
+    if (files >= DIR_SIZE_MAX_FILES || Date.now() - started >= DIR_SIZE_MAX_MS) {
+      partial = true
+      break
+    }
+    const cur = stack.pop() as string
+    let entries: Dirent[]
+    try {
+      entries = await fsp.readdir(cur, { withFileTypes: true })
+    } catch {
+      continue // 无权限 / 统计期间被删除
+    }
+    for (const ent of entries) {
+      if (ent.isSymbolicLink()) continue // 不跟随链接：防循环 / 越界
+      const abs = join(cur, ent.name)
+      if (ent.isDirectory()) {
+        stack.push(abs)
+        continue
+      }
+      if (!ent.isFile()) continue
+      try {
+        const info = await fsp.lstat(abs)
+        size += info.size
+        files += 1
+      } catch {
+        continue
+      }
+      if (files >= DIR_SIZE_MAX_FILES) {
+        partial = true
+        break
+      }
+    }
+  }
+  return { size, files, partial }
+}
+
+/** 在途扫描计数：并发的多次扫描共用一次 asar 开关切换，最后一个结束时才恢复 */
+let dirSizeScanDepth = 0
+let dirSizeNoAsarSaved: boolean | undefined
+
+/**
+ * 统计单个目录。
+ * Electron 主进程的 fs 会把 .asar 归档当成虚拟目录（还显示压缩包里的内容，lstat 拿不到归档本身大小），
+ * 这里临时关掉 asar 支持（process.noAsar = true），按磁盘上的普通文件统计（与 svn-git 结果一致）。
+ * 注意 Electron 里 process.noAsar 默认是 undefined 而不是 false，所以按「原始值 undefined / boolean」原样恢复。
+ */
+async function calcDirSize(dir: string): Promise<DirSizeSummary> {
+  const proc = process as unknown as { noAsar?: boolean }
+  if (dirSizeScanDepth === 0) {
+    dirSizeNoAsarSaved = proc.noAsar
+    proc.noAsar = true
+  }
+  dirSizeScanDepth += 1
+  try {
+    return await calcDirSizeRaw(dir)
+  } finally {
+    dirSizeScanDepth -= 1
+    if (dirSizeScanDepth === 0) {
+      if (dirSizeNoAsarSaved === undefined) delete proc.noAsar
+      else proc.noAsar = dirSizeNoAsarSaved
+    }
+  }
+}
+
+/**
+ * 统计工作区内某个文件夹的总大小（2026-12-27，文件标签网格/列表的文件夹大小，对齐 svn-git directory-size.ts）。
+ *  - 递归累加普通文件大小；不跟随符号链接，读不了的子项跳过；
+ *  - 上限 DIR_SIZE_MAX_FILES / DIR_SIZE_MAX_MS，超限提前停止并返回 partial=true；
+ *  - 进程级 30 秒缓存（同一目录反复渲染/切换不重复扫盘；force=true 跳过缓存，刷新时用）；
+ *  - 越界 / 不存在 / 不是目录抛 WorkspaceError（文案可展示）。
+ */
+export async function getWorkspaceDirSize(
+  rawWorkspace: unknown,
+  rawRel: unknown,
+  force = false
+): Promise<DirSizeSummary> {
+  const { dirReal } = resolveDirReal(rawWorkspace, rawRel)
+  const hit = dirSizeCache.get(dirReal)
+  if (!force && hit && Date.now() - hit.ts < DIR_SIZE_CACHE_TTL_MS) {
+    return { size: hit.size, files: hit.files, partial: hit.partial }
+  }
+  const result = await calcDirSize(dirReal)
+  dirSizeCache.delete(dirReal)
+  dirSizeCache.set(dirReal, { ...result, ts: Date.now() })
+  if (dirSizeCache.size > DIR_SIZE_CACHE_MAX) {
+    const oldest = dirSizeCache.keys().next().value
+    if (oldest !== undefined) dirSizeCache.delete(oldest)
+  }
+  return result
 }

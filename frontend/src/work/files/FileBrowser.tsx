@@ -53,10 +53,12 @@ import {
 } from './FileViews'
 import FilePreview from './preview/FilePreview'
 import { ContentHitsView, LineResultsView } from './SearchViews'
+import TaskContextBar from '../shared/TaskContextBar'
 import {
   buildChangeTree,
   fileChangeCounts,
   listChangedFiles,
+  normalizeChangePath,
   toAbsPath,
   type FileChangeStatus
 } from './file-changes'
@@ -66,6 +68,7 @@ import {
   itemsFromChanges,
   itemsFromEntries,
   itemsFromSearch,
+  parentRel,
   type FileItem
 } from './file-item'
 import {
@@ -78,6 +81,7 @@ import {
   searchModePlaceholder,
   type FileSearchMode
 } from './search-utils'
+import { useDirSizes } from './useDirSizes'
 import { useWorkspaceFiles } from './useWorkspaceFiles'
 import '../styles/work-files.css'
 
@@ -157,14 +161,25 @@ function saveDetailHeight(value: number | null): void {
 }
 
 export default function FileBrowser({
-  onNewTask
+  onNewTask,
+  onShowTask,
+  onShowTaskAtStep,
+  focusFile = null
 }: {
   /** 左栏点「新任务」：切回任务标签的新任务草稿页 */
   onNewTask?: () => void
+  /** 任务/文件联动：上下文条「在任务中查看 →」切回任务标签（2026-12-27） */
+  onShowTask?: () => void
+  /** 任务/文件联动：改动详情/预览「在任务中查看 →」切回任务标签并定位到该步骤（2026-12-27） */
+  onShowTaskAtStep?: (stepId: string) => void
+  /** 任务/文件联动：任务页「查看文件 →」跳过来的目标文件（workspace 匹配后应用，tick 去重；2026-12-27） */
+  focusFile?: { rel: string; workspace: string; tick: number } | null
 } = {}): ReactElement {
   const {
     activeTaskId,
     taskActive,
+    taskTitle,
+    taskStatus,
     workspace,
     workspaceLoading,
     workspaceError,
@@ -259,6 +274,62 @@ export default function FileBrowser({
     setPreviewRel(null)
     previewDirtyRef.current = false
   }, [workspace, activeTaskId])
+
+  // 任务页「查看文件 →」跳转过来：定位到该文件并展开底部改动详情（2026-12-27）。
+  // 只在文件页的工作区与发起跳转的任务工作区一致时应用（避开默认工作区先加载完的竞态）。
+  const focusAppliedRef = useRef('')
+  useEffect(() => {
+    const focus = focusFile
+    if (!focus || !workspace || focus.workspace !== workspace) return
+    const key = `${focus.tick}|${workspace}`
+    if (focusAppliedRef.current === key) return
+    focusAppliedRef.current = key
+    const target = normalizeChangePath(focus.rel)
+    const entry = changes.get(target)
+    searchSeqRef.current += 1
+    setNotice(null)
+    setQuery('')
+    setLineQuery('')
+    setSearch(null)
+    setContentSearch(null)
+    setLineSearch(null)
+    setSearchError(null)
+    setSearchLoading(false)
+    setModeMenuOpen(false)
+    setPreviewRel(null)
+    previewDirtyRef.current = false
+    setRel(parentRel(target) ?? '')
+    setSelected(target)
+    // 已删除的文件不在目录里：切到「删除」改动筛选（平铺列表）才能选中并显示详情
+    setFilters(new Set<FileChangeStatus>(entry?.change === 'deleted' ? ['deleted'] : []))
+  }, [focusFile, workspace, changes, setRel])
+
+  /** 切回任务标签前：预览有未保存修改时先确认（2026-12-27） */
+  const confirmLeavePreview = useCallback(async (): Promise<boolean> => {
+    if (!previewDirtyRef.current) return true
+    return showConfirm({
+      anchor: null,
+      title: '放弃未保存的修改？',
+      message: '切换到任务标签会关闭当前文件预览，未保存的修改会丢失。',
+      confirmText: '放弃并切换',
+      danger: true
+    })
+  }, [])
+
+  const showTask = useCallback((): void => {
+    void confirmLeavePreview().then((ok) => {
+      if (ok) onShowTask?.()
+    })
+  }, [confirmLeavePreview, onShowTask])
+
+  const showTaskAtStep = useCallback(
+    (stepId: string): void => {
+      void confirmLeavePreview().then((ok) => {
+        if (ok) onShowTaskAtStep?.(stepId)
+      })
+    },
+    [confirmLeavePreview, onShowTaskAtStep]
+  )
 
   const chooseView = useCallback((next: ViewMode): void => {
     setView(next)
@@ -595,6 +666,21 @@ export default function FileBrowser({
     const visible = showHidden ? entries : entries.filter((entry) => !entry.name.startsWith('.'))
     return itemsFromEntries(visible, rel, changes)
   }, [entries, rel, changes, showHidden])
+  // 文件夹大小（2026-12-27，对齐 svn-git）：浏览目录时对当前目录里的文件夹异步统计（树视图不显示）
+  const dirSizeActive = !filtering && !searching && !(lineActive && lineQuery.trim().length > 0)
+  const dirPaths = useMemo(
+    () =>
+      dirSizeActive
+        ? dirItems.filter((item) => item.isDir && !item.linkBroken).map((item) => item.rel)
+        : [],
+    [dirItems, dirSizeActive]
+  )
+  const dirSizes = useDirSizes({
+    workspace,
+    dirs: dirPaths,
+    resetKey: `${workspace}|${rel}|${showHidden ? 'h' : 'n'}`,
+    forceKey: treeKey
+  })
   const changeTree = useMemo(() => buildChangeTree(matched), [matched])
   const searchItems = useMemo(
     () => itemsFromSearch(search?.items ?? [], changes),
@@ -741,9 +827,9 @@ export default function FileBrowser({
   } else if (dirItems.length === 0) {
     body = <div className="work-files-state">这个文件夹是空的。</div>
   } else if (view === 'grid') {
-    body = <FileGrid items={dirItems} workspace={workspace} {...handlers} />
+    body = <FileGrid items={dirItems} workspace={workspace} dirSizes={dirSizes} {...handlers} />
   } else if (view === 'list') {
-    body = <FileList items={dirItems} workspace={workspace} {...handlers} />
+    body = <FileList items={dirItems} workspace={workspace} dirSizes={dirSizes} {...handlers} />
   } else {
     body = (
       <DirTree
@@ -777,6 +863,14 @@ export default function FileBrowser({
         {sidebar}
         <div className="task-main">
           <div className="work-files" ref={filesRef}>
+            <TaskContextBar
+              variant="files"
+              taskActive={taskActive}
+              title={taskTitle}
+              status={taskStatus}
+              counts={counts}
+              onShowTask={showTask}
+            />
             <FilePreview
               key={`${workspace}|${previewRel}`}
               workspace={workspace}
@@ -786,6 +880,7 @@ export default function FileBrowser({
               onSaved={handlePreviewSaved}
               onDirtyChange={handlePreviewDirty}
               onOpenExternal={openFile}
+              onShowInTask={showTaskAtStep}
             />
           </div>
         </div>
@@ -798,6 +893,14 @@ export default function FileBrowser({
       {sidebar}
       <div className="task-main">
         <div className="work-files" ref={filesRef}>
+          <TaskContextBar
+            variant="files"
+            taskActive={taskActive}
+            title={taskTitle}
+            status={taskStatus}
+            counts={counts}
+            onShowTask={showTask}
+          />
           <header className="work-files-bar">
             <div className="work-files-tools">
               <div className="work-files-group" role="group" aria-label="目录导航">
@@ -1045,6 +1148,7 @@ export default function FileBrowser({
                 path={selected}
                 change={changes.get(selected)}
                 onClose={() => setSelected(null)}
+                onShowInTask={showTaskAtStep}
               />
             </div>
           ) : null}

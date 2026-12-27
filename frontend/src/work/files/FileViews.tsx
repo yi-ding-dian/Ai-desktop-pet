@@ -18,6 +18,7 @@ import {
   type FileChangeMap
 } from './file-changes'
 import { itemsFromEntries, type FileItem, type ItemTreeNode } from './file-item'
+import { formatDirSize, type DirSizeState } from './useDirSizes'
 
 /** 改动角标（A 新增 / M 修改 / D 删除） */
 export function FileBadge({ entry }: { entry: FileChangeEntry }): ReactElement {
@@ -40,9 +41,13 @@ export interface FileViewHandlers {
   onOpenFile: (item: FileItem) => void
 }
 
-function metaText(item: FileItem): string {
+function metaText(item: FileItem, dirSizes?: Map<string, DirSizeState>): string {
   if (item.deleted) return '已删除'
-  if (item.isDir) return item.change ? fileChangeLabel(item.change.change) : ''
+  if (item.isDir) {
+    // 文件夹大小异步统计（与 svn-git 一致：加载中 "…"，超限加 "+"；链接失效不统计）
+    if (item.linkBroken) return ''
+    return formatDirSize(dirSizes?.get(item.rel)) ?? (item.change ? fileChangeLabel(item.change.change) : '')
+  }
   if (item.linkBroken) return '链接失效'
   return formatFileSize(item.size)
 }
@@ -52,15 +57,21 @@ export function FileGrid({
   items,
   flat,
   workspace,
+  dirSizes,
   selected,
   onSelect,
   onOpenDir,
   onOpenFile
-}: FileViewHandlers & { items: FileItem[]; flat?: boolean; workspace?: string }): ReactElement {
+}: FileViewHandlers & {
+  items: FileItem[]
+  flat?: boolean
+  workspace?: string
+  dirSizes?: Map<string, DirSizeState>
+}): ReactElement {
   return (
     <div className="work-files-grid pui-scroll">
       {items.map((item) => {
-        const meta = metaText(item)
+        const meta = metaText(item, dirSizes)
         return (
           <div
             key={item.rel}
@@ -115,11 +126,17 @@ export function FileList({
   items,
   flat,
   workspace,
+  dirSizes,
   selected,
   onSelect,
   onOpenDir,
   onOpenFile
-}: FileViewHandlers & { items: FileItem[]; flat?: boolean; workspace?: string }): ReactElement {
+}: FileViewHandlers & {
+  items: FileItem[]
+  flat?: boolean
+  workspace?: string
+  dirSizes?: Map<string, DirSizeState>
+}): ReactElement {
   return (
     <div className="work-files-list pui-scroll" role="list">
       <div className="work-files-row work-files-row-head" aria-hidden="true">
@@ -171,7 +188,13 @@ export function FileList({
           <span className="work-files-row-badge">
             {item.change ? <FileBadge entry={item.change} /> : null}
           </span>
-          <span className="work-files-row-size">{item.isDir || item.deleted ? '—' : formatFileSize(item.size)}</span>
+          <span className="work-files-row-size">
+            {item.deleted
+              ? '—'
+              : item.isDir
+                ? formatDirSize(dirSizes?.get(item.rel)) || '—'
+                : formatFileSize(item.size)}
+          </span>
           <span className="work-files-row-mtime">{item.deleted ? '—' : formatMtime(item.mtime)}</span>
         </div>
       ))}

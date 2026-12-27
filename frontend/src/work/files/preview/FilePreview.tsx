@@ -66,6 +66,8 @@ export interface FilePreviewProps {
   onDirtyChange?: (dirty: boolean) => void
   /** 用系统程序打开（调用方负责 openPath） */
   onOpenExternal: (rel: string) => void
+  /** 任务/文件联动：切回任务标签并定位到改动步骤（2026-12-27；未保存确认由调用方处理） */
+  onShowInTask?: (stepId: string) => void
 }
 
 export default function FilePreview({
@@ -75,7 +77,8 @@ export default function FilePreview({
   onClose,
   onSaved,
   onDirtyChange,
-  onOpenExternal
+  onOpenExternal,
+  onShowInTask
 }: FilePreviewProps): ReactElement {
   const name = baseName(rel)
   const isMd = /\.(md|markdown)$/i.test(name)
@@ -399,6 +402,16 @@ export default function FilePreview({
           ) : null}
         </div>
         <div className="work-files-pv-actions">
+          {change && change.steps.length > 0 && onShowInTask ? (
+            <button
+              type="button"
+              className="work-files-tool work-files-pv-task-jump"
+              title="回到「任务」标签并定位到改动这一步"
+              onClick={() => onShowInTask(change.steps[change.steps.length - 1].stepId)}
+            >
+              在任务中查看 →
+            </button>
+          ) : null}
           {kind === 'text' && renderable ? (
             <button
               type="button"

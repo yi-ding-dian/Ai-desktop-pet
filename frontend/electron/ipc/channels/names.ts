@@ -409,6 +409,8 @@ export const IPC_AGENT = {
   MCP_GET_STATUS: 'agent:mcp-status',
   /** 工作区目录只读列表（invoke(workspace, rel) → WorkspaceDirResult；文件标签浏览用；2026-12-27） */
   LIST_DIR: 'agent:list-dir',
+  /** 工作区文件夹总大小（invoke(workspace, rel, force?) → WorkspaceDirSizeResult；网格/列表异步显示；2026-12-27） */
+  DIR_SIZE: 'agent:dir-size',
   /** 工作区文件名搜索（invoke(workspace, query) → WorkspaceSearchResult；文件标签「搜索文件…」；2026-12-27） */
   SEARCH_FILES: 'agent:search-files',
   /** 工作区文件内容搜索（invoke(workspace, query) → WorkspaceContentResult；搜索模式「内容」；2026-12-27） */

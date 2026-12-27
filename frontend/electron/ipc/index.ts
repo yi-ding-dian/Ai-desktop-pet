@@ -37,11 +37,13 @@ import type {
   AgentTaskDraftPayload,
   WorkspaceContentResult,
   WorkspaceDirResult,
+  WorkspaceDirSizeResult,
   WorkspaceLineScanResult,
   WorkspaceSearchResult
 } from '../agent/types'
 import { resolveWorkspace } from '../agent/workspace'
 import {
+  getWorkspaceDirSize,
   listWorkspaceDir,
   searchWorkspaceContent,
   searchWorkspaceFiles,
@@ -690,6 +692,23 @@ export function registerIpcHandlers(ctx: IpcContext): void {
         return { ok: true, listing: listWorkspaceDir(workspace, rel) }
       } catch (err) {
         return { ok: false, error: (err as Error).message || '目录无法读取' }
+      }
+    }
+  )
+  // 工作区文件夹总大小（2026-12-27）：网格/列表异步显示文件夹大小（主进程 30 秒缓存 + 扫描上限）
+  ipcMain.handle(
+    IPC_AGENT.DIR_SIZE,
+    async (
+      _event,
+      workspace: unknown,
+      rel: unknown,
+      force: unknown
+    ): Promise<WorkspaceDirSizeResult> => {
+      try {
+        const result = await getWorkspaceDirSize(workspace, rel, force === true)
+        return { ok: true, ...result }
+      } catch (err) {
+        return { ok: false, error: (err as Error).message || '目录大小统计失败' }
       }
     }
   )

@@ -139,13 +139,19 @@ function ToolRow({
   open,
   onToggle,
   onCommandMenu,
-  now
+  now,
+  onOpenFile,
+  flash = false
 }: {
   step: AgentStep
   open: boolean
   onToggle: () => void
   onCommandMenu: (command: string, x: number, y: number) => void
   now: number
+  /** 「查看文件」：切到文件标签并定位到该文件（2026-12-27） */
+  onOpenFile?: (path: string) => void
+  /** 从文件页「在任务中查看」定位过来时的短暂高亮 */
+  flash?: boolean
 }): ReactElement {
   const running = step.status === 'running'
   const seconds = Math.max(0, ((step.endedAt ?? now) - step.startedAt) / 1000)
@@ -163,8 +169,16 @@ function ToolRow({
     if (seconds >= AUTO_OPEN_SECONDS && !userCollapsedRef.current) setAutoOpen(true)
   }, [running, seconds])
   const showDetail = open || autoOpen
+  /** 这一步改动的文件路径（工具开始前记下的 fileChange 优先；旧记录退回 diff.path） */
+  const filePath = step.fileChange?.path || step.diff?.path || ''
+  const changeKind = step.fileChange?.change ?? 'modified'
+  const changeLetter =
+    changeKind === 'created' ? 'A' : changeKind === 'deleted' ? 'D' : 'M'
   return (
-    <div className={`task-tool task-tool-${step.status}`} data-step-id={step.id}>
+    <div
+      className={`task-tool task-tool-${step.status}${flash ? ' task-locate-flash' : ''}`}
+      data-step-id={step.id}
+    >
       <button
         type="button"
         className="task-tool-head"
@@ -191,8 +205,24 @@ function ToolRow({
           {step.tokens ? ` · ${formatTokens(step.tokens.input)}/${formatTokens(step.tokens.output)}` : ''}
         </span>
       </button>
-      {/* 修改/写入文件的 diff 摘要：默认直接显示（2026-12-25） */}
-      {step.diff ? <TaskDiff diff={step.diff} /> : null}
+      {/* 修改/写入文件的 diff 摘要：默认直接显示（2026-12-25）；点路径或「查看文件 →」切到文件标签定位（2026-12-27） */}
+      {step.diff ? (
+        <TaskDiff
+          diff={step.diff}
+          onOpen={filePath && onOpenFile ? () => onOpenFile(filePath) : undefined}
+        />
+      ) : step.fileChange && onOpenFile ? (
+        <button
+          type="button"
+          className="task-file-change"
+          title="切到「文件」标签查看这个文件（2026-12-27）"
+          onClick={() => onOpenFile(step.fileChange?.path ?? '')}
+        >
+          <span className={`task-file-change-kind kind-${changeKind}`}>{changeLetter}</span>
+          <span className="task-file-change-path">{step.fileChange.path}</span>
+          <span className="task-file-change-open">查看文件 →</span>
+        </button>
+      ) : null}
       {showDetail && step.detail ? <pre className="task-tool-detail">{step.detail}</pre> : null}
     </div>
   )
@@ -404,6 +434,10 @@ export interface AgentFlowProps {
   onTrace?: (turn: number) => void
   onCommandMenu: (command: string, x: number, y: number) => void
   onApprove: (allow: boolean) => void
+  /** 任务页「查看文件」：切到文件标签并定位到该文件（2026-12-27） */
+  onOpenFile?: (path: string) => void
+  /** 文件页「在任务中查看」定位不到步骤时递增：强制展开完整过程（2026-12-27） */
+  focusFullTick?: number
 }
 
 export default function AgentFlow({
@@ -434,7 +468,9 @@ export default function AgentFlow({
   onCopy,
   onTrace,
   onCommandMenu,
-  onApprove
+  onApprove,
+  onOpenFile,
+  focusFullTick
 }: AgentFlowProps): ReactElement {
   // 链接优先交给工作窗内嵌浏览器（与对话模式一致）；bridge 不可用时退回系统浏览器
   const handleLinkClick = onLinkClick ?? handleMarkdownClick
@@ -466,6 +502,16 @@ export default function AgentFlow({
     // 切换任务时收起手动展开的折叠组
     setExpandedGroups({})
   }, [startedAt, task])
+  // 从文件页「在任务中查看」跳过来：目标步骤被旧过程折叠时强制展开完整过程（2026-12-27）
+  const fullTickRef = useRef(0)
+  useEffect(() => {
+    if (focusFullTick === undefined || focusFullTick === fullTickRef.current) return
+    fullTickRef.current = focusFullTick
+    if (focusFullTick > 0) {
+      setStepsDetail(true)
+      setExpandedGroups({})
+    }
+  }, [focusFullTick])
   const isActive =
     status === 'running' || status === 'waiting' || status === 'preparing' || status === 'queued'
   const activeTurn = useMemo(() => (isActive ? lastTurnOf(flow) : null), [flow, isActive])
@@ -531,6 +577,8 @@ export default function AgentFlow({
           open={expanded[step.id] ?? false}
           onToggle={() => onToggle(step)}
           onCommandMenu={onCommandMenu}
+          onOpenFile={onOpenFile}
+          flash={flashId === step.id}
         />
       )
     }

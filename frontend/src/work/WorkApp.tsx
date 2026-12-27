@@ -48,6 +48,7 @@ import { copyTextToClipboard } from './conversation/format'
 import MessageNavigator from './MessageNavigator'
 import TaskPanel from './task/TaskPanel'
 import FileBrowser from './files/FileBrowser'
+import { useAgentTaskSummary } from './task/useAgentTaskSummary'
 import { buildChatHistory } from './input/chat-history'
 import type { ComposerHistoryItem } from './input/chat-history'
 import {
@@ -101,6 +102,20 @@ export default function WorkApp(): ReactElement {
   const [filesOpen, setFilesOpen] = useState(false)
   /** 文件标签左栏点「新任务」：递增通知任务面板切到新任务草稿页（2026-12-27） */
   const [newTaskTick, setNewTaskTick] = useState(0)
+  /** 任务/文件联动（2026-12-27）：从文件页「在任务中查看」跳到任务页并定位指定步骤 */
+  const [taskStepFocus, setTaskStepFocus] = useState<{ stepId: string; tick: number } | null>(
+    null
+  )
+  const taskStepTickRef = useRef(0)
+  /** 任务/文件联动（2026-12-27）：从任务页「查看文件」跳到文件页并定位该文件 */
+  const [fileFocus, setFileFocus] = useState<{
+    rel: string
+    workspace: string
+    tick: number
+  } | null>(null)
+  const fileFocusTickRef = useRef(0)
+  /** 当前任务摘要（标签角标 + 上下文条；2026-12-27） */
+  const agentSummary = useAgentTaskSummary()
   /** 通知点击要聚焦的任务（传给 TaskPanel 选中后清空） */
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null)
   /** 宠物窗带文件的消息（任务草稿）；TaskPanel 处理后清空 */
@@ -372,6 +387,46 @@ export default function WorkApp(): ReactElement {
   const activeConversation = conversations.find((item) => item.id === activeConversationId)
   const draftConversation = activeConversation === undefined
 
+  /** 切回任务标签（可选：定位到指定步骤）——任务/文件联动；2026-12-27 */
+  const openTaskTab = useCallback(
+    (stepId?: string): void => {
+      browserActivate(null)
+      setFilesOpen(false)
+      setTaskOpen(true)
+      setTabsMenuOpen(false)
+      setFileFocus(null)
+      if (stepId) {
+        taskStepTickRef.current += 1
+        setTaskStepFocus({ stepId, tick: taskStepTickRef.current })
+      } else {
+        setTaskStepFocus(null)
+      }
+    },
+    [browserActivate]
+  )
+
+  /** 切到文件标签（可选：定位到某个改动文件）——任务/文件联动；2026-12-27 */
+  const openFilesTab = useCallback(
+    (target?: { path: string; workspace: string }): void => {
+      browserActivate(null)
+      setTaskOpen(false)
+      setFilesOpen(true)
+      setTabsMenuOpen(false)
+      setTaskStepFocus(null)
+      if (target && target.workspace) {
+        fileFocusTickRef.current += 1
+        setFileFocus({
+          rel: target.path,
+          workspace: target.workspace,
+          tick: fileFocusTickRef.current
+        })
+      } else {
+        setFileFocus(null)
+      }
+    },
+    [browserActivate]
+  )
+
   // 订阅镜像 + 就绪握手 + 首次历史回填
   useEffect(() => {
     const api = workBridge()
@@ -543,27 +598,26 @@ export default function WorkApp(): ReactElement {
           browsing={browsing}
           taskOpen={taskOpen}
           filesOpen={filesOpen}
+          taskTitle={agentSummary.title}
+          taskChanges={agentSummary.counts.total}
+          taskBusy={agentSummary.busy}
+          taskWaiting={agentSummary.waiting}
           menuOpen={tabsMenuOpen}
           onToggleMenu={() => setTabsMenuOpen((open) => !open)}
           onChat={() => {
             setTaskOpen(false)
             setFilesOpen(false)
+            setTaskStepFocus(null)
+            setFileFocus(null)
             browserActivate(null)
           }}
-          onTask={() => {
-            browserActivate(null)
-            setFilesOpen(false)
-            setTaskOpen(true)
-          }}
-          onFiles={() => {
-            browserActivate(null)
-            setTaskOpen(false)
-            setFilesOpen(true)
-            setTabsMenuOpen(false)
-          }}
+          onTask={() => openTaskTab()}
+          onFiles={() => openFilesTab()}
           onActivate={(id) => {
             setTaskOpen(false)
             setFilesOpen(false)
+            setTaskStepFocus(null)
+            setFileFocus(null)
             browserActivate(id)
             setTabsMenuOpen(false)
           }}
@@ -596,6 +650,9 @@ export default function WorkApp(): ReactElement {
             immersive={immersive}
             hidden={filesOpen}
             newTaskTick={newTaskTick}
+            onShowFiles={() => openFilesTab()}
+            onOpenFile={(path, ws) => openFilesTab({ path, workspace: ws })}
+            focusStep={taskStepFocus}
           />
         </div>
       ) : null}
@@ -611,6 +668,9 @@ export default function WorkApp(): ReactElement {
               setTaskOpen(true)
               setNewTaskTick((value) => value + 1)
             }}
+            focusFile={fileFocus}
+            onShowTask={() => openTaskTab()}
+            onShowTaskAtStep={(stepId) => openTaskTab(stepId)}
           />
         </div>
       ) : null}

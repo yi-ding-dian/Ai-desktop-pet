@@ -22,12 +22,15 @@ function clock(ms: number): string {
 export default function FileDetail({
   path,
   change,
-  onClose
+  onClose,
+  onShowInTask
 }: {
   /** 相对工作区的文件路径 */
   path: string
   change?: FileChangeEntry
   onClose: () => void
+  /** 任务/文件联动：切回任务标签并定位到该步骤（2026-12-27） */
+  onShowInTask?: (stepId: string) => void
 }): ReactElement {
   const name = baseName(path)
   return (
@@ -45,6 +48,9 @@ export default function FileDetail({
               {fileChangeLetter(change.change)}
             </span>
             <span className="work-files-detail-kind">{fileChangeLabel(change.change)}</span>
+            <span className="work-files-detail-origin" title="以下改动来自当前会话的任务步骤">
+              本任务
+            </span>
             {change.added + change.deleted > 0 ? (
               <span className="work-files-detail-stat">
                 <span className="work-files-stat-add">+{change.added}</span>{' '}
@@ -86,6 +92,16 @@ export default function FileDetail({
                     <span className="work-files-stat-add">+{step.added}</span>{' '}
                     <span className="work-files-stat-del">−{step.deleted}</span>
                   </span>
+                ) : null}
+                {onShowInTask ? (
+                  <button
+                    type="button"
+                    className="work-files-detail-step-jump"
+                    title="回到「任务」标签并定位到这一步"
+                    onClick={() => onShowInTask(step.stepId)}
+                  >
+                    在任务中查看 →
+                  </button>
                 ) : null}
                 <span className="work-files-detail-step-time">{clock(step.startedAt)}</span>
               </div>

@@ -1,0 +1,265 @@
+/* ============================================================================
+ * 任务 / 文件标签联动（2026-12-27）：
+ *  - 顶栏「任务 · 文件」成组（同一个会话的两个视角）+ 任务运行点 / 文件改动数角标
+ *  - 两页共用的当前任务上下文条 .work-ctx-*（任务名 / 状态 / 改动统计 / 互相跳转）
+ * ========================================================================= */
+
+.work-tab-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 26px;
+  padding: 1px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 9px;
+  background: var(--ui-panel-faint);
+}
+
+.work-tab-pair .work-tab {
+  max-width: none;
+}
+
+.work-tab-pair .work-tab-title {
+  font-weight: 600;
+}
+
+.work-tab-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2f9bff;
+  animation: task-pulse 1.6s ease-in-out infinite;
+}
+
+.work-tab-dot-waiting {
+  background: #e0a020;
+}
+
+.work-tab-badge {
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-tab-active .work-tab-badge {
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+/* ---------- 当前任务上下文条（任务页 / 文件页共用） ---------- */
+
+.work-ctx-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 30px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--ui-border-soft);
+  background: var(--ui-panel-faint);
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+/* 任务页：做成一条轻量卡片条，与消息流留出间距 */
+.work-ctx-bar-task {
+  margin: 0 24px 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 9px;
+  background: var(--ui-panel-faint);
+}
+
+/* 任务页顶部右侧有悬浮计划卡（230px + 16px 边距）：上下文条让出右侧，别被卡片压住 */
+.task-main.has-plan .work-ctx-bar-task {
+  margin-right: 262px;
+}
+
+.work-ctx-bar-task .work-ctx-title {
+  max-width: 160px;
+}
+
+.work-ctx-bar-muted {
+  color: var(--ui-fg-faint);
+}
+
+.work-ctx-label {
+  flex: none;
+  color: var(--ui-fg-faint);
+}
+
+.work-ctx-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  color: var(--ui-fg-faint);
+  opacity: 0.8;
+}
+
+.work-ctx-dot-running,
+.work-ctx-dot-preparing,
+.work-ctx-dot-queued {
+  color: #2f9bff;
+  animation: task-pulse 1.6s ease-in-out infinite;
+}
+
+.work-ctx-dot-waiting {
+  color: #e0a020;
+  animation: task-pulse 1.6s ease-in-out infinite;
+}
+
+.work-ctx-dot-done {
+  color: var(--ui-success);
+}
+
+.work-ctx-dot-failed {
+  color: var(--ui-danger);
+}
+
+.work-ctx-title {
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--ui-fg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-ctx-status {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 999px;
+  color: var(--ui-fg-dim);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.work-ctx-status-preparing,
+.work-ctx-status-running,
+.work-ctx-status-queued {
+  border-color: rgba(47, 155, 255, 0.35);
+  background: rgba(47, 155, 255, 0.12);
+  color: #2f9bff;
+}
+
+.work-ctx-status-waiting {
+  border-color: rgba(224, 160, 32, 0.38);
+  background: rgba(224, 160, 32, 0.14);
+  color: #e0a020;
+}
+
+.work-ctx-status-done {
+  border-color: rgba(74, 222, 128, 0.32);
+  background: rgba(74, 222, 128, 0.12);
+  color: var(--ui-success);
+}
+
+.work-ctx-status-failed {
+  border-color: rgba(255, 107, 107, 0.35);
+  background: rgba(255, 107, 107, 0.1);
+  color: var(--ui-danger);
+}
+
+.work-ctx-sep {
+  flex: none;
+  color: var(--ui-fg-faint);
+}
+
+.work-ctx-changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.work-ctx-changes b {
+  color: var(--ui-fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-ctx-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.work-ctx-count {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-ctx-count.created {
+  background: color-mix(in srgb, #2da44e 16%, transparent);
+  color: #2da44e;
+}
+
+.work-ctx-count.modified {
+  background: color-mix(in srgb, var(--ui-warm) 16%, transparent);
+  color: var(--ui-warm);
+}
+
+.work-ctx-count.deleted {
+  background: color-mix(in srgb, var(--ui-danger) 16%, transparent);
+  color: var(--ui-danger);
+}
+
+.work-ctx-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-ctx-spacer {
+  flex: 1 1 auto;
+}
+
+.work-root .work-ctx-action {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.work-root .work-ctx-action:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-strong);
+}
+
+.work-root .work-ctx-action:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
+}
