@@ -126,8 +126,10 @@ export interface IpcContext {
   window: BrowserWindow
   /** 调试态：hitbox 边框显示开关（由 main 的调试快捷键维护） */
   getHitboxVisible(): boolean
-  /** 教学/工作模式：宠物固定在讲台/依附位，边缘动作应禁用（由 main 注入，避免 ipc ↔ teaching/work 循环依赖） */
+  /** 教学/工作停靠状态：宠物固定在讲台/依附位，边缘动作应禁用（由 main 注入，避免 ipc ↔ teaching/work 循环依赖） */
   isQuietMode(): boolean
+  /** 用户主动拖起宠物（拖拽开始）：通知工作窗解除停靠，之后可正常吸附屏幕边缘 */
+  onPetDragStart(): void
 }
 
 /** 构建窗口调试状态快照 */
@@ -191,6 +193,8 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   })
 
   ipcMain.on(IPC.WINDOW_DRAG_START, (_event, cursor: Point) => {
+    // 用户主动拖起宠物：解除工作窗停靠（2026-12-28），后续边缘判定不再因工作窗打开被禁用
+    ctx.onPetDragStart()
     // 吸附缓动还在跑时用户又抓起宠物：取消 moveTo，避免与拖拽抢窗口控制权
     cap.cancelMove()
     // 拖起宠物 = 解除吸附保持；站姿宠物框重新参与判定（吸附状态在拖拽中不再适用）

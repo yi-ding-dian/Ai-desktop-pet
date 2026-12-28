@@ -282,6 +282,16 @@ export function workWindowActive(): boolean {
   )
 }
 
+/** 宠物是否仍由工作窗停靠控制（供 main 判断是否禁用边缘吸附） */
+export function isPetDockedToWork(): boolean {
+  return petDock.isDocked()
+}
+
+/** 用户主动拖起宠物：解除工作窗停靠，允许拖到屏幕边吸附（2026-12-28） */
+export function detachPetFromWork(): void {
+  petDock.detach()
+}
+
 /**
  * 宠物跟随开关变化（2026-12-24）：由主进程在设置保存时调用。
  * 开启 → 工作窗显示且未折叠时立即贴到窗口左侧；关闭 → 宠物滑回原位。
@@ -905,15 +915,19 @@ function leaveMaximized(): Rect | null {
 /** 宠物回到最大化前的位置（rect 为窗口复原后的矩形；无记忆时贴到 rect 左侧） */
 function restorePetFromMaximized(rect: Rect): void {
   const pet = petWin
-  if (petMaximizeRestore) {
+  const restore = petMaximizeRestore
+  // 最大化期间用户拖起过宠物（已脱离工作窗停靠）：不再拉回旧位置；
+  // 开启跟随时重新吸附到工作窗左侧（2026-12-28）
+  if (restore !== null && (petDock.isDocked() || !getPetFollowWindow())) {
     if (pet && !pet.isDestroyed()) {
-      pet.setBounds(petMaximizeRestore)
+      pet.setBounds(restore)
       if (pet.isVisible()) pet.moveTop()
     }
     petMaximizeRestore = null
-  } else {
-    petDock.place(rect)
+    return
   }
+  petMaximizeRestore = null
+  petDock.place(rect)
 }
 
 function toggleMaximize(): void {

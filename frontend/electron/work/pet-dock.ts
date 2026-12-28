@@ -74,6 +74,23 @@ export class PetDock {
     )
   }
 
+  /** 宠物是否仍由工作窗停靠控制（自动贴在工作窗左侧/最大化左缘） */
+  isDocked(): boolean {
+    return this.placed
+  }
+
+  /**
+   * 用户主动拖起宠物：解除工作窗停靠控制（2026-12-28）。
+   * 之后工作窗拖动不再跟随/拉回，工作窗关闭也不滑回原位，宠物可正常吸附到屏幕边；
+   * 下次点「工作模式」/重新显示/恢复/最大化工作窗时会重新记录原位并吸附。
+   */
+  detach(): void {
+    if (!this.placed) return
+    console.log('[work] 用户拖起宠物 → 解除工作窗停靠')
+    this.placed = false
+    this.homeRect = null
+  }
+
   /** 把宠物放到指定点（最大化时用：贴屏幕左缘、竖向居中） */
   placeAt(point: Point): void {
     if (this.getTeachingMode() !== 'normal') return

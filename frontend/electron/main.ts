@@ -39,7 +39,9 @@ import { destroyBubble, initBubble } from './bubble'
 import { destroyReminderList, initReminderList } from './reminder-list'
 import {
   destroyWork,
+  detachPetFromWork,
   initWork,
+  isPetDockedToWork,
   syncPetFollow as syncWorkPetFollow,
   workWindowActive,
   workWindowMaximized
@@ -125,8 +127,12 @@ function createPetWindow(size: Size = PET_WINDOW_SIZE): PlatformWindow {
     capability: platformWindow.capability,
     window,
     getHitboxVisible: () => hitboxVisible,
-    // 教学/工作模式中宠物固定在讲台/依附位，禁用边缘动作（讲台位窗口底会越过工作区底）
-    isQuietMode: () => getTeachingMode() === 'teaching' || (workWindowActive() && !workWindowMaximized())
+    // 教学/工作停靠中宠物固定在讲台/依附位，禁用边缘动作（讲台位窗口底会越过工作区底）；
+    // 用户主动拖起宠物后已解除工作窗停靠（2026-12-28），此时照常吸附屏幕边
+    isQuietMode: () =>
+      getTeachingMode() === 'teaching' ||
+      (workWindowActive() && !workWindowMaximized() && isPetDockedToWork()),
+    onPetDragStart: () => detachPetFromWork()
   }
   registerIpcHandlers(ipcCtx)
 
