@@ -202,7 +202,7 @@ export function createSearchText(root: string): AgentTool {
       '在工作区内按内容搜索（默认不区分大小写），返回 文件:行号:内容。先用它定位关键符号/文案，再用 read_file 的 offset/limit 只读附近片段。可用 include / path 缩小范围、max_results 限定条数；不支持正则。',
     parameters: Type.Object({
       query: Type.String({ description: '要搜索的文本（不支持正则）' }),
-      path: Type.Optional(Type.String({ description: '限定目录，默认工作区根' })),
+      path: Type.Optional(Type.String({ description: '限定范围：目录或单个文件，默认工作区根' })),
       include: Type.Optional(Type.String({ description: '只搜匹配的文件，如 *.ts（可选）' })),
       case_sensitive: Type.Optional(
         Type.Boolean({ description: '是否区分大小写，默认 false' })
@@ -226,7 +226,14 @@ export function createSearchText(root: string): AgentTool {
       const lower = needle.toLowerCase()
       const hits: string[] = []
       let scanned = 0
-      for (const file of walkFiles(root, abs, 8)) {
+      // path 兼容单个文件（2026-12-28）：之前按目录遍历会导致扫描 0 个文件
+      let files: string[]
+      try {
+        files = statSync(abs).isFile() ? [abs] : [...walkFiles(root, abs, 8)]
+      } catch {
+        files = [...walkFiles(root, abs, 8)]
+      }
+      for (const file of files) {
         if (hits.length >= limit) break
         if (include && !matchGlob(include, toRel(root, file))) continue
         scanned += 1

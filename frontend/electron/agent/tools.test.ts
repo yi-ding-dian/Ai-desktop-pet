@@ -189,6 +189,14 @@ async function main(): Promise<void> {
     }
   })
 
+  await check('search_text 的 path 支持单个文件（2026-12-28）', async () => {
+    const byFile = await run('search_text', { query: '登录', path: 'notes.md' })
+    assert.match(byFile, /notes\.md:2/)
+    assert.doesNotMatch(byFile, /src[\\/]a\.ts/)
+    const miss = await run('search_text', { query: 'LINE', path: 'notes.md' })
+    assert.match(miss, /没有找到/)
+  })
+
   await check('search_text 默认 30 条、总长 8000 字符上限（2026-12-26）', async () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-search-budget-')))
     try {
