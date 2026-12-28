@@ -1094,3 +1094,84 @@ body.work-files-resizing * {
   user-select: none;
   -webkit-user-drag: none;
 }
+
+/* ============================================================================
+ * 文件标签页：拖入复制 & 右键菜单弹窗（2026-12-28）
+ * ========================================================================= */
+.work-files.work-files-drop-active {
+  outline: 2px dashed var(--ui-accent);
+  outline-offset: -3px;
+}
+
+.work-files-drop-hint {
+  position: fixed;
+  left: 50%;
+  top: 64px;
+  transform: translateX(-50%);
+  z-index: 320;
+  max-width: 70vw;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.task-menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--ui-border-soft);
+}
+
+.task-menu-item-danger {
+  color: var(--ui-danger);
+}
+
+.work-files-name-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-input-border);
+  border-radius: 8px;
+  background: var(--ui-input-bg);
+  color: var(--ui-fg);
+  font-size: 13px;
+  outline: none;
+}
+
+.work-files-name-input:focus {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
+}
+
+.work-files-name-error {
+  margin-top: 8px;
+  color: var(--ui-danger);
+  font-size: 12px;
+}
+
+.work-files-dialog-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ui-fg-dim);
+}
+
+.work-files-conflict-list {
+  margin: 8px 0 0;
+  padding: 8px 10px 8px 26px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 8px;
+  background: var(--ui-panel);
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+}

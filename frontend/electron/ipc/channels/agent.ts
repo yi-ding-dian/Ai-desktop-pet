@@ -39,7 +39,15 @@ export type {
   WorkspaceFileRead,
   WorkspaceFileWriteResult,
   WorkspaceSearchItem,
-  WorkspaceSearchResult
+  WorkspaceSearchResult,
+  WorkspaceConflictMode,
+  WorkspaceCopyItemResult,
+  WorkspaceCopyResult,
+  WorkspaceCopyConflictResult,
+  WorkspaceEntryResult,
+  WorkspaceTrashFailedItem,
+  WorkspaceTrashResult,
+  WorkspaceCreateKind
 } from '../../agent/types'
 export type {
   AgentMemoryGroup,

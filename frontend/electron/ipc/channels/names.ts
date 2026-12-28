@@ -424,5 +424,15 @@ export const IPC_AGENT = {
   /** 按扩展名检测可用外部程序（invoke(ext) → OpenWithAppsResult；「编辑」菜单的打开方式；2026-12-27） */
   OPEN_WITH_APPS: 'agent:open-with-apps',
   /** 用指定外部程序打开工作区文件（invoke(workspace, rel, exec) → OpenWithLaunchResult；2026-12-27） */
-  OPEN_WITH: 'agent:open-with'
+  OPEN_WITH: 'agent:open-with',
+  /** 复制前预检重名冲突（invoke(workspace, destRel, sources) → WorkspaceCopyConflictResult；2026-12-28） */
+  COPY_WORKSPACE_CONFLICTS: 'agent:copy-workspace-conflicts',
+  /** 复制文件/文件夹到工作区目录（invoke(workspace, destRel, sources, mode) → WorkspaceCopyResult；拖入/粘贴；2026-12-28） */
+  COPY_INTO_WORKSPACE: 'agent:copy-into-workspace',
+  /** 重命名工作区内条目（invoke(workspace, rel, newName) → WorkspaceEntryResult；2026-12-28） */
+  RENAME_WORKSPACE_ENTRY: 'agent:rename-workspace-entry',
+  /** 在工作区目录内新建文件或空文件夹（invoke(workspace, parentRel, name, kind) → WorkspaceEntryResult；2026-12-28） */
+  CREATE_WORKSPACE_ENTRY: 'agent:create-workspace-entry',
+  /** 删除工作区条目（invoke(workspace, rels, force?) → WorkspaceTrashResult；默认回收站；2026-12-28） */
+  TRASH_WORKSPACE_ENTRIES: 'agent:trash-workspace-entries'
 } as const

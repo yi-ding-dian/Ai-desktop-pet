@@ -55,6 +55,13 @@ import {
   writeWorkspaceFile
 } from '../agent/workspace-file-content'
 import {
+  copyIntoWorkspace,
+  createWorkspaceEntry,
+  listWorkspaceCopyConflicts,
+  renameWorkspaceEntry,
+  trashWorkspaceEntries
+} from '../agent/workspace-file-ops'
+import {
   chooseOpenSupported,
   listOpenWithApps,
   openWithApp
@@ -790,6 +797,37 @@ export function registerIpcHandlers(ctx: IpcContext): void {
         return { ok: false, error: (err as Error).message || '打开失败' }
       }
     }
+  )
+  // 工作区文件写操作（2026-12-28）：文件标签页拖入复制 / 右键复制粘贴 / 重命名 / 新建 / 回收站删除
+  ipcMain.handle(
+    IPC_AGENT.COPY_WORKSPACE_CONFLICTS,
+    (_event, workspace: unknown, destRel: unknown, sources: unknown) =>
+      listWorkspaceCopyConflicts(workspace, destRel, sources)
+  )
+  ipcMain.handle(
+    IPC_AGENT.COPY_INTO_WORKSPACE,
+    (
+      _event,
+      workspace: unknown,
+      destRel: unknown,
+      sources: unknown,
+      mode: unknown
+    ) => copyIntoWorkspace(workspace, destRel, sources, mode)
+  )
+  ipcMain.handle(
+    IPC_AGENT.RENAME_WORKSPACE_ENTRY,
+    (_event, workspace: unknown, rel: unknown, newName: unknown) =>
+      renameWorkspaceEntry(workspace, rel, newName)
+  )
+  ipcMain.handle(
+    IPC_AGENT.CREATE_WORKSPACE_ENTRY,
+    (_event, workspace: unknown, parentRel: unknown, name: unknown, kind: unknown) =>
+      createWorkspaceEntry(workspace, parentRel, name, kind)
+  )
+  ipcMain.handle(
+    IPC_AGENT.TRASH_WORKSPACE_ENTRIES,
+    async (_event, workspace: unknown, rels: unknown, force: unknown) =>
+      trashWorkspaceEntries(workspace, rels, force === true, (abs) => shell.trashItem(abs))
   )
   // 轨迹导出：内容由渲染层生成（JSONL / Markdown），这里只负责系统保存对话框 + 写文件
   ipcMain.handle(

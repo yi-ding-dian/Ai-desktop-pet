@@ -15,14 +15,18 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement
 } from 'react'
 import type {
+  WorkspaceConflictMode,
   WorkspaceContentHit,
   WorkspaceLineMatch,
   WorkspaceSearchItem
 } from '../../../electron/ipc/channels'
+import { filesBridge } from '../../modules/chat/file-support'
 import {
   IconClean,
   IconDiff,
@@ -43,6 +47,13 @@ import { agentBridge } from '../task/agent-bridge'
 import { errorText } from '../task/error-text'
 import TaskSidebar from '../task/list/TaskSidebar'
 import FileDetail from './FileDetail'
+import FileMenu, {
+  loadFileClipboard,
+  saveFileClipboard,
+  type FileClipItem,
+  type FileMenuState
+} from './FileMenu'
+import { ConflictDialog, FileNameDialog } from './FileDialogs'
 import {
   ChangeTree,
   DirTree,
@@ -208,6 +219,23 @@ export default function FileBrowser({
   const [previewRel, setPreviewRel] = useState<string | null>(null)
   const previewDirtyRef = useRef(false)
 
+  // ---- 文件操作（2026-12-28）：右键菜单 / 应用内剪贴板 / 重命名新建弹窗 / 冲突弹窗 / 系统拖入 ----
+  const [fileMenu, setFileMenu] = useState<FileMenuState | null>(null)
+  const [clipboard, setClipboard] = useState<FileClipItem[]>(() => loadFileClipboard())
+  const [nameDialog, setNameDialog] = useState<{
+    kind: 'rename' | 'new-file' | 'new-dir'
+    rel?: string
+    initial: string
+  } | null>(null)
+  const [nameError, setNameError] = useState<string | null>(null)
+  const [conflictAsk, setConflictAsk] = useState<{
+    dirRel: string
+    conflicts: string[]
+    resolve: (mode: WorkspaceConflictMode | null) => void
+  } | null>(null)
+  const [dropActive, setDropActive] = useState(false)
+  const dropDepthRef = useRef(0)
+
   // ---- 隐藏文件开关（2026-12-27，对齐 svn-git：默认隐藏 . 开头的条目） ----
   const [showHidden, setShowHidden] = useState<boolean>(loadShowHidden)
   const toggleShowHidden = useCallback((): void => {
@@ -279,6 +307,15 @@ export default function FileBrowser({
     setModeMenuOpen(false)
     setPreviewRel(null)
     previewDirtyRef.current = false
+    setFileMenu(null)
+    setNameDialog(null)
+    setNameError(null)
+    setDropActive(false)
+    dropDepthRef.current = 0
+    setConflictAsk((current) => {
+      current?.resolve(null)
+      return null
+    })
   }, [workspace, activeTaskId])
 
   // 任务页「查看文件 →」跳转过来：定位到该文件并展开底部改动详情（2026-12-27）。
@@ -413,6 +450,220 @@ export default function FileBrowser({
     refresh()
     setTreeKey((value) => value + 1)
   }, [refresh])
+
+  /** 文件操作后刷新：目录列表 + 树视图，并清掉旧的错误提示 */
+  const refreshFiles = useCallback((): void => {
+    setNotice(null)
+    refresh()
+    setTreeKey((value) => value + 1)
+  }, [refresh])
+
+  /** 冲突弹窗（Promise 包装：覆盖 / 保留两者 / 跳过 / 取消=null） */
+  const askConflict = useCallback(
+    (dirRel: string, conflicts: string[]): Promise<WorkspaceConflictMode | null> =>
+      new Promise((resolve) => setConflictAsk({ dirRel, conflicts, resolve })),
+    []
+  )
+
+  /** 复制一组绝对路径源到目标目录（系统拖入 + 粘贴共用）：先预检冲突，再按策略复制 */
+  const copySourcesTo = useCallback(
+    async (sources: string[], destRel: string, actionLabel: string): Promise<void> => {
+      const api = agentBridge()
+      if (!workspace || sources.length === 0) return
+      if (!api?.getWorkspaceCopyConflicts || !api?.copyIntoWorkspace) {
+        setNotice('当前版本不支持文件操作，请重启应用')
+        return
+      }
+      try {
+        const pre = await api.getWorkspaceCopyConflicts(workspace, destRel, sources)
+        if (!pre.ok) {
+          setNotice(pre.error ?? '无法检查目标目录')
+          return
+        }
+        const conflicts = pre.conflicts ?? []
+        let mode: WorkspaceConflictMode = 'overwrite'
+        if (conflicts.length > 0) {
+          const choice = await askConflict(destRel, conflicts)
+          if (choice === null) return
+          mode = choice
+        }
+        const result = await api.copyIntoWorkspace(workspace, destRel, sources, mode)
+        if (!result.ok) {
+          setNotice(result.error ?? `${actionLabel}失败`)
+          return
+        }
+        const items = result.items ?? []
+        const okCount = items.filter((item) => item.ok).length
+        const skipped = items.filter((item) => item.skipped).length
+        const failed = items.filter((item) => !item.ok && !item.skipped)
+        if (okCount > 0) refreshFiles()
+        const parts: string[] = []
+        if (okCount > 0) parts.push(`已${actionLabel} ${okCount} 项`)
+        if (skipped > 0) parts.push(`跳过 ${skipped} 项`)
+        if (failed.length > 0) parts.push(`${failed.length} 项失败：${failed[0]?.error ?? ''}`)
+        setNotice(parts.length > 0 ? parts.join('，') : `${actionLabel}完成`)
+        if (okCount === 1 && items[0]?.targetRel) setSelected(items[0].targetRel)
+      } catch (err) {
+        setNotice(`${actionLabel}失败：${errorText(err)}`)
+      }
+    },
+    [workspace, askConflict, refreshFiles]
+  )
+
+  /** 删除条目：确认 → 移回收站；回收站不可用二次确认后彻底删除 */
+  const deleteEntry = useCallback(
+    async (relToDelete: string, name: string, anchorX: number, anchorY: number): Promise<void> => {
+      if (!workspace) return
+      const api = agentBridge()
+      if (!api?.trashWorkspaceEntries) {
+        setNotice('当前版本不支持删除文件，请重启应用')
+        return
+      }
+      const confirmed = await showConfirm({
+        anchor: { x: anchorX, y: anchorY },
+        title: `删除「${name}」？`,
+        message: '将移到系统回收站，可在回收站中恢复。',
+        confirmText: '移到回收站',
+        danger: true
+      })
+      if (!confirmed) return
+      const finishDeleted = (text: string): void => {
+        if (selected === relToDelete) setSelected(null)
+        if (previewRel === relToDelete) setPreviewRel(null)
+        refreshFiles()
+        setNotice(text)
+      }
+      try {
+        const result = await api.trashWorkspaceEntries(workspace, [relToDelete], false)
+        if (result.ok) {
+          finishDeleted(`已把「${name}」移到回收站`)
+          return
+        }
+        if (result.trashUnavailable) {
+          const reason = result.failed?.[0]?.error ? `（${result.failed[0].error}）` : ''
+          const sure = await showConfirm({
+            anchor: { x: anchorX, y: anchorY },
+            title: '回收站不可用，永久删除？',
+            message: `「${name}」未能移入回收站${reason}。确认后将直接从磁盘删除，不可恢复。`,
+            confirmText: '永久删除',
+            danger: true
+          })
+          if (!sure) return
+          const forced = await api.trashWorkspaceEntries(workspace, [relToDelete], true)
+          if (!forced.ok) {
+            setNotice(forced.error ?? '删除失败')
+            return
+          }
+          finishDeleted(`已永久删除「${name}」`)
+          return
+        }
+        setNotice(result.error ?? '删除失败')
+      } catch (err) {
+        setNotice(`删除失败：${errorText(err)}`)
+      }
+    },
+    [workspace, selected, previewRel, refreshFiles]
+  )
+
+  /** 名称弹窗确认：重命名 / 新建文件 / 新建文件夹 */
+  const submitNameDialog = useCallback(
+    async (name: string): Promise<void> => {
+      const dialog = nameDialog
+      const api = agentBridge()
+      if (!dialog || !workspace || !api) return
+      setNameError(null)
+      try {
+        if (dialog.kind === 'rename') {
+          if (!api.renameWorkspaceEntry) {
+            setNameError('当前版本不支持重命名，请重启应用')
+            return
+          }
+          const prev = dialog.rel ?? ''
+          const result = await api.renameWorkspaceEntry(workspace, prev, name)
+          if (!result.ok) {
+            setNameError(result.error ?? '重命名失败')
+            return
+          }
+          const newRel = result.rel ?? name
+          setNameDialog(null)
+          if (selected === prev) setSelected(newRel)
+          if (previewRel === prev) setPreviewRel(newRel)
+          refreshFiles()
+          setNotice(`已重命名为「${name}」`)
+          return
+        }
+        const kind = dialog.kind === 'new-dir' ? 'dir' : 'file'
+        if (!api.createWorkspaceEntry) {
+          setNameError('当前版本不支持新建，请重启应用')
+          return
+        }
+        const result = await api.createWorkspaceEntry(workspace, rel, name, kind)
+        if (!result.ok) {
+          setNameError(result.error ?? '新建失败')
+          return
+        }
+        setNameDialog(null)
+        refreshFiles()
+        if (result.rel) setSelected(result.rel)
+        setNotice(kind === 'dir' ? `已新建文件夹「${name}」` : `已新建文件「${name}」`)
+      } catch (err) {
+        setNameError(`${dialog.kind === 'rename' ? '重命名' : '新建'}失败：${errorText(err)}`)
+      }
+    },
+    [nameDialog, workspace, rel, selected, previewRel, refreshFiles]
+  )
+
+  /** 系统文件管理器拖入：只接受 Files 类型（文件页内部拖拽走自定义 MIME，不在此处理） */
+  const dragHasLocalFiles = (dataTransfer: DataTransfer | null): boolean =>
+    Boolean(dataTransfer) && Array.from(dataTransfer?.types ?? []).includes('Files')
+
+  const onFilesDragEnter = useCallback(
+    (event: DragEvent<HTMLDivElement>): void => {
+      if (!workspace || !dragHasLocalFiles(event.dataTransfer)) return
+      event.preventDefault()
+      dropDepthRef.current += 1
+      setDropActive(true)
+    },
+    [workspace]
+  )
+
+  const onFilesDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>): void => {
+      if (!workspace || !dragHasLocalFiles(event.dataTransfer)) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    },
+    [workspace]
+  )
+
+  const onFilesDragLeave = useCallback(
+    (event: DragEvent<HTMLDivElement>): void => {
+      if (!workspace || !dragHasLocalFiles(event.dataTransfer)) return
+      event.preventDefault()
+      dropDepthRef.current = Math.max(0, dropDepthRef.current - 1)
+      if (dropDepthRef.current === 0) setDropActive(false)
+    },
+    [workspace]
+  )
+
+  const onFilesDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>): void => {
+      if (!workspace || !dragHasLocalFiles(event.dataTransfer)) return
+      event.preventDefault()
+      dropDepthRef.current = 0
+      setDropActive(false)
+      const bridge = filesBridge()
+      const paths = Array.from(event.dataTransfer.files ?? [])
+        .map((file) => bridge?.pathFor?.(file) ?? '')
+        .filter((path) => path.length > 0)
+      if (paths.length === 0) {
+        setNotice('没有识别到本地文件（网页里的文件请先保存到本地）')
+        return
+      }
+      void copySourcesTo(paths, rel, '复制')
+    },
+    [workspace, rel, copySourcesTo]
+  )
 
   /** 左栏点会话：切换当前任务（主进程会推送新状态 → 本视图跟着切到该任务的工作区文件夹） */
   const selectTask = useCallback(async (id: string): Promise<void> => {
@@ -763,7 +1014,17 @@ export default function FileBrowser({
       setNotice(null)
       setRel(item.rel)
     },
-    onOpenFile: (item: FileItem) => openPreview(item.rel)
+    onOpenFile: (item: FileItem) => openPreview(item.rel),
+    onContextMenu: (item: FileItem, x: number, y: number) =>
+      setFileMenu({
+        kind: 'item',
+        rel: item.rel,
+        name: item.name,
+        isDir: item.isDir,
+        disabled: Boolean(item.deleted),
+        x,
+        y
+      })
   }
 
   let body: ReactElement
@@ -950,7 +1211,19 @@ export default function FileBrowser({
     <div className="task-layout">
       {sidebar}
       <div className="task-main">
-        <div className="work-files" ref={filesRef}>
+        <div
+          className={`work-files${dropActive ? ' work-files-drop-active' : ''}`}
+          ref={filesRef}
+          onDragEnter={onFilesDragEnter}
+          onDragOver={onFilesDragOver}
+          onDragLeave={onFilesDragLeave}
+          onDrop={onFilesDrop}
+        >
+          {dropActive ? (
+            <div className="work-files-drop-hint">
+              松开：复制到 {rel || '工作区根目录'}
+            </div>
+          ) : null}
           <TaskContextBar
             variant="files"
             taskActive={taskActive}
@@ -1193,7 +1466,16 @@ export default function FileBrowser({
             <div className="work-files-notice">条目太多，只显示前 2000 项。</div>
           ) : null}
 
-          <div className="work-files-body">{body}</div>
+          <div
+            className="work-files-body"
+            onContextMenu={(event: ReactMouseEvent<HTMLDivElement>) => {
+              if (!workspace) return
+              event.preventDefault()
+              setFileMenu({ kind: 'blank', x: event.clientX, y: event.clientY })
+            }}
+          >
+            {body}
+          </div>
 
           {taskActive && selected ? (
             <div
@@ -1220,6 +1502,78 @@ export default function FileBrowser({
           ) : null}
         </div>
       </div>
+      {fileMenu ? (
+        <FileMenu
+          menu={fileMenu}
+          canPaste={clipboard.length > 0}
+          onClose={() => setFileMenu(null)}
+          onCopy={() => {
+            if (!workspace || fileMenu.kind !== 'item') return
+            const item: FileClipItem = {
+              abs: toAbsPath(workspace, fileMenu.rel),
+              name: fileMenu.name,
+              isDir: fileMenu.isDir
+            }
+            const next = [item]
+            setClipboard(next)
+            saveFileClipboard(next)
+            setNotice(`已复制「${item.name}」，到目标目录右键粘贴`)
+          }}
+          onPaste={(destRel) => {
+            if (clipboard.length === 0) {
+              setNotice('剪贴板是空的，先右键复制文件')
+              return
+            }
+            const dest = destRel ?? rel
+            void copySourcesTo(
+              clipboard.map((item) => item.abs),
+              dest,
+              '粘贴'
+            )
+          }}
+          onRename={() => {
+            if (fileMenu.kind !== 'item') return
+            setNameError(null)
+            setNameDialog({ kind: 'rename', rel: fileMenu.rel, initial: fileMenu.name })
+          }}
+          onDelete={() => {
+            if (fileMenu.kind !== 'item') return
+            void deleteEntry(fileMenu.rel, fileMenu.name, fileMenu.x, fileMenu.y)
+          }}
+          onNew={(kind) => {
+            setNameError(null)
+            setNameDialog({ kind: kind === 'dir' ? 'new-dir' : 'new-file', initial: '' })
+          }}
+        />
+      ) : null}
+      <FileNameDialog
+        open={nameDialog !== null}
+        title={
+          nameDialog?.kind === 'rename'
+            ? '重命名'
+            : nameDialog?.kind === 'new-dir'
+              ? '新建文件夹'
+              : '新建文件'
+        }
+        initial={nameDialog?.initial ?? ''}
+        placeholder={nameDialog?.kind === 'new-dir' ? '文件夹名称' : '文件名称'}
+        confirmText={nameDialog?.kind === 'rename' ? '重命名' : '创建'}
+        error={nameError}
+        onConfirm={(value) => void submitNameDialog(value)}
+        onClose={() => {
+          setNameDialog(null)
+          setNameError(null)
+        }}
+      />
+      <ConflictDialog
+        open={conflictAsk !== null}
+        dirLabel={conflictAsk?.dirRel || '工作区根目录'}
+        conflicts={conflictAsk?.conflicts ?? []}
+        onChoose={(mode) => {
+          conflictAsk?.resolve(mode)
+          setConflictAsk(null)
+        }}
+      />
     </div>
   )
 }

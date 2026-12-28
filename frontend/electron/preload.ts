@@ -86,7 +86,13 @@ import {
   type WorkspaceFileRead,
   type WorkspaceFileWriteResult,
   type WorkspaceLineScanResult,
-  type WorkspaceSearchResult
+  type WorkspaceSearchResult,
+  type WorkspaceConflictMode,
+  type WorkspaceCopyResult,
+  type WorkspaceCopyConflictResult,
+  type WorkspaceEntryResult,
+  type WorkspaceTrashResult,
+  type WorkspaceCreateKind
 } from './ipc/channels'
 import { PLATFORM } from './platform'
 import type { MoveResult, Point, Rect, WindowGeometry } from './window'
@@ -740,6 +746,48 @@ const api: PetBridgeApi = {
 
     openWith(workspace: string, rel: string, exec: string): Promise<OpenWithLaunchResult> {
       return ipcRenderer.invoke(IPC_AGENT.OPEN_WITH, workspace, rel, exec)
+    },
+
+    getWorkspaceCopyConflicts(
+      workspace: string,
+      destRel: string,
+      sources: string[]
+    ): Promise<WorkspaceCopyConflictResult> {
+      return ipcRenderer.invoke(IPC_AGENT.COPY_WORKSPACE_CONFLICTS, workspace, destRel, sources)
+    },
+
+    copyIntoWorkspace(
+      workspace: string,
+      destRel: string,
+      sources: string[],
+      mode: WorkspaceConflictMode
+    ): Promise<WorkspaceCopyResult> {
+      return ipcRenderer.invoke(IPC_AGENT.COPY_INTO_WORKSPACE, workspace, destRel, sources, mode)
+    },
+
+    renameWorkspaceEntry(
+      workspace: string,
+      rel: string,
+      newName: string
+    ): Promise<WorkspaceEntryResult> {
+      return ipcRenderer.invoke(IPC_AGENT.RENAME_WORKSPACE_ENTRY, workspace, rel, newName)
+    },
+
+    createWorkspaceEntry(
+      workspace: string,
+      parentRel: string,
+      name: string,
+      kind: WorkspaceCreateKind
+    ): Promise<WorkspaceEntryResult> {
+      return ipcRenderer.invoke(IPC_AGENT.CREATE_WORKSPACE_ENTRY, workspace, parentRel, name, kind)
+    },
+
+    trashWorkspaceEntries(
+      workspace: string,
+      rels: string[],
+      force = false
+    ): Promise<WorkspaceTrashResult> {
+      return ipcRenderer.invoke(IPC_AGENT.TRASH_WORKSPACE_ENTRIES, workspace, rels, force === true)
     },
 
     saveTrace(payload: {

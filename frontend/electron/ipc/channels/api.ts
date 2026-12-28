@@ -25,7 +25,13 @@ import type {
   WorkspaceFileRead,
   WorkspaceFileWriteResult,
   WorkspaceLineScanResult,
-  WorkspaceSearchResult
+  WorkspaceSearchResult,
+  WorkspaceConflictMode,
+  WorkspaceCopyResult,
+  WorkspaceCopyConflictResult,
+  WorkspaceEntryResult,
+  WorkspaceTrashResult,
+  WorkspaceCreateKind
 } from './agent'
 import type {
   BallAnimationCommand,
@@ -461,6 +467,38 @@ export interface PetBridgeApi {
     openWithApps(ext: string): Promise<OpenWithAppsResult>
     /** 用指定外部程序打开工作区文件（exec = '__CHOOSE__' 弹系统「打开方式」选择器） */
     openWith(workspace: string, rel: string, exec: string): Promise<OpenWithLaunchResult>
+    /** 复制前预检重名冲突（拖入/粘贴共用；sources 为绝对路径列表） */
+    getWorkspaceCopyConflicts(
+      workspace: string,
+      destRel: string,
+      sources: string[]
+    ): Promise<WorkspaceCopyConflictResult>
+    /** 复制文件/文件夹到工作区目录（拖入/粘贴共用；按 mode 处理重名） */
+    copyIntoWorkspace(
+      workspace: string,
+      destRel: string,
+      sources: string[],
+      mode: WorkspaceConflictMode
+    ): Promise<WorkspaceCopyResult>
+    /** 重命名工作区内条目（同目录改名） */
+    renameWorkspaceEntry(
+      workspace: string,
+      rel: string,
+      newName: string
+    ): Promise<WorkspaceEntryResult>
+    /** 在工作区目录内新建文件或空文件夹 */
+    createWorkspaceEntry(
+      workspace: string,
+      parentRel: string,
+      name: string,
+      kind: WorkspaceCreateKind
+    ): Promise<WorkspaceEntryResult>
+    /** 删除工作区条目：默认移入回收站（不可用时返回 trashUnavailable，force=true 彻底删除） */
+    trashWorkspaceEntries(
+      workspace: string,
+      rels: string[],
+      force?: boolean
+    ): Promise<WorkspaceTrashResult>
   }
   work: {
     /** 打开工作窗（单例；已存在则 show + focus） */

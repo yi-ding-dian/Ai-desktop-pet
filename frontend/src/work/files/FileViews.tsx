@@ -39,6 +39,8 @@ export interface FileViewHandlers {
   onSelect: (item: FileItem) => void
   onOpenDir: (item: FileItem) => void
   onOpenFile: (item: FileItem) => void
+  /** 条目右键（2026-12-28）：坐标用于弹出文件菜单 */
+  onContextMenu?: (item: FileItem, x: number, y: number) => void
 }
 
 function metaText(item: FileItem, dirSizes?: Map<string, DirSizeState>): string {
@@ -73,7 +75,8 @@ export function FileGrid({
   selected,
   onSelect,
   onOpenDir,
-  onOpenFile
+  onOpenFile,
+  onContextMenu
 }: FileViewHandlers & {
   items: FileItem[]
   flat?: boolean
@@ -93,6 +96,12 @@ export function FileGrid({
               item.deleted ? ' deleted' : ''
             }${item.linkBroken ? ' broken' : ''}`}
             title={item.rel}
+            onContextMenu={(event) => {
+              if (!onContextMenu) return
+              event.preventDefault()
+              event.stopPropagation()
+              onContextMenu(item, event.clientX, event.clientY)
+            }}
             onClick={() => {
               if (item.isDir) {
                 if (item.change) onSelect(item)
@@ -150,7 +159,8 @@ export function FileList({
   selected,
   onSelect,
   onOpenDir,
-  onOpenFile
+  onOpenFile,
+  onContextMenu
 }: FileViewHandlers & {
   items: FileItem[]
   flat?: boolean
@@ -174,6 +184,12 @@ export function FileList({
             item.deleted ? ' deleted' : ''
           }${item.isDir ? ' dir' : ''}`}
           title={item.rel}
+          onContextMenu={(event) => {
+            if (!onContextMenu) return
+            event.preventDefault()
+            event.stopPropagation()
+            onContextMenu(item, event.clientX, event.clientY)
+          }}
           onClick={() => {
             if (item.isDir) {
               if (item.change) onSelect(item)
@@ -285,6 +301,12 @@ function DirTreeNode({
         }${item.deleted ? ' deleted' : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         title={item.rel}
+        onContextMenu={(event) => {
+          if (!handlers.onContextMenu) return
+          event.preventDefault()
+          event.stopPropagation()
+          handlers.onContextMenu(item, event.clientX, event.clientY)
+        }}
         onClick={() => (item.isDir ? toggle() : handlers.onSelect(item))}
         onDoubleClick={() => {
           if (item.deleted || item.linkBroken || item.isDir) return

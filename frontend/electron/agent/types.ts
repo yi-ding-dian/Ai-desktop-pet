@@ -446,6 +446,44 @@ export interface OpenWithLaunchResult {
   error?: string
 }
 
+/**
+ * 工作区文件写操作（2026-12-28）：文件标签页拖入复制 / 右键复制粘贴 / 删除 / 重命名 / 新建。
+ */
+export type WorkspaceConflictMode = 'overwrite' | 'rename' | 'skip'
+export interface WorkspaceCopyItemResult {
+  name: string
+  ok: boolean
+  skipped?: boolean
+  targetRel?: string
+  error?: string
+}
+export interface WorkspaceCopyResult {
+  ok: boolean
+  error?: string
+  items?: WorkspaceCopyItemResult[]
+}
+export interface WorkspaceCopyConflictResult {
+  ok: boolean
+  error?: string
+  conflicts?: string[]
+}
+export interface WorkspaceEntryResult {
+  ok: boolean
+  rel?: string
+  error?: string
+}
+export interface WorkspaceTrashFailedItem {
+  rel: string
+  error: string
+}
+export interface WorkspaceTrashResult {
+  ok: boolean
+  error?: string
+  trashUnavailable?: boolean
+  failed?: WorkspaceTrashFailedItem[]
+}
+export type WorkspaceCreateKind = 'file' | 'dir'
+
 /** agent:start 的入参 */
 export interface AgentStartPayload {
   task: string
