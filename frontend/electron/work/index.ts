@@ -48,6 +48,7 @@ import {
   defaultWorkRect,
   foldedWorkBounds
 } from './geometry'
+import { shrinkWorkRectForDrag } from './drag-shrink'
 import { normalizeHistoryPayload, normalizeSendPayload } from './payload'
 import { PetDock } from './pet-dock'
 
@@ -644,17 +645,23 @@ function createWorkWindow(): BrowserWindow {
       if (fullscreenActive) return null
       const saved = leaveMaximized()
       if (!saved) return null
-      let rect = saved
+      // 2026-12-28：拖动最大化窗口意味着要移动位置，超过工作区 75% 宽/高时等比缩小到 75% 内
+      const wa = screen.getDisplayMatching(origin).workArea
+      const target = shrinkWorkRectForDrag(saved, wa)
+      const shrunk = target.width !== saved.width || target.height !== saved.height
+      let rect = target
       if (press && origin.width > 0) {
         const ratio = Math.min(1, Math.max(0, (press.x - origin.x) / origin.width))
         const grabY = Math.min(WORK_TITLEBAR_HEIGHT, Math.max(0, press.y - origin.y))
         rect = {
-          x: Math.round(press.x - ratio * saved.width),
+          x: Math.round(press.x - ratio * target.width),
           y: Math.round(press.y - grabY),
-          width: saved.width,
-          height: saved.height
+          width: target.width,
+          height: target.height
         }
       }
+      // 窗口比最大化前更小：宠物不再回旧位置，改为贴到新窗口左侧
+      if (shrunk) petMaximizeRestore = null
       restorePetFromMaximized(rect)
       sendMaximizedState()
       return rect

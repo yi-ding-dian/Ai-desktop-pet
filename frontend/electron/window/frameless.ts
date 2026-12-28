@@ -245,7 +245,18 @@ function normalizeMovePayload(raw: unknown): FramelessMovePayload | null {
   if (v.phase !== 'start' && v.phase !== 'move' && v.phase !== 'end') return null
   if (typeof v.dx !== 'number' || !Number.isFinite(v.dx)) return null
   if (typeof v.dy !== 'number' || !Number.isFinite(v.dy)) return null
-  return { phase: v.phase, dx: v.dx, dy: v.dy }
+  const payload: FramelessMovePayload = { phase: v.phase, dx: v.dx, dy: v.dy }
+  // 2026-12-28：透传按下时的屏幕坐标（之前漏了，最大化拖动复原拿不到 press 只能回旧位置）
+  if (
+    typeof v.screenX === 'number' &&
+    Number.isFinite(v.screenX) &&
+    typeof v.screenY === 'number' &&
+    Number.isFinite(v.screenY)
+  ) {
+    payload.screenX = v.screenX
+    payload.screenY = v.screenY
+  }
+  return payload
 }
 
 /** 校验缩放载荷 */
