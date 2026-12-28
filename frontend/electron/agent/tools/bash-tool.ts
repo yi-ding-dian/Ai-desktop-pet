@@ -17,6 +17,7 @@ const BASH_DESCRIPTION =
 export function createBashTool(root: string, ctx: ToolContext): AgentTool {
   const bash: AgentTool = {
     name: 'bash',
+    executionMode: 'sequential',
     label: '执行命令',
     description: BASH_DESCRIPTION,
     parameters: Type.Object({

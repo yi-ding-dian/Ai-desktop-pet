@@ -6,6 +6,7 @@ import { ok, type ToolContext } from './common'
 export function createTodoTool(ctx: ToolContext): AgentTool {
   const todo: AgentTool = {
     name: 'todo',
+    executionMode: 'sequential',
     label: '更新待办',
     description:
       '设置当前任务的待办清单（整表替换）。多步任务开始前先拆解，做到哪条就把哪条改成 done。',

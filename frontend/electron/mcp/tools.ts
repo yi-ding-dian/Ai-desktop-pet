@@ -101,6 +101,8 @@ export function buildMcpAgentTool(options: McpAgentToolOptions): AgentTool {
   return {
     name: options.agentName,
     label: `MCP ${options.serverName}`,
+    // 外部工具可能有副作用且无法判断只读性：同批有 MCP 调用时整批串行（2026-12-28）
+    executionMode: 'sequential',
     description: `[MCP ${options.serverName}] ${options.description?.trim() || options.toolName}`,
     parameters: schema as unknown as TSchema,
     execute: async (_toolCallId, params, signal) => {

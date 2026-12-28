@@ -16,6 +16,7 @@ import { ok, type ToolContext } from './common'
 export function createDeleteTool(root: string, ctx: ToolContext): AgentTool {
   const deletePath: AgentTool = {
     name: 'delete_path',
+    executionMode: 'sequential',
     label: '删除',
     description:
       '把文件或目录移到系统回收站（可恢复），不会永久删除。相对路径按工作区解析，也支持工作区外绝对路径；是否需要确认由当前执行模式决定。',

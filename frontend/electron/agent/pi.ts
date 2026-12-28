@@ -110,6 +110,8 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
       // 开启推理：模型会返回 reasoning_content，面板里的「思考过程」才有内容（2026-10-24）
       thinkingLevel: options.thinkingLevel ?? 'high'
     },
+    // 只读工具同批并发；写/改/删/命令/问/MCP 工具标了 sequential，同批含它们时 pi-agent 自动串行（2026-12-28）
+    toolExecution: 'parallel',
     streamFn: (ctxModel, context, streamOptions) =>
       models.streamSimple(ctxModel, context, { ...(streamOptions ?? {}), apiKey: options.apiKey }),
     // 请求前不改写历史（2026-12-25 成本优化）：microcompact 每轮清旧工具结果会不断改写

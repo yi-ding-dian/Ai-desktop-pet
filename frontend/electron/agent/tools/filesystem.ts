@@ -279,6 +279,7 @@ export function createSearchText(root: string): AgentTool {
 export function createWriteFile(root: string): AgentTool {
   const writeFile: AgentTool = {
     name: 'write_file',
+    executionMode: 'sequential',
     label: '写入文件',
     description:
       '新建或整体覆盖一个文本文件。相对路径按工作区解析，也支持工作区外绝对路径；是否需要确认由当前执行模式决定。',
@@ -331,6 +332,7 @@ function applyEolAwareEdit(
 export function createEditFile(root: string): AgentTool {
   const editFile: AgentTool = {
     name: 'edit_file',
+    executionMode: 'sequential',
     label: '修改文件',
     description:
       '把文件中的 old_string 精确替换成 new_string。old_string 必须在文件中唯一命中（除非 replace_all=true）。相对路径按工作区解析，也支持工作区外绝对路径。换行符差异（CRLF/LF）自动兼容。',

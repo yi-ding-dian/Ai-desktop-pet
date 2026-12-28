@@ -14,6 +14,7 @@ import { ok, type ToolContext } from './common'
 export function createAskUserTool(ctx: ToolContext): AgentTool {
   const askUser: AgentTool = {
     name: 'ask_user',
+    executionMode: 'sequential',
     label: '询问用户',
     description:
       '当需要用户做选择或补充关键信息、且无法从上下文推断时，向用户提问。提供 2–4 个简短选项；用户也可以选“其他”自行输入。能从上下文判断、或只是执行前的权限确认时不要用它（写文件/命令的确认由系统负责）。',

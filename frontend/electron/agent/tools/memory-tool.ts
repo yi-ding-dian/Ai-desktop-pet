@@ -43,6 +43,7 @@ export function createMemoryTool(ctx: ToolContext): AgentTool {
 
   const memory: AgentTool = {
     name: 'memory',
+    executionMode: 'sequential',
     label: '长期记忆',
     description:
       '跨任务的长期记忆（全局 + 当前项目，文件式保存）。' +
