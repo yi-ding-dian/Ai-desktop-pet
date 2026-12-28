@@ -503,6 +503,12 @@ async function main(): Promise<void> {
     danger('echo a && rm -rf /')
     danger('echo a; git reset --hard')
     danger('rm -rf ~')
+    // 2026-12-28：本地服务 /api/shutdown 不是系统关机；真正关机/重启仍拦截
+    safe('curl -s -X POST http://127.0.0.1:46757/api/shutdown >/dev/null 2>&1; sleep 1')
+    safe('curl http://127.0.0.1:4000/api/reboot?x=1')
+    danger('shutdown -h now')
+    danger('sudo reboot')
+    danger('systemctl poweroff')
   })
 
   await check('确认卡：危险命令标红', () => {

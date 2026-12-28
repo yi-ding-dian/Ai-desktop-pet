@@ -30,7 +30,8 @@ const DANGEROUS_PATTERNS: Array<{ re: RegExp; label: string }> = [
   { re: /\bformat\s+[a-z]:/i, label: '格式化磁盘' },
   { re: /\b(diskpart|bcdedit|bootrec)\b/i, label: '磁盘/引导操作' },
   { re: /\b(mkfs|dd\s+[^|]*\bof=)/i, label: '写入磁盘/设备' },
-  { re: /\b(shutdown|reboot|Restart-Computer|Stop-Computer)\b/i, label: '关机/重启' },
+  // 2026-12-28：URL/路径里的 shutdown（如 curl .../api/shutdown）不是关机命令：前面不能是 / 路径、字母数字、点、等号、冒号等
+  { re: /(?<![/\w.=:-])\b(shutdown|reboot|poweroff|halt|Restart-Computer|Stop-Computer)\b/i, label: '关机/重启' },
   { re: /\b(del|rd|rmdir)\s+[a-z]:[\\/]?(\s|$)/i, label: '删除盘符根' },
   { re: /\bgit\s+reset\s+--hard\b/i, label: '丢弃全部本地修改' },
   { re: /\bgit\s+clean\s+-[a-z]*f/i, label: '删除未跟踪文件' },
