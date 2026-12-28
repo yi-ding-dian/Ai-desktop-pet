@@ -47,8 +47,26 @@ async function main(): Promise<void> {
   await check('工具清单齐全', () => {
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      ['ask_user', 'bash', 'cleanup_candidates', 'delete_path', 'disk_usage', 'edit_file', 'list_files', 'memory', 'read_file', 'search_text', 'todo', 'web_fetch', 'web_search', 'write_file'].sort()
+      ['ask_user', 'bash', 'cleanup_candidates', 'delete_path', 'disk_usage', 'edit_file', 'list_files', 'load_skill', 'memory', 'read_file', 'search_text', 'todo', 'web_fetch', 'web_search', 'write_file'].sort()
     )
+  })
+
+  await check('load_skill 工具：调用注入的加载器并返回正文/错误', async () => {
+    const map = new Map(
+      createTools({
+        workspace: root,
+        onTodo: () => undefined,
+        loadSkill: (name: string) =>
+          name === 'ui-verify'
+            ? { ok: true, text: '【技能：ui-verify】\n验证正文' }
+            : { ok: false, text: `没有这个技能：${name}` }
+      }).map((t) => [t.name, t])
+    )
+    const tool = map.get('load_skill')!
+    const result = await tool.execute('t', { name: 'ui-verify' }, undefined, undefined)
+    const text = result.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n')
+    assert.match(text, /验证正文/)
+    await assert.rejects(async () => tool.execute('t', { name: 'nope' }, undefined, undefined), /没有这个技能/)
   })
 
   await check('list_files 列目录并跳过隐藏目录', async () => {

@@ -57,7 +57,13 @@ import { AgentEventTranslator } from './events'
 import { fetchLlmKey } from './llm-key'
 import { callInternal, callInternalGet } from './internal-api'
 import { deletePastedImages } from '../file-picker'
-import { buildAgentSystemPrompt, buildModeInstruction } from './prompt'
+import { buildAgentSystemPrompt, buildModeInstruction, isGrillRequest } from './prompt'
+import {
+  buildSkillsIndexBlock,
+  extractSlashSkillNames,
+  listAvailableSkills,
+  loadSkillByName
+} from './skills'
 import { mcpManager } from '../mcp/manager'
 import { MCP_SYSTEM_HINT } from '../mcp/tools'
 import { buildBashSpawn, getAgentSandboxState } from './sandbox'
@@ -129,6 +135,9 @@ export class AgentService {
   private modelId = ''
   /** 任务面板是否正在显示（且工作窗可见）——决定完成时是否标未读 */
   private panelActive = false
+  /** 技能按需加载状态（2026-12-28）：每任务已加载技能名（小写）与正文字符总量；不落盘 */
+  private loadedSkills = new Map<string, Set<string>>()
+  private loadedSkillChars = new Map<string, number>()
   /** Agent 事件 → 步骤（思考/回复/工具/待办） */
   private readonly translator = new AgentEventTranslator({
     touch: (session) => this.touch(session),
@@ -277,6 +286,8 @@ export class AgentService {
     this.sessions.delete(id)
     deleteTranscript(id, this.transcriptRoot())
     deleteTrace(this.traceRoot(), id)
+    this.loadedSkills.delete(id)
+    this.loadedSkillChars.delete(id)
     // 粘贴图片是主进程落盘的副本：任务删除后一并清理（仍被其他任务引用的保留）
     const stillReferenced = new Set<string>()
     for (const other of this.sessions.values()) {
@@ -393,6 +404,9 @@ export class AgentService {
     if (!session.agent) {
       return { ok: false, error: '任务刚刚结束，请重新开始' }
     }
+
+    const autoSkills = this.collectAutoSkillText(session, trimmed)
+    if (autoSkills) prompt.text += `\n\n${autoSkills}`
 
     session.round += 1
     this.recordTrace(sessionId, {
@@ -586,7 +600,7 @@ export class AgentService {
     if (session.agent) {
       const message = {
         role: 'system' as const,
-        content: buildModeInstruction(mode),
+        content: buildModeInstruction(mode, process.platform),
         timestamp: Date.now()
       }
       try {
@@ -699,6 +713,8 @@ export class AgentService {
     // 记忆根目录（userData）：memory 工具读写 agent-memory/；建 Agent 时注入全局 + 当前项目的记忆索引
     const memoryBaseDir = app.getPath('userData')
     const memoryIndex = buildMemoryIndexBlock(memoryBaseDir, workspace)
+    // 技能索引（内置 + 用户级 + 项目 .pet/skills；正文由 load_skill 按需加载，2026-12-28）
+    const skillsIndex = buildSkillsIndexBlock(listAvailableSkills(workspace, memoryBaseDir))
     // Key 与任务配置并行取；配置失败只影响思考强度（回退 high），不阻断任务
     const [key, agentConfig] = await Promise.all([
       fetchLlmKey(),
@@ -718,6 +734,7 @@ export class AgentService {
       trashPath: (abs) => shell.trashItem(abs),
       memoryBaseDir,
       mode: () => session.state.mode,
+      loadSkill: (name) => this.loadSkillForSession(session, name, 'tool'),
       bashSandbox: {
         state: () => getAgentSandboxState(),
         build: (command, cwd, mode) => buildBashSpawn(command, cwd, mode)
@@ -754,6 +771,7 @@ export class AgentService {
       tools,
       history,
       memoryIndex,
+      skillsIndex,
       ...(mcpTools.length > 0 ? { mcpHint: MCP_SYSTEM_HINT } : {}),
       beforeToolCall: async ({ toolCall, args }) => {
         const sandboxState = getAgentSandboxState()
@@ -940,7 +958,8 @@ export class AgentService {
         new Date(),
         session.state.mode,
         buildMemoryIndexBlock(app.getPath('userData'), workspace),
-        hasMcpTools ? MCP_SYSTEM_HINT : undefined
+        hasMcpTools ? MCP_SYSTEM_HINT : undefined,
+        { skillsIndex: buildSkillsIndexBlock(listAvailableSkills(workspace, app.getPath('userData'))) }
       )
       this.recordTrace(session.state.id, {
         type: 'task_start',
@@ -963,6 +982,8 @@ export class AgentService {
             : undefined
       })
       const prompt = await buildPrompt(session.state.task, attachments, callInternal)
+      const autoSkills = this.collectAutoSkillText(session, session.state.task)
+      if (autoSkills) prompt.text += `\n\n${autoSkills}`
       await this.executeTurn(session, prompt.text, prompt.images)
     } catch (err) {
       // 走到这里只可能是准备阶段失败（取 Key / 建 Agent）
@@ -1426,6 +1447,63 @@ export class AgentService {
   /** 全量轨迹目录（userData/agent-traces；保留最近 50 个任务） */
   private traceRoot(): string {
     return traceDir(app.getPath('userData'))
+  }
+
+  /** 按需加载技能（load_skill 工具 / 显式 /技能名 / grill 规则共用；同一任务去重并限额） */
+  private loadSkillForSession(
+    session: Session,
+    rawName: string,
+    trigger: 'tool' | 'slash' | 'rule'
+  ): { ok: boolean; text: string } {
+    const name = typeof rawName === 'string' ? rawName.trim() : ''
+    if (!name) return { ok: false, text: '技能名不能为空' }
+    const skill = loadSkillByName(name, session.state.workspace, app.getPath('userData'))
+    if (!skill) {
+      return { ok: false, text: `没有这个技能：${name}（可用技能见系统提示的「可用技能」索引）` }
+    }
+    const id = session.state.id
+    const loaded = this.loadedSkills.get(id) ?? new Set<string>()
+    this.loadedSkills.set(id, loaded)
+    const key = skill.name.toLowerCase()
+    if (loaded.has(key)) {
+      return { ok: true, text: `技能「${skill.name}」已加载过：直接按已加载的内容执行（不重复返回正文）。` }
+    }
+    const used = this.loadedSkillChars.get(id) ?? 0
+    if (loaded.size >= 5 || used + skill.body.length > 20000) {
+      return { ok: false, text: '本任务已加载的技能数量/内容够多了：直接按现有信息继续，不要继续加载新技能。' }
+    }
+    loaded.add(key)
+    this.loadedSkillChars.set(id, used + skill.body.length)
+    this.recordTrace(id, {
+      type: 'skill_loaded',
+      at: Date.now(),
+      round: Math.max(1, session.round),
+      name: skill.name,
+      source: skill.source,
+      trigger
+    })
+    this.audit('skill-load', { id, name: skill.name, source: skill.source, trigger })
+    return {
+      ok: true,
+      text: `【技能：${skill.name}】\n${skill.body}\n（以上技能方法受当前执行模式与安全权限约束；与权限冲突时以权限策略为准。）`
+    }
+  }
+
+  /** 用户显式 /技能名 或严格评审规则 → 自动注入技能正文（2026-12-28） */
+  private collectAutoSkillText(session: Session, text: string): string {
+    const wanted: Array<{ name: string; trigger: 'slash' | 'rule' }> = []
+    for (const slash of extractSlashSkillNames(text)) wanted.push({ name: slash, trigger: 'slash' })
+    if (isGrillRequest(text)) wanted.push({ name: 'grill-review', trigger: 'rule' })
+    const blocks: string[] = []
+    for (const item of wanted) {
+      const skill = loadSkillByName(item.name, session.state.workspace, app.getPath('userData'))
+      if (!skill) continue // 不存在的 /xxx 当普通文本，不报错
+      const loaded = this.loadedSkills.get(session.state.id)
+      if (loaded?.has(skill.name.toLowerCase())) continue
+      const result = this.loadSkillForSession(session, skill.name, item.trigger)
+      if (result.ok) blocks.push(result.text)
+    }
+    return blocks.join('\n\n')
   }
 
   /** 追加一条全量轨迹记录（失败只告警，不影响任务） */

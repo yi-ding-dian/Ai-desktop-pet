@@ -627,6 +627,15 @@ export type AgentTraceRecord =
   | { type: 'question'; at: number; round: number; id: string; question: string; options: string[] }
   | { type: 'question_answer'; at: number; round: number; id: string; answer: string | null }
   | {
+      type: 'skill_loaded'
+      at: number
+      round: number
+      name: string
+      source: 'builtin' | 'user' | 'project'
+      trigger: 'tool' | 'slash' | 'rule'
+    }
+  | { type: 'reminder'; at: number; round: number; kind: string; text: string }
+  | {
       type: 'todo'
       at: number
       round: number

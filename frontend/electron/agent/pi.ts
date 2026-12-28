@@ -64,6 +64,8 @@ export interface AgentBuildOptions {
   memoryIndex?: string
   /** 有 MCP 工具时追加的简短说明（mcp/tools.ts MCP_SYSTEM_HINT；没有工具时不传） */
   mcpHint?: string
+  /** 可用技能索引（skills.ts buildSkillsIndexBlock；按需加载正文用） */
+  skillsIndex?: string
 }
 
 export interface BuiltAgent {
@@ -100,7 +102,9 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
 
   const agent = new Agent({
     initialState: {
-      systemPrompt: buildAgentSystemPrompt(new Date(), options.mode, options.memoryIndex, options.mcpHint),
+      systemPrompt: buildAgentSystemPrompt(new Date(), options.mode, options.memoryIndex, options.mcpHint, {
+        skillsIndex: options.skillsIndex
+      }),
       model,
       tools: options.tools,
       // 开启推理：模型会返回 reasoning_content，面板里的「思考过程」才有内容（2026-10-24）

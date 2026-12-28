@@ -24,6 +24,7 @@ import {
 } from './filesystem'
 import { createMemoryTool } from './memory-tool'
 import { createTodoTool } from './todo-tool'
+import { createLoadSkillTool } from './skill-tool'
 import { createWebFetch, createWebSearch } from './web-tools'
 import type { ToolContext } from './common'
 
@@ -47,6 +48,7 @@ export function createTools(ctx: ToolContext): AgentTool[] {
     createBashTool(root, ctx),
     createTodoTool(ctx),
     createAskUserTool(ctx),
-    createMemoryTool(ctx)
+    createMemoryTool(ctx),
+    createLoadSkillTool(ctx)
   ]
 }

@@ -96,6 +96,8 @@ export interface ToolContext {
   memoryBaseDir?: string
   /** 当前执行模式读函数（ask_user 在「全自动」下直接返回已授权，不弹提问卡） */
   mode?: () => ExecutionMode
+  /** 加载技能（load_skill 工具；service 注入，按任务去重并记录轨迹） */
+  loadSkill?: (name: string) => Promise<{ ok: boolean; text: string }> | { ok: boolean; text: string }
   /** bash 沙箱（2026-12-25；缺省 = 宿主执行，离线自测/不可用环境走这里） */
   bashSandbox?: {
     state: () => SandboxState

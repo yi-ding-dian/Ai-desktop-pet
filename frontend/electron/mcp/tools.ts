@@ -15,9 +15,10 @@ export const MAX_MCP_RESULT_CHARS = 40_000
 
 /** 有 MCP 工具时追加到系统提示的简短说明（没有 MCP 工具时不加，避免白占 token） */
 export const MCP_SYSTEM_HINT =
-  '可用 MCP 工具（名称以 mcp__ 开头）：需要打开/操作浏览器或调用其他外部能力时直接调用这些工具。' +
-  '界面/页面/交互改动的验证优先用 MCP 浏览器工具（mcp__playwright__browser_*），不要写临时 Playwright/e2e 脚本；' +
-  '需要访问本地页面时，先用 bash 启动项目服务（后台运行），再用浏览器工具打开对应地址验证。'
+  '可用 MCP 工具（名称以 mcp__ 开头）：需要打开/操作浏览器或调用其他外部能力时调用这些工具。' +
+  '界面/页面/交互改动的验证：优先复用项目已有 e2e/验证脚本；需要浏览器断言时写一个最小临时脚本一次跑完，' +
+  'MCP 浏览器工具只用于快速查看/定位元素，不要用 MCP 一步步手点完整流程，也不要手点完再写脚本重复验证；' +
+  '需要访问本地页面时，先用 bash 后台启动项目服务，再打开对应地址验证。'
 
 function sanitize(value: string): string {
   return String(value ?? '')

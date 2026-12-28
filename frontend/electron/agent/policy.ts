@@ -50,7 +50,8 @@ const READ_TOOLS = new Set([
   'disk_usage',
   'cleanup_candidates',
   'todo',
-  'ask_user'
+  'ask_user',
+  'load_skill'
 ])
 
 /** 结构化写/删工具：走路径判定（service 也用它判断「首次动手」） */
