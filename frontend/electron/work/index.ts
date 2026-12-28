@@ -98,6 +98,8 @@ let minimizedToBadge = false
  * win.on('hide') 看到它就直接返回，不当作用户/托盘隐藏（不重置折叠、不让宠物回位）。
  */
 let unfoldingHide = false
+/** 角标窗延迟预建的定时器（2026-12-28：工作窗首屏就绪后再建，避免首次打开同时加载第二个页面） */
+let badgePrepareTimer: NodeJS.Timeout | null = null
 /** 最大化前的矩形（null = 未最大化；2026-10-23） */
 let maximizedFrom: Rect | null = null
 /**
@@ -739,7 +741,14 @@ function createWorkWindow(): BrowserWindow {
   })
 
   win.on('ready-to-show', () => {
-    win.show()
+    // 创建时已先占位显示（透明窗 + 内联骨架），这里只兜底尚未显示的窗口
+    if (!win.isDestroyed() && !win.isVisible()) win.show()
+    // 2026-12-28：角标窗延到首屏就绪后再预建，避免首次打开工作窗时同时加载第二个 work 页面
+    if (badgePrepareTimer !== null) clearTimeout(badgePrepareTimer)
+    badgePrepareTimer = setTimeout(() => {
+      badgePrepareTimer = null
+      if (workWin === win && !win.isDestroyed()) prepareWorkBadge()
+    }, 800)
   })
 
   const fail = (reason: string): void => {
@@ -765,8 +774,9 @@ function createWorkWindow(): BrowserWindow {
   })
 
   loadWorkPage(win)
-  // 提前把角标窗建好并隐藏：最小化/恢复播飞球特效时避免首次加载空白
-  prepareWorkBadge()
+  // 2026-12-28：不等页面脚本全部加载完才出窗——先显示窗口（HTML 内联骨架占位，React 加载完接管），
+  // 避免 dev 首次加载 158 个模块期间窗口一直不出现；角标窗改由 ready-to-show 后延时预建
+  win.show()
   console.log(`[work] 工作窗已创建（${initial.width}x${initial.height} @ ${initial.x},${initial.y}）`)
   return win
 }
@@ -1001,6 +1011,10 @@ function toggleFullscreen(): void {
 }
 
 export function destroyWork(): void {
+  if (badgePrepareTimer !== null) {
+    clearTimeout(badgePrepareTimer)
+    badgePrepareTimer = null
+  }
   destroyWorkBadge()
   badgeDrag = null
   badgeDock = null
