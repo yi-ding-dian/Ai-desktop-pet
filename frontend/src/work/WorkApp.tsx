@@ -118,6 +118,8 @@ export default function WorkApp(): ReactElement {
   const [workspaceRequest, setWorkspaceRequest] = useState<{
     path: string
     files?: string[]
+    /** true = 右键「开启新任务」：不切已有任务，直接开全新草稿（2026-12-28） */
+    newTask?: boolean
     tick: number
   } | null>(null)
   const workspaceRequestTickRef = useRef(0)
@@ -450,6 +452,21 @@ export default function WorkApp(): ReactElement {
     [openTaskTab]
   )
 
+  /** 右键任务「开启新任务」（2026-12-28）：切到任务标签并开全新草稿，工作区 = 该任务文件夹 */
+  const openNewTaskWithWorkspace = useCallback(
+    (workspace: string): void => {
+      if (!workspace.trim()) return
+      openTaskTab()
+      workspaceRequestTickRef.current += 1
+      setWorkspaceRequest({
+        path: workspace,
+        newTask: true,
+        tick: workspaceRequestTickRef.current
+      })
+    },
+    [openTaskTab]
+  )
+
   // 订阅镜像 + 就绪握手 + 首次历史回填
   useEffect(() => {
     const api = workBridge()
@@ -699,6 +716,7 @@ export default function WorkApp(): ReactElement {
             onShowTask={() => openTaskTab()}
             onShowTaskAtStep={(stepId) => openTaskTab(stepId)}
             onUseWorkspace={openWorkspaceAsTask}
+            onNewTaskWithWorkspace={openNewTaskWithWorkspace}
           />
         </div>
       ) : null}

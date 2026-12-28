@@ -103,7 +103,13 @@ export interface TaskPanelProps {
   /** 任务/文件联动：从文件页「在任务中查看」跳过来，定位到指定步骤（2026-12-27） */
   focusStep?: { stepId: string; tick: number } | null
   /** 拖文件到任务侧栏（2026-12-28）：请求按该目录选已有任务或新建草稿并填入工作区 */
-  workspaceRequest?: { path: string; files?: string[]; tick: number } | null
+  workspaceRequest?: {
+    path: string
+    files?: string[]
+    /** true = 右键「开启新任务」：不切已有任务，直接开全新草稿（2026-12-28） */
+    newTask?: boolean
+    tick: number
+  } | null
 }
 
 /** 去掉 IPC 包装后的可读错误（invoke reject 会带 "Error invoking remote method ..." 前缀） */
@@ -149,6 +155,8 @@ export default function TaskPanel({
     setWorkspaceAsDefault
   } = useTaskWorkspace({ onError: setError })
   const [compose, setCompose] = useState(true)
+  /** 计划完成卡「继续追问」点击后递增，输入条据此聚焦输入框（2026-12-28） */
+  const [composerFocusTick, setComposerFocusTick] = useState(0)
   /** 虚拟任务草稿（2026-12-28）：拖入文件/点「新任务」生成；不落库，开始成功后转正式任务并清除 */
   const [draftActive, setDraftActive] = useState(false)
   const [draftTitle, setDraftTitle] = useState('新任务')
@@ -550,11 +558,43 @@ export default function TaskPanel({
     setComposeMode(mode)
   }, [])
 
+  /** 计划完成卡「继续追问」：聚焦底部输入框，保持计划模式继续讨论/调整计划 */
+  const handleContinueAsk = useCallback((): void => {
+    setComposerFocusTick((value) => value + 1)
+  }, [])
+
   // 通知点击：切到指定任务
   useEffect(() => {
     if (!focusTaskId) return
     void selectTask(focusTaskId).then(() => onFocusHandled?.())
   }, [focusTaskId, onFocusHandled, selectTask])
+
+  /**
+   * 任务列表右键「开启新任务」（2026-12-28）：清空当前输入/附件成全新草稿，
+   * 工作区设为该任务的文件夹，草稿标题固定「新任务」。
+   */
+  const openNewTaskWithWorkspace = useCallback(
+    (raw: string): void => {
+      const target = raw.trim()
+      if (!target) {
+        setError('这个任务没有工作区')
+        return
+      }
+      clearWsTimer()
+      draftActiveRef.current = true
+      setTask('')
+      setReply('')
+      clearAttachments()
+      setFileNotice(null)
+      setError(null)
+      setDraftActive(true)
+      setDraftTitle('新任务')
+      setCompose(true)
+      setWorkspace(target)
+      void checkWorkspace(target)
+    },
+    [clearWsTimer, clearAttachments, setFileNotice, checkWorkspace, setWorkspace]
+  )
 
   /**
    * 拖入识别统一入口（2026-12-28）：左栏 / 新任务工作区行 / 任务页空白区 / 文件页左栏共用。
@@ -633,11 +673,15 @@ export default function TaskPanel({
     if (!workspaceRequest) return
     if (handledWorkspaceRequestRef.current === workspaceRequest.tick) return
     handledWorkspaceRequestRef.current = workspaceRequest.tick
+    if (workspaceRequest.newTask) {
+      openNewTaskWithWorkspace(workspaceRequest.path)
+      return
+    }
     void applyWorkspaceDrop({
       dir: workspaceRequest.path,
       files: workspaceRequest.files ?? []
     })
-  }, [workspaceRequest, applyWorkspaceDrop])
+  }, [workspaceRequest, applyWorkspaceDrop, openNewTaskWithWorkspace])
 
   // ---- 任务页拖放（2026-12-28）：工作区行 / 任务页空白区 → 识别目录生成虚拟任务 ----
   const onTaskPageDragEnter = useCallback((event: ReactDragEvent<HTMLElement>): void => {
@@ -817,6 +861,7 @@ export default function TaskPanel({
           onSelect={(id) => void selectTask(id)}
           onError={setError}
           onUseWorkspace={(dir, files) => void applyWorkspaceDrop({ dir, files })}
+          onNewTaskWithWorkspace={openNewTaskWithWorkspace}
           draft={draftActive ? { title: draftTitle || '新任务', active: compose } : null}
           onSelectDraft={() => setCompose(true)}
           onRenameDraft={(title) => setDraftTitle(title.trim() || '新任务')}
@@ -990,6 +1035,7 @@ export default function TaskPanel({
                 flashId={flashId}
                 onAnswer={(id, answer) => void answerQuestion(id, answer)}
                 onExecutePlan={(mode) => void executePlan(mode)}
+                onContinueAsk={handleContinueAsk}
                 onLinkClick={onLinkClick}
                 onToggle={toggleExpanded}
                 onCopy={handleCopyStep}
@@ -1024,6 +1070,7 @@ export default function TaskPanel({
               previews={previews}
               notice={fileNotice}
               error={error}
+              focusTick={composerFocusTick}
               taskId={state?.id ?? ''}
               history={history}
               onLocateHistory={locateHistoryItem}

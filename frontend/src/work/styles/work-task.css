@@ -272,6 +272,23 @@
   opacity: 0.85;
 }
 
+.task-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 次要操作（计划完成卡「继续追问」「复制计划」）：弱化边框，不抢执行按钮 */
+.task-btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-accent);
+}
+
+.task-btn-quiet:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+
 .task-btn-primary {
   border-color: var(--ui-accent);
   background: var(--ui-accent);
@@ -751,7 +768,16 @@
 
 .task-plan-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+.task-plan-actions-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--ui-border-soft);
 }
 
 .task-plan-hint {

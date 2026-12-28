@@ -45,7 +45,7 @@ export interface TaskExecutionControls {
   approve: (allow: boolean) => void
   changeMode: (mode: ExecutionMode) => Promise<void>
   answerQuestion: (id: string, answer: string) => Promise<void>
-  executePlan: (mode: 'standard' | 'auto') => Promise<void>
+  executePlan: (mode: Exclude<ExecutionMode, 'plan'>) => Promise<void>
 }
 
 export function useTaskExecution({
@@ -191,7 +191,7 @@ export function useTaskExecution({
   )
 
   const executePlan = useCallback(
-    async (mode: 'standard' | 'auto'): Promise<void> => {
+    async (mode: Exclude<ExecutionMode, 'plan'>): Promise<void> => {
       const api = agentBridge()
       const id = state?.id
       if (!api || !id) return

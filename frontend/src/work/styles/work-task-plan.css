@@ -9,7 +9,7 @@
   top: 64px;
   right: 16px;
   z-index: 8;
-  width: 230px;
+  width: 280px;
   max-width: calc(100% - 32px);
   max-height: calc(100% - 140px);
   box-sizing: border-box;
@@ -38,14 +38,90 @@
   transition-duration: 0.15s;
 }
 
-.task-plan-float.is-dragging {
+.task-plan-float.is-dragging,
+.task-plan-float.is-resizing {
   opacity: 1 !important;
   transition: none;
   z-index: 20;
 }
 
+.task-plan-float.is-resizing {
+  user-select: none;
+}
+
 .task-plan-float.is-dragging .task-plan-head {
   cursor: grabbing;
+}
+
+/* 四周/四角缩放热区（2026-12-28）：平时隐形，悬停边缘出现对应缩放光标 */
+.task-plan-resize {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.task-plan-resize-n,
+.task-plan-resize-s {
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.task-plan-resize-n {
+  top: 0;
+}
+
+.task-plan-resize-s {
+  bottom: 0;
+}
+
+.task-plan-resize-e,
+.task-plan-resize-w {
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.task-plan-resize-e {
+  right: 0;
+}
+
+.task-plan-resize-w {
+  left: 0;
+}
+
+.task-plan-resize-ne,
+.task-plan-resize-nw,
+.task-plan-resize-se,
+.task-plan-resize-sw {
+  width: 10px;
+  height: 10px;
+}
+
+.task-plan-resize-ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.task-plan-resize-nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.task-plan-resize-se {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+}
+
+.task-plan-resize-sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
 }
 
 .task-plan-float.is-collapsed {
@@ -164,6 +240,8 @@
   padding: 0;
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 6px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -200,19 +278,23 @@
   color: var(--ui-accent);
 }
 
-.task-plan-item-done .task-plan-text {
+.task-plan-item-done .task-plan-item-text {
   color: var(--ui-fg-faint);
   text-decoration: line-through;
 }
 
-.task-plan-item-active .task-plan-text {
+.task-plan-item-active .task-plan-item-text {
   color: var(--ui-accent);
   font-weight: 600;
 }
 
-.task-plan-text {
+/* 长计划：步骤单行省略（悬停 title 看全文），避免窄卡片里被换行撑高 */
+.task-plan-item-text {
+  flex: 1 1 auto;
   min-width: 0;
-  word-break: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 
@@ -224,10 +306,10 @@
 /* 宽屏（含 F11 全屏）：悬浮计划卡默认展开，给内容区/输入框右侧让出卡片位置 */
 @media (min-width: 1500px) {
   .task-main.has-plan .task-scroll {
-    padding-right: 253px;
+    padding-right: 303px;
   }
 
   .task-main.has-plan .task-composer {
-    padding-right: 262px;
+    padding-right: 312px;
   }
 }

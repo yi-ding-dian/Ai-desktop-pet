@@ -35,6 +35,8 @@ export interface TaskSidebarProps {
   onError?: (message: string | null) => void
   /** 拖文件/文件夹到侧栏松手：用该目录新建任务或切到同目录已有任务（files = 拖入的普通文件，作附件） */
   onUseWorkspace?: (dir: string, files: string[]) => void
+  /** 右键任务「开启新任务」（2026-12-28）：以该任务的文件夹作为新任务草稿的工作区 */
+  onNewTaskWithWorkspace?: (workspace: string) => void
   /** 虚拟任务草稿（2026-12-28）：列表顶部条目，可选中/重命名/删除 */
   draft?: { title: string; active: boolean } | null
   onSelectDraft?: () => void
@@ -49,6 +51,7 @@ export default function TaskSidebar({
   onSelect,
   onError,
   onUseWorkspace,
+  onNewTaskWithWorkspace,
   draft = null,
   onSelectDraft,
   onRenameDraft,
@@ -122,6 +125,19 @@ export default function TaskSidebar({
     onError: (message) => onError?.(message)
   })
 
+  /** 右键任务「开启新任务」：取该任务的工作区交给上层进入全新草稿 */
+  const startNewTask = useCallback(
+    (taskId: string): void => {
+      const target = tasks.find((task) => task.id === taskId)
+      if (!target?.workspace?.trim()) {
+        onError?.('这个任务没有工作区')
+        return
+      }
+      onNewTaskWithWorkspace?.(target.workspace)
+    },
+    [tasks, onNewTaskWithWorkspace, onError]
+  )
+
   const renameTask = useCallback(
     async (id: string, title: string): Promise<void> => {
       const api = agentBridge()
@@ -170,6 +186,7 @@ export default function TaskSidebar({
               : { kind: 'draft', x: menu.x, y: menu.y }
           }
           onClose={closeMenu}
+          onNewTask={startNewTask}
           onDeleteTask={(id) => void deleteTask(id)}
           onRenameDraft={() => setDraftRenameTick((value) => value + 1)}
           onDeleteDraft={() => onDeleteDraft?.()}

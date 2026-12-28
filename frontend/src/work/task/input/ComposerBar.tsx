@@ -1,5 +1,5 @@
 /** 任务进行中的输入条：附件、历史、追问、发送/中止。 */
-import { useRef, type DragEvent as ReactDragEvent, type ReactElement } from 'react'
+import { useEffect, useRef, type DragEvent as ReactDragEvent, type ReactElement } from 'react'
 import type { AgentStep } from '../../../../electron/ipc/channels'
 import { Textarea } from '../../../shared/ui/components/Textarea'
 import { clipboardFileList } from '../../../modules/chat/file-support'
@@ -63,6 +63,8 @@ export interface ComposerBarProps {
   previews: Record<string, string>
   notice: string | null
   error: string | null
+  /** 递增时聚焦输入框（计划完成卡「继续追问」；2026-12-28） */
+  focusTick?: number
   /** 当前任务 id：切换任务时清空历史翻阅状态 */
   taskId: string
   /** 本任务已发送的消息（最旧在前、最新在后） */
@@ -94,6 +96,7 @@ export default function ComposerBar({
   previews,
   notice,
   error,
+  focusTick = 0,
   taskId,
   history,
   onLocateHistory,
@@ -123,6 +126,15 @@ export default function ComposerBar({
     historyControls.reset()
     onSend()
   }
+
+  // 计划完成卡「继续追问」：输入框聚焦并滚到可见（2026-12-28）
+  useEffect(() => {
+    if (focusTick <= 0) return
+    const el = textareaRef.current
+    if (!el || el.disabled) return
+    el.focus()
+    el.scrollIntoView({ block: 'nearest' })
+  }, [focusTick])
 
   /** 新增附件后，把 [图片1] / [文件1.pdf] 插到光标处 */
   const insertFiles = (added: AttachedFile[]): void => {
@@ -190,7 +202,7 @@ export default function ComposerBar({
               : !resumable
                 ? '这个任务的上下文已释放，点「新任务」重新开始'
                 : status === 'planned'
-                  ? '计划已生成：可继续讨论，或点「按此执行」'
+                  ? '计划已生成：可继续追问调整，或点执行按钮开始'
                   : status === 'waiting'
                     ? '请先处理上方的确认/提问'
                     : busy

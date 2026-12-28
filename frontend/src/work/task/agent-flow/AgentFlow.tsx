@@ -16,9 +16,11 @@ import type {
   AgentTodoItem
 } from '../../../../electron/ipc/channels'
 import { formatCost, formatTokens } from '../../shared/format-value'
+import { copyText } from '../../shared/clipboard'
 import { formatClockTime } from '../../shared/time'
 import { handleMarkdownClick } from '../../shared/link'
 import { TASK_START_ID } from '../input/input-history'
+import { MODE_HINTS } from '../new-task/TaskModeSelector'
 import TaskAttachments from './TaskAttachments'
 import TaskDiff from './TaskDiff'
 import {
@@ -436,7 +438,9 @@ export interface AgentFlowProps {
   /** 是否显示每轮费用（设置 → 任务；默认关闭） */
   showCost?: boolean
   onAnswer?: (id: string, answer: string) => void
-  onExecutePlan?: (mode: 'standard' | 'auto') => void
+  onExecutePlan?: (mode: 'standard' | 'auto' | 'full') => void
+  /** 计划完成卡「继续追问」：聚焦底部输入框，继续在计划模式里讨论/改计划（2026-12-28） */
+  onContinueAsk?: () => void
   /** 链接点击：与对话模式一致，交由工作窗内嵌浏览器打开 */
   onLinkClick?: (event: ReactMouseEvent<HTMLDivElement>) => void
   onToggle: (step: AgentStep) => void
@@ -474,6 +478,7 @@ export default function AgentFlow({
   showCost = false,
   onAnswer,
   onExecutePlan,
+  onContinueAsk,
   onLinkClick,
   onToggle,
   onCopy,
@@ -483,6 +488,34 @@ export default function AgentFlow({
   onOpenFile,
   focusFullTick
 }: AgentFlowProps): ReactElement {
+  // 计划完成卡「复制计划」短暂显示已复制（2026-12-28）
+  const [planCopied, setPlanCopied] = useState(false)
+  const planCopyTimerRef = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (planCopyTimerRef.current !== null) window.clearTimeout(planCopyTimerRef.current)
+    },
+    []
+  )
+  const planCopyText = useMemo(() => {
+    if (todos.length > 0) {
+      return todos
+        .map((item) => `- [${item.status === 'done' ? 'x' : ' '}] ${item.text}`)
+        .join('\n')
+    }
+    return (summary ?? '').trim()
+  }, [todos, summary])
+  const handleCopyPlan = (): void => {
+    if (!planCopyText) return
+    copyText(planCopyText)
+    setPlanCopied(true)
+    if (planCopyTimerRef.current !== null) window.clearTimeout(planCopyTimerRef.current)
+    planCopyTimerRef.current = window.setTimeout(() => {
+      planCopyTimerRef.current = null
+      setPlanCopied(false)
+    }, 1400)
+  }
+
   // 链接优先交给工作窗内嵌浏览器（与对话模式一致）；bridge 不可用时退回系统浏览器
   const handleLinkClick = onLinkClick ?? handleMarkdownClick
   // Markdown 区域点击：先看是不是代码块「复制」按钮（2026-12-24），不是再走链接处理
@@ -807,14 +840,15 @@ export default function AgentFlow({
           <div className="task-plan-head">✦ 计划已完成</div>
           <div className="task-plan-text">
             {canExecutePlan
-              ? '选择执行模式后，在同一任务里继续（保留当前计划和上下文）。'
-              : '任务上下文已释放，无法直接执行；请新开任务并把计划贴过去。'}
+              ? '可以继续追问调整计划，或选择执行模式开始动手（保留当前计划和上下文）。'
+              : '任务上下文已释放，无法直接执行；可复制计划到新任务继续。'}
           </div>
           <div className="task-plan-actions">
             <button
               type="button"
               className="task-btn task-btn-primary"
               disabled={!canExecutePlan}
+              title={MODE_HINTS.standard}
               onClick={() => onExecutePlan?.('standard')}
             >
               按标准执行
@@ -823,13 +857,46 @@ export default function AgentFlow({
               type="button"
               className="task-btn"
               disabled={!canExecutePlan}
+              title={MODE_HINTS.auto}
               onClick={() => onExecutePlan?.('auto')}
             >
               按自动执行
             </button>
+            <button
+              type="button"
+              className="task-btn"
+              disabled={!canExecutePlan}
+              title={MODE_HINTS.full}
+              onClick={() => onExecutePlan?.('full')}
+            >
+              按全自动执行
+            </button>
+            <span className="task-plan-actions-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="task-btn task-btn-quiet"
+              disabled={!canExecutePlan}
+              title={
+                canExecutePlan
+                  ? '聚焦输入框，继续和模型讨论或调整计划'
+                  : '任务上下文已释放，请新开任务'
+              }
+              onClick={() => onContinueAsk?.()}
+            >
+              继续追问
+            </button>
+            <button
+              type="button"
+              className="task-btn task-btn-quiet"
+              disabled={!planCopyText}
+              title="复制当前计划清单（Markdown 待办格式）"
+              onClick={handleCopyPlan}
+            >
+              {planCopied ? '已复制' : '复制计划'}
+            </button>
           </div>
           <div className="task-plan-hint">
-            {mode === 'plan' ? '当前仍是计划模式；点上面按钮会切出只读。' : ''}
+            {mode === 'plan' ? '继续追问会保留当前计划；点执行按钮会切出只读。' : ''}
           </div>
         </div>
       ) : null}

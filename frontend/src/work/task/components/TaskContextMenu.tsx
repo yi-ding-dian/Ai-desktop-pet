@@ -21,6 +21,8 @@ export interface TaskContextMenuProps {
   menu: TaskMenu
   onClose: () => void
   onDeleteTask: (id: string) => void
+  /** 右键任务「开启新任务」（2026-12-28）：用该任务的文件夹作为新任务草稿的工作区 */
+  onNewTask?: (id: string) => void
   /** 虚拟任务草稿右键（2026-12-28）：重命名（进入行内编辑）/ 删除草稿 */
   onRenameDraft?: () => void
   onDeleteDraft?: () => void
@@ -30,6 +32,7 @@ export default function TaskContextMenu({
   menu,
   onClose,
   onDeleteTask,
+  onNewTask,
   onRenameDraft,
   onDeleteDraft
 }: TaskContextMenuProps): ReactElement {
@@ -58,13 +61,26 @@ export default function TaskContextMenu({
       onContextMenu={(event) => event.preventDefault()}
     >
       {menu.kind === 'task' ? (
-        <button
-          type="button"
-          className="task-menu-item"
-          onClick={() => onDeleteTask(menu.taskId)}
-        >
-          删除任务
-        </button>
+        <>
+          <button
+            type="button"
+            className="task-menu-item"
+            onClick={() => {
+              onNewTask?.(menu.taskId)
+              onClose()
+            }}
+          >
+            开启新任务
+          </button>
+          <div className="task-menu-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="task-menu-item"
+            onClick={() => onDeleteTask(menu.taskId)}
+          >
+            删除任务
+          </button>
+        </>
       ) : menu.kind === 'draft' ? (
         <>
           <button
