@@ -145,25 +145,29 @@
 .work-context-menu {
   position: fixed;
   z-index: 100;
-  min-width: 148px;
-  padding: 4px;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 12px));
+  padding: 3px;
   border: 1px solid var(--ui-border);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--ui-panel);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
 }
 
 .work-context-item {
   display: flex;
+  box-sizing: border-box;
   width: 100%;
-  padding: 6px 10px;
+  padding: 4px 9px;
   border: none;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: var(--ui-fg);
   font-family: var(--ui-font-sans);
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.5;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 

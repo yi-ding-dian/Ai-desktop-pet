@@ -2,9 +2,13 @@
  * 任务页右键菜单（2026-10-26 从 TaskPanel 抽出）：
  * 任务行 = 删除任务；选中文字 = 复制；命令块 = 复制命令。
  * 点外面 / Esc 关闭。
+ * 2026-12-28：菜单 portal 到 .work-root 并夹在窗口内（不受正文 CSS zoom 影响）；
+ * 选中文字时「复制选中」排第一项，其次「复制全文」。
  */
 import { useEffect, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import { copyText } from '../../shared/clipboard'
+import { menuPortalHost, useMenuPosition } from '../../shared/menu-position'
 
 export type TaskMenu =
   | { kind: 'task'; taskId: string; x: number; y: number }
@@ -29,6 +33,8 @@ export default function TaskContextMenu({
   onRenameDraft,
   onDeleteDraft
 }: TaskContextMenuProps): ReactElement {
+  const { ref, style } = useMenuPosition(menu.x, menu.y)
+
   useEffect(() => {
     const close = (): void => onClose()
     const onKey = (event: KeyboardEvent): void => {
@@ -42,11 +48,14 @@ export default function TaskContextMenu({
     }
   }, [onClose])
 
-  return (
+  return createPortal(
     <div
+      ref={ref}
       className="task-menu"
-      style={{ left: menu.x, top: menu.y }}
+      role="menu"
+      style={style}
       onPointerDown={(event) => event.stopPropagation()}
+      onContextMenu={(event) => event.preventDefault()}
     >
       {menu.kind === 'task' ? (
         <button
@@ -84,16 +93,6 @@ export default function TaskContextMenu({
           <button
             type="button"
             className="task-menu-item"
-            onClick={() => {
-              copyText(menu.text)
-              onClose()
-            }}
-          >
-            复制全文
-          </button>
-          <button
-            type="button"
-            className="task-menu-item"
             disabled={menu.selection.trim().length === 0}
             onClick={() => {
               copyText(menu.selection)
@@ -101,6 +100,16 @@ export default function TaskContextMenu({
             }}
           >
             复制选中
+          </button>
+          <button
+            type="button"
+            className="task-menu-item"
+            onClick={() => {
+              copyText(menu.text)
+              onClose()
+            }}
+          >
+            复制全文
           </button>
         </>
       ) : menu.kind === 'command' ? (
@@ -126,6 +135,7 @@ export default function TaskContextMenu({
           复制
         </button>
       )}
-    </div>
+    </div>,
+    menuPortalHost()
   )
 }

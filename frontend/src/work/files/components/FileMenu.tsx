@@ -5,6 +5,8 @@
  * 点外面 / Esc 关闭；样式复用任务菜单（.task-menu）。
  */
 import { useEffect, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
+import { menuPortalHost, useMenuPosition } from '../../shared/menu-position'
 
 export interface FileClipItem {
   /** 源文件/文件夹的绝对路径（粘贴时交给主进程复制） */
@@ -95,13 +97,13 @@ export default function FileMenu({
     onClose()
   }
 
-  const x = Math.min(menu.x, Math.max(0, window.innerWidth - 168))
-  const y = Math.min(menu.y, Math.max(0, window.innerHeight - 180))
-  return (
+  const { ref, style } = useMenuPosition(menu.x, menu.y)
+  return createPortal(
     <div
+      ref={ref}
       className="task-menu"
       role="menu"
-      style={{ left: x, top: y }}
+      style={style}
       onPointerDown={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
     >
@@ -162,6 +164,7 @@ export default function FileMenu({
           </button>
         </>
       )}
-    </div>
+    </div>,
+    menuPortalHost()
   )
 }

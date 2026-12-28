@@ -998,8 +998,9 @@ body,
 .task-menu {
   position: fixed;
   z-index: 300;
-  min-width: 120px;
-  padding: 4px;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 12px));
+  padding: 3px;
   border: 1px solid var(--ui-border);
   border-radius: 8px;
   background: var(--ui-panel-strong);
@@ -1007,15 +1008,21 @@ body,
   backdrop-filter: blur(8px);
 }
 
+/* 菜单宽度随内容自适应（2026-12-28：去掉固定 min-width，不再右侧留大块空白） */
 .task-menu-item {
+  display: block;
+  box-sizing: border-box;
   width: 100%;
-  padding: 7px 10px;
+  padding: 4px 9px;
   border: none;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: var(--ui-fg);
-  font-size: 12.5px;
+  font-family: var(--ui-font-sans);
+  font-size: 12px;
+  line-height: 1.5;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
