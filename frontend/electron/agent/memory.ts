@@ -31,6 +31,8 @@ export interface MemoryEntry {
   type: MemoryType
   created: string
   updated: string
+  /** 来源标记（2026-12-28：自动复盘写入记录来源任务；手动/记忆工具写入可空） */
+  source?: string
   /** 绝对路径 */
   path: string
 }
@@ -40,6 +42,8 @@ export interface MemorySaveInput {
   description?: string
   type?: string
   content: string
+  /** 来源标记（可选；自动复盘写入时携带 taskId） */
+  source?: string
 }
 
 // ---------------------------------------------------------------- 目录
@@ -121,6 +125,7 @@ function serialize(entry: Omit<MemoryEntry, 'path'>, content: string): string {
     `type: ${entry.type}`,
     `created: ${entry.created}`,
     `updated: ${entry.updated}`,
+    ...(entry.source ? [`source: ${entry.source}`] : []),
     '---',
     '',
     content.trim(),
@@ -164,6 +169,7 @@ function readEntry(filePath: string): MemoryEntry | null {
     type: normalizeType(meta.type),
     created: meta.created ?? '',
     updated: meta.updated ?? '',
+    ...(meta.source ? { source: meta.source } : {}),
     path: filePath
   }
 }
@@ -274,13 +280,18 @@ export function saveMemory(dir: string, input: MemorySaveInput): MemoryEntry {
   const existingFile = findMemoryFile(dir, name)
   const existing = existingFile ? readEntry(existingFile) : null
   const now = new Date().toISOString()
+  const source =
+    typeof input.source === 'string' && input.source.trim()
+      ? input.source.trim().slice(0, 120)
+      : existing?.source
   const entry: Omit<MemoryEntry, 'path'> = {
     // 同名沿用已有文件名的写法（避免大小写产生两个文件）
     name: existing ? existing.name : name,
     description: normalizeDescription(input.description),
     type: normalizeType(input.type),
     created: existing?.created || now,
-    updated: now
+    updated: now,
+    ...(source ? { source } : {})
   }
   const filePath = existingFile ?? join(dir, `${name}.md`)
   atomicWrite(filePath, serialize(entry, content))
@@ -363,6 +374,7 @@ export function listAllMemoryGroups(userData: string): AgentMemoryGroup[] {
     description: entry.description,
     type: entry.type,
     updated: entry.updated,
+    ...(entry.source ? { source: entry.source } : {}),
     path: entry.path
   })
   const groups: AgentMemoryGroup[] = []

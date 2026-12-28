@@ -673,6 +673,11 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC_AGENT.PREVIEW, (_event, filePath: string) => readImagePreview(filePath))
   ipcMain.handle(IPC_AGENT.GET_TASKS, () => agentService.listTasks())
   ipcMain.handle(IPC_AGENT.LIST_MEMORIES, () => agentService.listMemories())
+  ipcMain.handle(IPC_AGENT.GET_LEARNING_STATE, () => agentService.getLearningState())
+  ipcMain.handle(IPC_AGENT.SET_REFLECTION_ENABLED, (_event, enabled: unknown) =>
+    agentService.setReflectionEnabled(enabled === true)
+  )
+  ipcMain.handle(IPC_AGENT.CLEAR_REFLECTIONS, () => agentService.clearReflections())
   ipcMain.handle(IPC_AGENT.GET_SANDBOX, () => getAgentSandboxState())
   ipcMain.handle(IPC_AGENT.SET_SANDBOX, (_event, enabled: unknown) => {
     const value = enabled === true

@@ -22,6 +22,7 @@ import type { Agent, AgentTool } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
 import {
   buildAgent,
+  completePrompt,
   normalizeThinkingLevel,
   summarizeConversation,
   thinkingLevelsForModel,
@@ -66,6 +67,21 @@ import {
 } from './skills'
 import { PathReminderTracker, type ReminderRecord } from './reminders'
 import { isExplicitStartIntent } from './start-intent'
+import {
+  applyReflectionMemories,
+  buildReflectionDigest,
+  buildReflectionUserText,
+  checkReflectionTrigger,
+  clearReflectionRecords,
+  hasReflectedTask,
+  loadReflectionRecords,
+  parseReflectionOutput,
+  readReflectionEnabled,
+  reflectionTotals,
+  saveReflectionRecord,
+  writeReflectionEnabled,
+  REFLECTION_SYSTEM_PROMPT
+} from './reflection'
 import { mcpManager } from '../mcp/manager'
 import { MCP_SYSTEM_HINT } from '../mcp/tools'
 import { buildBashSpawn, getAgentSandboxState } from './sandbox'
@@ -107,7 +123,9 @@ import type {
   AgentAttention,
   AgentExecutePlanPayload,
   AgentFollowUpPayload,
+  AgentLearningState,
   AgentQuestionAnswerPayload,
+  AgentReflectionRecord,
   AgentSetModePayload,
   AgentStartPayload,
   AgentState,
@@ -142,6 +160,8 @@ export class AgentService {
   private loadedSkillChars = new Map<string, number>()
   /** 防绕路提醒状态机（2026-12-28）：每任务一份（不落盘） */
   private reminders = new Map<string, PathReminderTracker>()
+  /** 正在后台复盘的任务 id（防并发重复复盘，2026-12-28） */
+  private reflectionInFlight = new Set<string>()
   /** Agent 事件 → 步骤（思考/回复/工具/待办） */
   private readonly translator = new AgentEventTranslator({
     touch: (session) => this.touch(session),
@@ -543,6 +563,7 @@ export class AgentService {
     session.agent = null
     this.releaseExecution(session)
     this.pumpQueue()
+    this.maybeReflect(session)
     this.audit('cancel', { id: session.state.id, reason })
     // 轨迹：取消也记一次任务汇总（排队/准备阶段取消没有 executeTurn finally）
     if (hasTrace(this.traceRoot(), id)) {
@@ -1037,7 +1058,8 @@ export class AgentService {
       this.pushTasks()
       this.scheduleSave()
       this.clearTaskTimer(session)
-      }
+      this.maybeReflect(session)
+    }
   }
 
   /**
@@ -1251,7 +1273,8 @@ export class AgentService {
       this.releaseExtraAgents()
       this.releaseExecution(session)
       // 任务进入终态后后台复盘一次（同任务只一次；不阻塞/不影响任务结果，2026-12-28）
-      }
+      this.maybeReflect(session)
+    }
   }
 
   /** 一轮失败收尾：异常与 stopReason=error 共用，保证状态/错误文案/推送一致。 */
@@ -1474,6 +1497,181 @@ export class AgentService {
   /** 任务记忆列表（设置 → 记忆 页展示用：全局 + 所有项目分组） */
   listMemories(): ReturnType<typeof listAllMemoryGroups> {
     return listAllMemoryGroups(app.getPath('userData'))
+  }
+
+  /** 自动复盘记录 + 累计费用 + 开关（设置 → 记忆页；2026-12-28） */
+  getLearningState(): AgentLearningState {
+    const userData = app.getPath('userData')
+    const records = loadReflectionRecords(userData)
+    return {
+      enabled: readReflectionEnabled(userData),
+      records,
+      totals: reflectionTotals(records)
+    }
+  }
+
+  /** 自动复盘开关（设置页） */
+  setReflectionEnabled(enabled: boolean): { ok: boolean; enabled: boolean } {
+    const userData = app.getPath('userData')
+    writeReflectionEnabled(userData, enabled === true)
+    this.audit('reflection-config', { enabled: enabled === true })
+    return { ok: true, enabled: readReflectionEnabled(userData) }
+  }
+
+  /** 清空自动复盘历史（设置页） */
+  clearReflections(): { ok: boolean } {
+    clearReflectionRecords(app.getPath('userData'))
+    return { ok: true }
+  }
+
+  /** 任务进入终态后触发后台自动复盘（不阻塞任务；同任务只复盘一次） */
+  private maybeReflect(session: Session): void {
+    const status = session.state.status
+    if (status !== 'done' && status !== 'failed' && status !== 'cancelled') return
+    const taskId = session.state.id
+    if (this.reflectionInFlight.has(taskId)) return
+    const snapshot = {
+      taskId,
+      taskTitle: session.state.title || session.state.task,
+      workspace: session.state.workspace,
+      status,
+      mode: session.state.mode,
+      round: Math.max(1, session.round)
+    }
+    void this.runReflection(snapshot)
+  }
+
+  /** 后台自动复盘：轨迹摘要 → 模型提炼记忆候选 → 去重写 memory → 记录结果与独立费用 */
+  private async runReflection(snapshot: {
+    taskId: string
+    taskTitle: string
+    workspace: string
+    status: string
+    mode: string
+    round: number
+  }): Promise<void> {
+    const userData = app.getPath('userData')
+    const { taskId } = snapshot
+    if (!readReflectionEnabled(userData)) {
+      this.audit('reflection-skip', { id: taskId, reason: 'disabled' })
+      return
+    }
+    if (hasReflectedTask(userData, taskId) || this.reflectionInFlight.has(taskId)) return
+    this.reflectionInFlight.add(taskId)
+    try {
+      const records = hasTrace(this.traceRoot(), taskId) ? loadTrace(this.traceRoot(), taskId) : []
+      const check = checkReflectionTrigger(records, snapshot.workspace)
+      if (!check.reflect) {
+        this.audit('reflection-skip', { id: taskId, reason: check.reason ?? 'no-trigger' })
+        return
+      }
+      const digest = buildReflectionDigest(records, {
+        status: snapshot.status,
+        mode: snapshot.mode,
+        taskTitle: snapshot.taskTitle
+      })
+      let memoryIndex = ''
+      try {
+        memoryIndex = buildMemoryIndexBlock(userData, snapshot.workspace)
+      } catch {
+        memoryIndex = ''
+      }
+      const skillsText = listAvailableSkills(snapshot.workspace, userData)
+        .map((item) => `- ${item.name}：${item.description}`)
+        .join('\n')
+      const key = await fetchLlmKey()
+      const usageAt = Date.now()
+      const result = await completePrompt({
+        apiKey: key.key,
+        baseUrl: key.baseUrl,
+        model: key.model,
+        systemPrompt: REFLECTION_SYSTEM_PROMPT,
+        userText: buildReflectionUserText(digest, memoryIndex, skillsText)
+      })
+      const price = priceForModel(key.model)
+      const cost = price
+        ? estimateCost(
+            price,
+            {
+              input: result.usage.input,
+              cacheRead: result.usage.cacheRead,
+              output: result.usage.output
+            },
+            usageAt
+          ).total
+        : undefined
+      const parsed = parseReflectionOutput(result.text)
+      const applied = applyReflectionMemories(userData, snapshot.workspace, taskId, parsed.memories)
+      const record: AgentReflectionRecord = {
+        taskId,
+        taskTitle: snapshot.taskTitle,
+        workspace: snapshot.workspace,
+        at: Date.now(),
+        trigger: check.trigger ?? '',
+        status: 'done',
+        model: key.model,
+        durationMs: result.durationMs,
+        usage: {
+          input: result.usage.input,
+          output: result.usage.output,
+          cacheRead: result.usage.cacheRead,
+          ...(cost !== undefined ? { cost } : {})
+        },
+        summary: parsed.summary,
+        digestChars: digest.length,
+        digest,
+        candidates: applied.candidates,
+        appliedCount: applied.appliedCount,
+        skippedCount: applied.skippedCount
+      }
+      saveReflectionRecord(userData, record)
+      this.appendTraceRecord(taskId, {
+        type: 'reflection',
+        at: record.at,
+        round: snapshot.round,
+        status: 'done',
+        trigger: record.trigger,
+        summary: record.summary,
+        model: key.model,
+        durationMs: result.durationMs,
+        input: result.usage.input,
+        output: result.usage.output,
+        cacheRead: result.usage.cacheRead,
+        ...(cost !== undefined ? { cost } : {}),
+        appliedCount: applied.appliedCount,
+        skippedCount: applied.skippedCount
+      })
+      this.audit('reflection', {
+        id: taskId,
+        status: 'done',
+        applied: applied.appliedCount,
+        skipped: applied.skippedCount,
+        cost,
+        durationMs: result.durationMs
+      })
+    } catch (err) {
+      const message = sanitizeError((err as Error)?.message ?? String(err))
+      const record: AgentReflectionRecord = {
+        taskId,
+        taskTitle: snapshot.taskTitle,
+        workspace: snapshot.workspace,
+        at: Date.now(),
+        trigger: '',
+        status: 'failed',
+        error: message
+      }
+      saveReflectionRecord(userData, record)
+      this.appendTraceRecord(taskId, {
+        type: 'reflection',
+        at: record.at,
+        round: snapshot.round,
+        status: 'failed',
+        error: message
+      })
+      this.audit('reflection-failed', { id: taskId, error: message })
+    } finally {
+      this.reflectionInFlight.delete(taskId)
+    }
   }
 
   /** transcript 根目录（userData/agent-transcripts） */

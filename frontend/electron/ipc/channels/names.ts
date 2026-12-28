@@ -391,6 +391,12 @@ export const IPC_AGENT = {
   LLM_STATUS: 'agent:llm-status',
   /** 任务记忆列表（invoke → AgentMemoryGroup[]；设置 → 记忆 页展示用） */
   LIST_MEMORIES: 'agent:list-memories',
+  /** 自动复盘学习状态（记录+累计费用+开关；设置→记忆页；2026-12-28） */
+  GET_LEARNING_STATE: 'agent:get-learning-state',
+  /** 自动复盘开关（invoke(enabled) → { ok, enabled }；2026-12-28） */
+  SET_REFLECTION_ENABLED: 'agent:set-reflection-enabled',
+  /** 清空自动复盘历史（invoke() → { ok }；2026-12-28） */
+  CLEAR_REFLECTIONS: 'agent:clear-reflections',
   /** 任务全量轨迹（invoke(id) → AgentTraceRecord[]；agent-traces/<id>.jsonl，无记录返回 []） */
   GET_TRACE: 'agent:get-trace',
   /** 保存轨迹导出文件（invoke({suggestedName, content}) → {ok, path?, canceled?, error?}；系统保存对话框） */

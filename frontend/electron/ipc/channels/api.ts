@@ -6,6 +6,7 @@ import type {
   AgentFollowUpPayload,
   AgentLlmStatus,
   AgentMemoryGroup,
+  AgentLearningState,
   AgentQuestionAnswerPayload,
   AgentSetModePayload,
   AgentStartPayload,
@@ -426,6 +427,12 @@ export interface PetBridgeApi {
     onLlmStatus(cb: (status: AgentLlmStatus) => void): () => void
     /** 任务记忆列表（设置 → 记忆 页：全局 + 所有项目分组） */
     listMemories(): Promise<AgentMemoryGroup[]>
+    /** 自动复盘学习状态：记录列表 + 累计费用 + 开关（设置 → 记忆页） */
+    getLearningState(): Promise<AgentLearningState>
+    /** 自动复盘开关 */
+    setReflectionEnabled(enabled: boolean): Promise<{ ok: boolean; enabled: boolean }>
+    /** 清空自动复盘历史 */
+    clearReflections(): Promise<{ ok: boolean }>
     /** 任务全量轨迹（agent-traces/<id>.jsonl；无记录返回 []） */
     getTrace(id: string): Promise<AgentTraceRecord[]>
     /** 保存轨迹导出文件（弹系统保存对话框写入文本；内容由渲染层生成 JSONL/Markdown） */

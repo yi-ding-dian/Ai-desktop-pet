@@ -16,6 +16,7 @@ import {
   type AgentFollowUpPayload,
   type AgentLlmStatus,
   type AgentMemoryGroup,
+  type AgentLearningState,
   type AgentQuestionAnswerPayload,
   type AgentSetModePayload,
   type AgentStartPayload,
@@ -677,6 +678,18 @@ const api: PetBridgeApi = {
 
     listMemories(): Promise<AgentMemoryGroup[]> {
       return ipcRenderer.invoke(IPC_AGENT.LIST_MEMORIES)
+    },
+
+    getLearningState(): Promise<AgentLearningState> {
+      return ipcRenderer.invoke(IPC_AGENT.GET_LEARNING_STATE)
+    },
+
+    setReflectionEnabled(enabled: boolean): Promise<{ ok: boolean; enabled: boolean }> {
+      return ipcRenderer.invoke(IPC_AGENT.SET_REFLECTION_ENABLED, enabled === true)
+    },
+
+    clearReflections(): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke(IPC_AGENT.CLEAR_REFLECTIONS)
     },
 
     getTrace(id: string): Promise<AgentTraceRecord[]> {

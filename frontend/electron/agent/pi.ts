@@ -145,6 +145,70 @@ export interface SummarizeResult {
   durationMs: number
 }
 
+export interface CompletePromptOptions {
+  apiKey: string
+  baseUrl: string
+  model: string
+  systemPrompt: string
+  userText: string
+  signal?: AbortSignal
+}
+
+export interface CompletePromptResult {
+  text: string
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  durationMs: number
+}
+
+/** 单次无工具文本补全（2026-12-28：自动复盘用；与任务同模型/端点，低输出不阻塞任务） */
+export async function completePrompt(options: CompletePromptOptions): Promise<CompletePromptResult> {
+  const provider = deepseekProvider()
+  const known = provider.getModels()
+  const wanted = (options.model || '').trim()
+  const template = known.find((item) => item.id === wanted) ?? known[0]
+  if (!template) throw new Error('pi-ai 没有可用的 DeepSeek 模型定义')
+  const model = {
+    ...template,
+    id: wanted || template.id,
+    baseUrl: (options.baseUrl || '').trim() || template.baseUrl
+  }
+  const models = createModels()
+  models.setProvider(provider)
+  const startedAt = Date.now()
+  const message = await models.completeSimple(
+    model,
+    {
+      systemPrompt: options.systemPrompt,
+      messages: [{ role: 'user', content: options.userText, timestamp: Date.now() } as Message]
+    },
+    { apiKey: options.apiKey, signal: options.signal }
+  )
+  if (message.stopReason === 'error' || message.stopReason === 'aborted') {
+    throw new Error(message.errorMessage || '模型调用失败')
+  }
+  const text = message.content
+    .filter(
+      (block): block is { type: 'text'; text: string } =>
+        Boolean(block) &&
+        block.type === 'text' &&
+        typeof (block as { text?: unknown }).text === 'string'
+    )
+    .map((block) => block.text)
+    .join('')
+    .trim()
+  const usage = message.usage
+  return {
+    text,
+    usage: {
+      input: usage?.input ?? 0,
+      output: usage?.output ?? 0,
+      cacheRead: usage?.cacheRead ?? 0,
+      cacheWrite: usage?.cacheWrite ?? 0
+    },
+    durationMs: Date.now() - startedAt
+  }
+}
+
 /**
  * 上下文压缩用的整段摘要（2026-12-25）：用当前任务同一模型/端点发一次不带工具的
  * 请求，要求按固定小节输出摘要（结构对齐 Claude Code 的 compact 摘要）。

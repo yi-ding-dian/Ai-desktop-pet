@@ -458,3 +458,102 @@ body {
   font-size: 11.5px;
   white-space: nowrap;
 }
+
+/* 自动复盘记录列表（设置 → 记忆；2026-12-28） */
+.mem-reflect-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.mem-reflect-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mem-reflect-item {
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 10px;
+  background: var(--ui-panel);
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+
+.mem-reflect-item > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mem-reflect-item > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mem-reflect-status {
+  font-weight: 600;
+}
+
+.mem-reflect-status-done {
+  color: var(--ui-success);
+}
+
+.mem-reflect-status-failed {
+  color: var(--ui-danger);
+}
+
+.mem-reflect-title {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--ui-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mem-reflect-meta {
+  color: var(--ui-fg-dim);
+  white-space: nowrap;
+}
+
+.mem-reflect-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-soft);
+  color: var(--ui-fg-dim);
+  line-height: 1.6;
+}
+
+.mem-reflect-candidates {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.mem-reflect-candidates strong {
+  color: var(--ui-fg);
+  font-weight: 500;
+}
+
+.mem-reflect-digest-wrap {
+  margin-top: 6px;
+}
+
+.mem-reflect-digest-wrap > summary {
+  cursor: pointer;
+}
+
+.mem-reflect-digest {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  border-radius: 8px;
+  background: var(--ui-bg);
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+  font-family: var(--ui-font-mono);
+}

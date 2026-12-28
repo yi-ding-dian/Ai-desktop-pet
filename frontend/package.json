@@ -23,6 +23,7 @@
     "test:prompt": "esbuild electron/agent/prompt.test.ts --bundle --platform=node --format=esm --outfile=out/tests/prompt.test.mjs && node out/tests/prompt.test.mjs",
     "test:skills": "esbuild electron/agent/skills.test.ts --bundle --platform=node --format=esm --outfile=out/tests/skills.test.mjs && node out/tests/skills.test.mjs",
     "test:reminders": "esbuild electron/agent/reminders.test.ts --bundle --platform=node --format=esm --outfile=out/tests/reminders.test.mjs && node out/tests/reminders.test.mjs",
+    "test:reflection": "esbuild electron/agent/reflection.test.ts --bundle --platform=node --format=esm --outfile=out/tests/reflection.test.mjs && node out/tests/reflection.test.mjs",
     "eval:prompt": "node scripts/eval-prompt.mjs",
     "test:work-navigator": "esbuild src/work/navigator.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-navigator.test.mjs && node out/tests/work-navigator.test.mjs",
     "test:work-task-flow": "esbuild src/work/task/agent-flow/flow-segments.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-task-flow.test.mjs && node out/tests/work-task-flow.test.mjs",

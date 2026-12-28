@@ -51,6 +51,9 @@ export type {
 } from '../../agent/types'
 export type {
   AgentMemoryGroup,
+  AgentLearningState,
+  AgentReflectionRecord,
+  AgentReflectionCandidate,
   AgentMemoryItem,
   MemoryScope,
   MemoryType
