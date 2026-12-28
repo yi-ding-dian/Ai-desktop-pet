@@ -1,7 +1,7 @@
 /** 工具调用 → 用户可读的确认卡内容。 */
 import { existsSync, readFileSync } from 'node:fs'
 import { relative } from 'node:path'
-import { resolveMutationTarget } from '../workspace'
+import { resolveMutationTarget } from '../workspace/workspace'
 import { clip, diffPreview, type ApprovalDescription } from './common'
 import { classifyBashCommand } from './danger'
 

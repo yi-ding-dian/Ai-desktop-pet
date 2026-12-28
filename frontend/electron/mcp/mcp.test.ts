@@ -19,7 +19,7 @@ import {
 } from './config'
 import { McpManager } from './manager'
 import { mcpAgentToolName, renderMcpResult } from './tools'
-import { decideToolCall } from '../agent/policy'
+import { decideToolCall } from '../agent/core/policy'
 
 function check(name: string, fn: () => void | Promise<void>): Promise<void> {
   return Promise.resolve()

@@ -9,7 +9,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, relative, sep } from 'node:path'
-import { resolveDeletionTarget, resolveMutationTarget } from '../workspace'
+import { resolveDeletionTarget, resolveMutationTarget } from '../workspace/workspace'
 import type { AgentFileChange, AgentStepDiff, AgentStepDiffLine } from '../types'
 
 /** 一个步骤最多记录的 diff 行数（含上下文/省略行；2026-12-27 120→400，常见大文件可完整记录） */

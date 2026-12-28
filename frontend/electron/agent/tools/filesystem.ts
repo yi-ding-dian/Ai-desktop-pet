@@ -13,8 +13,8 @@ import {
   resolveInsideWorkspace,
   resolveMutationTarget,
   resolveReadablePath
-} from '../workspace'
-import { extractDocument, isDocumentPath, looksLikePdf } from '../file-extract'
+} from '../workspace/workspace'
+import { extractDocument, isDocumentPath, looksLikePdf } from '../conversation/file-extract'
 import { matchGlob } from './glob'
 import {
   APPROX_BYTES_PER_TOKEN,

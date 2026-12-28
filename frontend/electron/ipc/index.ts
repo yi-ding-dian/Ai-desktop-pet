@@ -19,19 +19,19 @@ import { randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
 import { IPC, IPC_AGENT, IPC_EVENTS, type PetWindowEdge, type WindowDebugState } from './channels'
 import { backendManager } from '../backend-process'
-import { llmStatusMonitor } from '../agent/llm-status'
+import { llmStatusMonitor } from '../agent/model/llm-status'
 import { agentService } from '../agent/service'
 import { mcpManager } from '../mcp/manager'
 import {
   getAgentSandboxState,
   saveAgentSandboxEnabled
 } from '../agent/sandbox'
-import { normalizeAttachments } from '../agent/attachments'
+import { normalizeAttachments } from '../agent/conversation/attachments'
 import {
   platformDefaultWorkspacePath,
   resolveDefaultWorkspace,
   saveDefaultWorkspace
-} from '../agent/default-workspace'
+} from '../agent/workspace/default-workspace'
 import type {
   AgentFollowUpPayload,
   AgentTaskDraftPayload,
@@ -41,26 +41,26 @@ import type {
   WorkspaceLineScanResult,
   WorkspaceSearchResult
 } from '../agent/types'
-import { resolveWorkspace } from '../agent/workspace'
+import { resolveWorkspace } from '../agent/workspace/workspace'
 import {
   getWorkspaceDirSize,
   listWorkspaceDir,
   searchWorkspaceContent,
   searchWorkspaceFiles,
   searchWorkspaceLines
-} from '../agent/workspace-files'
+} from '../agent/workspace/workspace-files'
 import {
   readWorkspaceFile,
   resolveWorkspaceFileAbs,
   writeWorkspaceFile
-} from '../agent/workspace-file-content'
+} from '../agent/workspace/workspace-file-content'
 import {
   copyIntoWorkspace,
   createWorkspaceEntry,
   listWorkspaceCopyConflicts,
   renameWorkspaceEntry,
   trashWorkspaceEntries
-} from '../agent/workspace-file-ops'
+} from '../agent/workspace/workspace-file-ops'
 import {
   chooseOpenSupported,
   listOpenWithApps,

@@ -14,7 +14,7 @@ import {
   projectMemoryDir,
   readMemory,
   saveMemory
-} from '../memory'
+} from '../memory/memory'
 import { ok, type ToolContext } from './common'
 import type { MemoryScope } from '../types'
 

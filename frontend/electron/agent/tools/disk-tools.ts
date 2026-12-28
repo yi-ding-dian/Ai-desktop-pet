@@ -3,7 +3,7 @@ import { existsSync, readdirSync, statSync, statfsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { Type } from 'typebox'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import { resolveInsideWorkspace } from '../workspace'
+import { resolveInsideWorkspace } from '../workspace/workspace'
 import { cleanupTargets, driveRoots, measureDir } from './disk'
 import { formatBytes, ok } from './common'
 

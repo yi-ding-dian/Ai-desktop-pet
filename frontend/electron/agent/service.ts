@@ -27,8 +27,8 @@ import {
   summarizeConversation,
   thinkingLevelsForModel,
   type BuiltAgent
-} from './pi'
-import { estimateCost, priceForModel } from './pricing'
+} from './core/pi'
+import { estimateCost, priceForModel } from './model/pricing'
 import {
   buildCompactedMessages,
   COMPACT_INPUT_KEEP_TOOL_RESULTS,
@@ -37,13 +37,13 @@ import {
   microcompactMessages,
   shouldAutoCompact,
   stripLeadingSystem
-} from './compact'
+} from './core/compact'
 import { createTools, describeToolCall, type ApprovalDescription } from './tools'
-import { decideToolCall, MUTATION_TOOL_NAMES } from './policy'
-import { MAX_PARALLEL_TASKS, findRunnableIndex, type QueueItem } from './queue'
-import { resolveWorkspace } from './workspace'
-import { lastAssistantFailure } from './model-failure'
-import { loadSessions, saveSessions, type PersistedSession, type PersistedState } from './store'
+import { decideToolCall, MUTATION_TOOL_NAMES } from './core/policy'
+import { MAX_PARALLEL_TASKS, findRunnableIndex, type QueueItem } from './core/queue'
+import { resolveWorkspace } from './workspace/workspace'
+import { lastAssistantFailure } from './model/model-failure'
+import { loadSessions, saveSessions, type PersistedSession, type PersistedState } from './conversation/store'
 import {
   deleteTranscript,
   hasTranscript,
@@ -51,22 +51,22 @@ import {
   pruneTranscripts,
   saveTranscript,
   transcriptDir
-} from './transcript'
-import { buildPrompt, normalizeAttachments } from './attachments'
-import { buildMemoryIndexBlock, listAllMemoryGroups } from './memory'
-import { AgentEventTranslator } from './events'
-import { fetchLlmKey } from './llm-key'
-import { callInternal, callInternalGet } from './internal-api'
+} from './conversation/transcript'
+import { buildPrompt, normalizeAttachments } from './conversation/attachments'
+import { buildMemoryIndexBlock, listAllMemoryGroups } from './memory/memory'
+import { AgentEventTranslator } from './core/events'
+import { fetchLlmKey } from './model/llm-key'
+import { callInternal, callInternalGet } from './model/internal-api'
 import { deletePastedImages } from '../file-picker'
-import { buildAgentSystemPrompt, buildModeInstruction, isGrillRequest } from './prompt'
+import { buildAgentSystemPrompt, buildModeInstruction, isGrillRequest } from './core/prompt'
 import {
   buildSkillsIndexBlock,
   extractSlashSkillNames,
   listAvailableSkills,
   loadSkillByName
-} from './skills'
-import { PathReminderTracker, type ReminderRecord } from './reminders'
-import { isExplicitStartIntent } from './start-intent'
+} from './memory/skills'
+import { PathReminderTracker, type ReminderRecord } from './core/reminders'
+import { isExplicitStartIntent } from './core/start-intent'
 import {
   applyReflectionMemories,
   buildReflectionDigest,
@@ -81,7 +81,7 @@ import {
   saveReflectionRecord,
   writeReflectionEnabled,
   REFLECTION_SYSTEM_PROMPT
-} from './reflection'
+} from './memory/reflection'
 import { mcpManager } from '../mcp/manager'
 import { MCP_SYSTEM_HINT } from '../mcp/tools'
 import { buildBashSpawn, getAgentSandboxState } from './sandbox'
@@ -99,7 +99,7 @@ import {
   maxRoundOf,
   pruneTraces,
   traceDir
-} from './trace'
+} from './trace/trace'
 import {
   APPROVAL_TIMEOUT_MS,
   MAX_LIVE_AGENTS,
@@ -116,7 +116,7 @@ import {
   type Session,
   type StateListener,
   type TasksListener
-} from './session'
+} from './core/session'
 import type {
   AgentApprovalRequest,
   AgentAttachment,
