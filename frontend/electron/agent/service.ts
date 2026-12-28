@@ -64,6 +64,7 @@ import {
   listAvailableSkills,
   loadSkillByName
 } from './skills'
+import { PathReminderTracker, type ReminderRecord } from './reminders'
 import { isExplicitStartIntent } from './start-intent'
 import { mcpManager } from '../mcp/manager'
 import { MCP_SYSTEM_HINT } from '../mcp/tools'
@@ -139,6 +140,8 @@ export class AgentService {
   /** 技能按需加载状态（2026-12-28）：每任务已加载技能名（小写）与正文字符总量；不落盘 */
   private loadedSkills = new Map<string, Set<string>>()
   private loadedSkillChars = new Map<string, number>()
+  /** 防绕路提醒状态机（2026-12-28）：每任务一份（不落盘） */
+  private reminders = new Map<string, PathReminderTracker>()
   /** Agent 事件 → 步骤（思考/回复/工具/待办） */
   private readonly translator = new AgentEventTranslator({
     touch: (session) => this.touch(session),
@@ -289,6 +292,7 @@ export class AgentService {
     deleteTrace(this.traceRoot(), id)
     this.loadedSkills.delete(id)
     this.loadedSkillChars.delete(id)
+    this.reminders.delete(id)
     // 粘贴图片是主进程落盘的副本：任务删除后一并清理（仍被其他任务引用的保留）
     const stillReferenced = new Set<string>()
     for (const other of this.sessions.values()) {
@@ -1538,10 +1542,54 @@ export class AgentService {
 
   /** 追加一条全量轨迹记录（失败只告警，不影响任务） */
   private recordTrace(taskId: string, record: AgentTraceRecord): void {
+    this.feedReminder(taskId, record)
+    this.appendTraceRecord(taskId, record)
+  }
+
+  /** 只写轨迹（不再触发提醒检查；供提醒等内部记录避免递归） */
+  private appendTraceRecord(taskId: string, record: AgentTraceRecord): void {
     try {
       appendTrace(this.traceRoot(), taskId, record)
     } catch (err) {
       console.warn('[agent] 轨迹写入失败：', (err as Error).message)
+    }
+  }
+
+  /** 轨迹回调里喂给防绕路提醒状态机；命中时注入一次性 system 提醒（2026-12-28） */
+  private feedReminder(taskId: string, record: AgentTraceRecord): void {
+    if (record.type !== 'tool_call' && record.type !== 'tool_result') return
+    let tracker = this.reminders.get(taskId)
+    if (!tracker) {
+      tracker = new PathReminderTracker()
+      this.reminders.set(taskId, tracker)
+    }
+    const events = tracker.onRecord(record as unknown as ReminderRecord)
+    if (events.length === 0) return
+    const session = this.sessions.get(taskId)
+    if (!session?.agent) return
+    for (const event of events) {
+      this.appendTraceRecord(taskId, {
+        type: 'reminder',
+        at: Date.now(),
+        round: session.round,
+        kind: event.kind,
+        text: event.text
+      })
+      this.injectSystemNotice(session, event.text)
+      this.audit('reminder', { id: taskId, kind: event.kind })
+    }
+  }
+
+  /** 向模型注入一条 system 提示（不进步骤流；复用 setMode 的注入方式） */
+  private injectSystemNotice(session: Session, content: string): void {
+    const agent = session.agent
+    if (!agent) return
+    const message = { role: 'system' as const, content, timestamp: Date.now() }
+    try {
+      if (session.running || session.state.status === 'waiting') agent.steer(message)
+      else agent.state.messages = [...agent.state.messages, message]
+    } catch (err) {
+      console.warn('[agent] 提醒注入失败：', (err as Error).message)
     }
   }
 
