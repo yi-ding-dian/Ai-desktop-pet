@@ -19,6 +19,7 @@
     "test:work-drag-shrink": "esbuild electron/work/drag-shrink.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-drag-shrink.test.mjs && node out/tests/work-drag-shrink.test.mjs",
     "test:workspace-path": "esbuild src/work/shared/workspace-path.test.ts --bundle --platform=node --format=esm --outfile=out/tests/workspace-path.test.mjs && node out/tests/workspace-path.test.mjs",
     "test:workspace-file-ops": "esbuild electron/agent/workspace-file-ops.test.ts --bundle --platform=node --format=esm --outfile=out/tests/workspace-file-ops.test.mjs && node out/tests/workspace-file-ops.test.mjs",
+    "test:start-intent": "esbuild electron/agent/start-intent.test.ts --bundle --platform=node --format=esm --outfile=out/tests/start-intent.test.mjs && node out/tests/start-intent.test.mjs",
     "test:prompt": "esbuild electron/agent/prompt.test.ts --bundle --platform=node --format=esm --outfile=out/tests/prompt.test.mjs && node out/tests/prompt.test.mjs",
     "test:skills": "esbuild electron/agent/skills.test.ts --bundle --platform=node --format=esm --outfile=out/tests/skills.test.mjs && node out/tests/skills.test.mjs",
     "test:work-navigator": "esbuild src/work/navigator.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-navigator.test.mjs && node out/tests/work-navigator.test.mjs",

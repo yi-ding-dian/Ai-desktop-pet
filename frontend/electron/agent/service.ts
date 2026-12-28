@@ -64,6 +64,7 @@ import {
   listAvailableSkills,
   loadSkillByName
 } from './skills'
+import { isExplicitStartIntent } from './start-intent'
 import { mcpManager } from '../mcp/manager'
 import { MCP_SYSTEM_HINT } from '../mcp/tools'
 import { buildBashSpawn, getAgentSandboxState } from './sandbox'
@@ -330,7 +331,10 @@ export class AgentService {
     const attachments = normalizeAttachments(payload?.attachments)
     const id = randomUUID()
     const now = Date.now()
-    const mode = normalizeMode(payload?.mode)
+    const requestedMode = normalizeMode(payload?.mode)
+    // 2026-12-28：用户首句明确说「开始…」→ 直接用自动模式，不再停在只读计划
+    const mode: ExecutionMode =
+      requestedMode === 'plan' && isExplicitStartIntent(task) ? 'auto' : requestedMode
     const session: Session = createSession(id, task, workspace, now, mode)
     session.attachmentPaths.push(...attachments.map((item) => item.path))
     // 首轮附件元数据（2026-12-25）：展示用（任务开始区缩略图/文件名；重启后恢复）
@@ -383,6 +387,12 @@ export class AgentService {
     const attachments = normalizeAttachments(
       typeof payload === 'string' ? [] : payload?.attachments
     )
+    // 2026-12-28：计划模式下用户明确说「开始」→ 自动切到自动模式（不用手动点模式/按此执行）
+    const autoStartIntent =
+      !session.running && session.state.mode === 'plan' && isExplicitStartIntent(trimmed)
+    if (autoStartIntent && session.state.status === 'planned' && attachments.length === 0) {
+      return this.startPlannedExecution(session, 'auto', 'start-intent')
+    }
     for (const item of attachments) {
       if (!session.attachmentPaths.includes(item.path)) session.attachmentPaths.push(item.path)
     }
@@ -405,6 +415,12 @@ export class AgentService {
       return { ok: false, error: '任务刚刚结束，请重新开始' }
     }
 
+    if (autoStartIntent) {
+      const switched = this.setMode({ id: sessionId, mode: 'auto' })
+      if (!switched.ok) return switched
+      prompt.text +=
+        '\n\n（系统提示：用户已明确说「开始」，已自动切换到自动模式；请直接按前面的讨论开始执行，不要再问是否开始。）'
+    }
     const autoSkills = this.collectAutoSkillText(session, trimmed)
     if (autoSkills) prompt.text += `\n\n${autoSkills}`
 
@@ -454,6 +470,17 @@ export class AgentService {
     this.ensureLoaded()
     const session = this.sessions.get(payload?.id ?? '')
     if (!session) return { ok: false, error: '任务不存在' }
+    const mode: ExecutionMode =
+      payload.mode === 'full' ? 'full' : payload.mode === 'auto' ? 'auto' : 'standard'
+    return this.startPlannedExecution(session, mode, 'button')
+  }
+
+  /** 待执行计划开始执行（2026-12-28：按钮「按此执行」/ 用户明确说「开始」自动切换共用） */
+  private async startPlannedExecution(
+    session: Session,
+    mode: ExecutionMode,
+    source: 'button' | 'start-intent'
+  ): Promise<{ ok: boolean; error?: string }> {
     if (session.state.status !== 'planned') {
       return { ok: false, error: '这个任务当前不是「待执行」状态' }
     }
@@ -464,22 +491,25 @@ export class AgentService {
       const resumed = await this.attachAgent(session)
       if (!resumed.ok) return { ok: false, error: resumed.error }
     }
-    const mode: ExecutionMode =
-      payload.mode === 'full' ? 'full' : payload.mode === 'auto' ? 'auto' : 'standard'
     const switched = this.setMode({ id: session.state.id, mode })
     if (!switched.ok) return switched
-    // 用户已经点过「按此执行」，这一次动手不再重复弹首次确认
+    // 用户已经点过「按此执行」/明确说开始，这一次动手不再重复弹首次确认
     session.firstWriteConfirmed = true
     session.round += 1
     this.recordTrace(session.state.id, {
       type: 'follow_up',
       at: Date.now(),
       round: session.round + 1,
-      text: '（用户点击「按此执行」→ 按计划开始执行）'
+      text:
+        source === 'start-intent'
+          ? '（用户说「开始」→ 自动切换到自动模式并按计划执行）'
+          : '（用户点击「按此执行」→ 按计划开始执行）'
     })
     return this.enqueueContinue(
       session,
-      '用户已批准上面的计划。请按计划开始执行：先用 todo 更新进度，再逐步完成；完成后给出改了什么/怎么验证/剩余风险。'
+      source === 'start-intent'
+        ? '用户已明确说「开始」并自动切换到自动模式。请按上面的计划开始执行：先用 todo 更新进度，再逐步完成；完成后给出改了什么/怎么验证/剩余风险。'
+        : '用户已批准上面的计划。请按计划开始执行：先用 todo 更新进度，再逐步完成；完成后给出改了什么/怎么验证/剩余风险。'
     )
   }
 
