@@ -96,8 +96,8 @@ export default function WorkApp(): ReactElement {
     action: browserAction,
     handleContentClick: handleMarkdownClick
   } = useWorkBrowserTabs()
-  /** 任务标签是否在前（2026-10-23）：与对话/网页标签互斥，对话模式行为完全不变 */
-  const [taskOpen, setTaskOpen] = useState(false)
+  /** 任务标签是否在前（2026-10-23）：与对话/网页标签互斥；默认打开任务模式（2026-12-28 用户要求） */
+  const [taskOpen, setTaskOpen] = useState(true)
   /** 文件标签是否在前（2026-12-27）：工作区只读浏览 + 本任务改动过滤，与对话/任务/网页标签互斥 */
   const [filesOpen, setFilesOpen] = useState(false)
   /** 文件标签左栏点「新任务」：递增通知任务面板切到新任务草稿页（2026-12-27） */
