@@ -2,7 +2,8 @@
  * 任务页顶部状态条（2026-10-26 从 TaskPanel 抽出）：
  * 工作区路径、模型与思考强度菜单、本次费用、账户余额。
  */
-import { useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import type { AgentLlmStatus } from '../../../../electron/ipc/channels'
 import { getPetBridge } from '../../../shared/pet-bridge'
 import { findProvider, matchProviderId } from '../../../settings/form/llm-providers'
@@ -25,7 +26,11 @@ export interface TaskStatusBarProps {
   thinkingRef: React.MutableRefObject<HTMLDivElement | null>
   activeModel: string
   modelTitle: string
+  /** 当前任务 id：用于区分「同任务费用增长」与「切换任务」（后者不飘增量） */
+  taskId: string
   taskCost: number
+  /** 当前工作区的项目记忆条数（0 = 不显示入口；2026-12-28） */
+  projectMemoryCount: number
   balanceText: string
   balanceTitle: string
   balanceLow: boolean
@@ -57,7 +62,9 @@ export default function TaskStatusBar({
   thinkingRef,
   activeModel,
   modelTitle,
+  taskId,
   taskCost,
+  projectMemoryCount,
   balanceText,
   balanceTitle,
   balanceLow,
@@ -75,6 +82,58 @@ export default function TaskStatusBar({
 }: TaskStatusBarProps): ReactElement {
   /** 自定义模型名输入（菜单里回车切换） */
   const [customModel, setCustomModel] = useState('')
+  /** 本次费用增量飘字（2026-12-28）：同任务费用上涨时在数字上方飘出 +0.0032 */
+  const [costDeltas, setCostDeltas] = useState<
+    Array<{ id: number; text: string; left: number; top: number }>
+  >([])
+  const [costPulse, setCostPulse] = useState(0)
+  const costRef = useRef<HTMLSpanElement | null>(null)
+  const costPrevRef = useRef<{ taskId: string; cost: number } | null>(null)
+  const deltaSeqRef = useRef(0)
+  const deltaTimersRef = useRef<Map<number, number>>(new Map())
+
+  useEffect(
+    () => () => {
+      for (const timer of deltaTimersRef.current.values()) window.clearTimeout(timer)
+      deltaTimersRef.current.clear()
+    },
+    []
+  )
+
+  useEffect(() => {
+    const activeId = taskId || ''
+    const prev = costPrevRef.current
+    costPrevRef.current = { taskId: activeId, cost: taskCost }
+    if (!llmStatus?.showCost || !activeId || !prev || prev.taskId !== activeId) return
+    const delta = taskCost - prev.cost
+    if (!Number.isFinite(delta) || delta < 0.00005) return
+    // 只显示增量数字（不带 ¥，与用户约定一致）；四舍五入后为 0 的不飘
+    const text = formatCost(delta).replace(/^¥/, '')
+    if (!(Number(text) > 0)) return
+    if (
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return
+    }
+    const rect = costRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0) return
+    const id = ++deltaSeqRef.current
+    const lane = (id - 1) % 3
+    const badge = {
+      id,
+      text: `+${text}`,
+      left: rect.left + rect.width / 2 + (lane - 1) * 10,
+      top: rect.top
+    }
+    setCostPulse(id)
+    setCostDeltas((list) => [...list.slice(-2), badge])
+    const timer = window.setTimeout(() => {
+      deltaTimersRef.current.delete(id)
+      setCostDeltas((list) => list.filter((item) => item.id !== id))
+    }, 1300)
+    deltaTimersRef.current.set(id, timer)
+  }, [taskId, taskCost, llmStatus?.showCost])
 
   // 模型候选（2026-12-25）：当前模型 + 服务商预设/DeepSeek 官方常用模型
   const currentBaseUrl = llmStatus?.baseUrl ?? ''
@@ -111,6 +170,22 @@ export default function TaskStatusBar({
           }}
         >
           {formatWorkspacePath(workspace)}
+        </button>
+      ) : null}
+      {workspace && projectMemoryCount > 0 ? (
+        <button
+          type="button"
+          className="task-memory-btn"
+          title={`查看 ${workspace} 的项目记忆（${projectMemoryCount} 条）`}
+          onClick={() => {
+            try {
+              getPetBridge().settings.open({ panel: 'memory', memoryProject: workspace })
+            } catch {
+              /* bridge 不可用：忽略 */
+            }
+          }}
+        >
+          项目记忆 · {projectMemoryCount}
         </button>
       ) : null}
       {llmStatus?.showModel && activeModel ? (
@@ -247,10 +322,17 @@ export default function TaskStatusBar({
       ) : null}
       {llmStatus?.showCost && taskCost > 0 ? (
         <span
+          ref={costRef}
           className="task-cost"
           title="按 DeepSeek 官方价估算的本次任务累计费用（高峰/低谷自动折算）"
         >
-          本次 ≈{formatCost(taskCost)}
+          本次 ≈
+          <span
+            key={costPulse}
+            className={`task-cost-value${costPulse > 0 ? ' task-cost-value-pop' : ''}`}
+          >
+            {formatCost(taskCost)}
+          </span>
         </span>
       ) : null}
       {llmStatus?.showBalance ? (
@@ -327,6 +409,21 @@ export default function TaskStatusBar({
           {compacting ? '压缩中…' : '压缩上下文'}
         </button>
       )}
+      {costDeltas.length > 0
+        ? createPortal(
+            costDeltas.map((item) => (
+              <span
+                key={item.id}
+                className="task-cost-delta"
+                style={{ left: item.left, top: item.top }}
+                aria-hidden="true"
+              >
+                {item.text}
+              </span>
+            )),
+            document.querySelector('.work-root') ?? document.body
+          )
+        : null}
     </div>
   )
 }

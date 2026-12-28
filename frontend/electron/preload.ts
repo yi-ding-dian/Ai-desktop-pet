@@ -56,6 +56,8 @@ import {
   type ReminderListActionPayload,
   type ReminderListOpenPayload,
   type ReminderListUpdatePayload,
+  type SettingsNavigatePayload,
+  type SettingsOpenOptions,
   type SettingsVisibilityPayload,
   type TeachingBoardInbox,
   type TeachingEnterReason,
@@ -405,8 +407,8 @@ const api: PetBridgeApi = {
   },
 
   settings: {
-    open(): void {
-      ipcRenderer.send(IPC.SETTINGS_OPEN)
+    open(options?: SettingsOpenOptions): void {
+      ipcRenderer.send(IPC.SETTINGS_OPEN, options ?? null)
     },
 
     notifySaved(): void {
@@ -422,6 +424,21 @@ const api: PetBridgeApi = {
       return () => {
         ipcRenderer.removeListener(IPC_EVENTS.SETTINGS_VISIBILITY, listener)
       }
+    },
+
+    onNavigate(cb: (payload: SettingsNavigatePayload) => void): () => void {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        payload: SettingsNavigatePayload
+      ): void => cb(payload)
+      ipcRenderer.on(IPC_EVENTS.SETTINGS_NAVIGATE, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_EVENTS.SETTINGS_NAVIGATE, listener)
+      }
+    },
+
+    consumeNavigate(): Promise<SettingsNavigatePayload | null> {
+      return ipcRenderer.invoke(IPC.SETTINGS_CONSUME_NAV)
     },
 
     /** 设置面：删除本机文件/文件夹（主进程原生确认框；确认后移入回收站） */
@@ -678,6 +695,14 @@ const api: PetBridgeApi = {
 
     listMemories(): Promise<AgentMemoryGroup[]> {
       return ipcRenderer.invoke(IPC_AGENT.LIST_MEMORIES)
+    },
+
+    deleteMemoryFile(filePath: string): Promise<{ ok: boolean; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.DELETE_MEMORY_FILE, filePath)
+    },
+
+    deleteProjectMemories(dir: string): Promise<{ ok: boolean; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.DELETE_PROJECT_MEMORIES, dir)
     },
 
     getLearningState(): Promise<AgentLearningState> {

@@ -406,6 +406,67 @@
   white-space: nowrap;
 }
 
+/* 费用增长时数字轻微脉冲（2026-12-28） */
+.task-cost-value {
+  display: inline-block;
+}
+
+.task-cost-value-pop {
+  animation: task-cost-pop 0.6s ease-out;
+}
+
+@keyframes task-cost-pop {
+  0% {
+    color: var(--ui-fg-faint);
+    transform: scale(1);
+  }
+  35% {
+    color: var(--ui-warm);
+    transform: scale(1.08);
+  }
+  100% {
+    color: var(--ui-fg-faint);
+    transform: scale(1);
+  }
+}
+
+/* 费用增量飘字：portal 到 .work-root，按费用数字位置 fixed 定位，不被顶栏 overflow 裁切 */
+.task-cost-delta {
+  position: fixed;
+  z-index: 260;
+  pointer-events: none;
+  color: var(--ui-warm);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: task-cost-delta-float 1.3s ease-out forwards;
+}
+
+@keyframes task-cost-delta-float {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 4px) scale(0.92);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -16px) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-cost-value-pop {
+    animation: none;
+  }
+  .task-cost-delta {
+    display: none;
+  }
+}
+
 /* 上下文占用（80% 黄 / 90% 红；2026-10-24） */
 
 .task-context-warn {

@@ -677,6 +677,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC_AGENT.PREVIEW, (_event, filePath: string) => readImagePreview(filePath))
   ipcMain.handle(IPC_AGENT.GET_TASKS, () => agentService.listTasks())
   ipcMain.handle(IPC_AGENT.LIST_MEMORIES, () => agentService.listMemories())
+  ipcMain.handle(IPC_AGENT.DELETE_MEMORY_FILE, (_event, filePath: unknown) =>
+    agentService.deleteMemoryFile(filePath)
+  )
+  ipcMain.handle(IPC_AGENT.DELETE_PROJECT_MEMORIES, (_event, dir: unknown) =>
+    agentService.deleteProjectMemories(dir)
+  )
   ipcMain.handle(IPC_AGENT.GET_LEARNING_STATE, () => agentService.getLearningState())
   ipcMain.handle(IPC_AGENT.SET_REFLECTION_ENABLED, (_event, enabled: unknown) =>
     agentService.setReflectionEnabled(enabled === true)

@@ -165,6 +165,45 @@ export default function TaskPanel({
   const taskDropDepthRef = useRef(0)
   const [reply, setReply] = useState('')
   const [now, setNow] = useState(() => Date.now())
+  /** 当前任务工作区的项目记忆条数（顶栏「项目记忆」入口；2026-12-28） */
+  const [projectMemoryCount, setProjectMemoryCount] = useState(0)
+  const memoryWorkspace = state?.workspace ?? ''
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      const api = agentBridge()
+      if (!api?.listMemories || !memoryWorkspace.trim()) {
+        if (alive) setProjectMemoryCount(0)
+        return
+      }
+      void api
+        .listMemories()
+        .then((list) => {
+          if (!alive) return
+          const norm = normalizeWorkspacePath(memoryWorkspace)
+          const group = list.find(
+            (item) =>
+              item.scope === 'project' &&
+              normalizeWorkspacePath(item.workspace ?? '') === norm
+          )
+          setProjectMemoryCount(group?.items.length ?? 0)
+        })
+        .catch(() => {
+          if (alive) setProjectMemoryCount(0)
+        })
+    }
+    load()
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') load()
+    }
+    window.addEventListener('focus', load)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', load)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [memoryWorkspace])
   /** 本轮附件：选择/拖入/粘贴/预览（2026-10-26 抽到 useTaskAttachments） */
   const {
     attachments,
@@ -964,7 +1003,9 @@ export default function TaskPanel({
                 thinkingRef={status.thinkingRef}
                 activeModel={status.activeModel}
                 modelTitle={status.modelTitle}
+                taskId={state?.id ?? ''}
                 taskCost={status.taskCost}
+                projectMemoryCount={projectMemoryCount}
                 balanceText={status.balanceText}
                 balanceTitle={status.balanceTitle}
                 balanceLow={status.balanceLow}

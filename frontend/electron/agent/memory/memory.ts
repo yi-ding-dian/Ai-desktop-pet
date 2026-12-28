@@ -10,8 +10,17 @@
  * 纯 Node 模块（不碰 electron），离线单测直接跑。
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { AgentMemoryGroup, AgentMemoryItem, MemoryScope, MemoryType } from '../types'
 
 export const MEMORY_ROOT_DIR = 'agent-memory'
@@ -297,6 +306,62 @@ export function saveMemory(dir: string, input: MemorySaveInput): MemoryEntry {
   atomicWrite(filePath, serialize(entry, content))
   rebuildMemoryIndex(dir)
   return { ...entry, path: filePath }
+}
+
+/** 设置页右键删除：只允许删除任务记忆根目录内（global/projects）且非索引的 md 文件 */
+export function deleteMemoryFileAt(
+  userData: string,
+  rawPath: string
+): { ok: boolean; error?: string } {
+  const text = (rawPath ?? '').trim()
+  if (!text) return { ok: false, error: '记忆路径为空' }
+  const root = resolve(memoryRoot(userData))
+  const target = resolve(text)
+  const rel = relative(root, target)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    return { ok: false, error: '只能删除任务记忆目录内的文件' }
+  }
+  const segments = rel.split(/[\\/]+/).filter(Boolean)
+  if (segments.length < 2 || (segments[0] !== 'global' && segments[0] !== 'projects')) {
+    return { ok: false, error: '只能删除任务记忆目录内的文件' }
+  }
+  if (
+    !target.toLowerCase().endsWith('.md') ||
+    basename(target).toLowerCase() === MEMORY_INDEX_FILE.toLowerCase()
+  ) {
+    return { ok: false, error: '不能删除这个文件' }
+  }
+  if (!existsSync(target)) return { ok: false, error: '记忆文件不存在' }
+  try {
+    unlinkSync(target)
+    rebuildMemoryIndex(dirname(target))
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || '删除记忆失败' }
+  }
+}
+
+/** 设置页右键删除整个项目记忆：只允许 agent-memory/projects/<id> 一级目录 */
+export function deleteProjectMemoryDir(
+  userData: string,
+  rawDir: string
+): { ok: boolean; error?: string } {
+  const text = (rawDir ?? '').trim()
+  if (!text) return { ok: false, error: '项目目录为空' }
+  const projectsRoot = resolve(join(memoryRoot(userData), 'projects'))
+  const target = resolve(text)
+  const sameDir =
+    process.platform === 'win32'
+      ? dirname(target).toLowerCase() === projectsRoot.toLowerCase()
+      : dirname(target) === projectsRoot
+  if (!sameDir) return { ok: false, error: '只能删除项目记忆目录' }
+  if (!existsSync(target)) return { ok: true }
+  try {
+    rmSync(target, { recursive: true, force: true })
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || '删除项目记忆失败' }
+  }
 }
 
 /** 删除一条记忆（返回被删条目；不存在返回 null） */

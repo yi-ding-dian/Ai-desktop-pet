@@ -666,6 +666,27 @@ body,
   text-underline-offset: 2px;
 }
 
+/* 顶栏「项目记忆」入口（2026-12-28）：点击打开设置 → 记忆并定位到当前项目 */
+.task-memory-btn {
+  flex: none;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  background: var(--ui-panel);
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-memory-btn:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+
 /* 2026-12-28：窄容器下优先保留压缩上下文（不被右侧裁切），工作区/模型可继续收缩省略 */
 .task-head-meta .task-workspace {
   min-width: 0;

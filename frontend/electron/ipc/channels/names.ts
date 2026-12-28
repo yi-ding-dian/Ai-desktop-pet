@@ -80,8 +80,10 @@ export const IPC = {
   PET_SET_FOLLOW: 'pet:set-follow-window',
   /** 宠物跟随窗口开关：查询（invoke → boolean） */
   PET_GET_FOLLOW: 'pet:get-follow-window',
-  /** 设置窗口：请求打开独立设置窗口（托盘菜单与聊天关键词共用；单例，重复打开则聚焦已有） */
+  /** 设置窗口：请求打开独立设置窗口（托盘菜单/聊天关键词/任务顶栏项目记忆共用；payload 可选 SettingsOpenOptions；单例，重复打开则聚焦已有） */
   SETTINGS_OPEN: 'settings:open',
+  /** 设置窗口：取走待处理的定位请求（invoke → SettingsNavigatePayload | null；新建窗口首屏消费） */
+  SETTINGS_CONSUME_NAV: 'settings:consume-nav',
   /** 设置窗口：请求重启应用（设置页"重启"按钮；主进程先走后端退出清理再 relaunch） */
   APP_RESTART: 'app:restart',
   /** 设置窗口：保存成功上报（设置面 → 主；主进程据此触发宠物向导飞回原位） */
@@ -122,6 +124,8 @@ export const IPC_EVENTS = {
   TEACHING_SEND_REQUEST: 'teaching:send-request',
   /** 设置窗显示状态变化（payload: SettingsVisibilityPayload；只发宠物窗口——向导编排：面板收起/萌语气泡/回位） */
   SETTINGS_VISIBILITY: 'settings:visibility',
+  /** 设置窗定位请求（payload: SettingsNavigatePayload；只发设置窗——切分区/展开并滚动到项目记忆） */
+  SETTINGS_NAVIGATE: 'settings:navigate',
   /** 自绘托盘菜单：初始化载荷（payload: {petVisible: boolean}；菜单窗每次弹出前下发，驱动「显示/隐藏宠物」文案） */
   TRAY_MENU_INIT: 'tray-menu:init',
   /** 气泡系统：请求清空聊天（只发宠物窗口；气泡确认【清空】后主进程发出——chat 域收到后执行清空，本期只留占位） */
@@ -391,6 +395,10 @@ export const IPC_AGENT = {
   LLM_STATUS: 'agent:llm-status',
   /** 任务记忆列表（invoke → AgentMemoryGroup[]；设置 → 记忆 页展示用） */
   LIST_MEMORIES: 'agent:list-memories',
+  /** 删除单个任务记忆文件（invoke(filePath) → { ok, error? }；设置 → 记忆右键；2026-12-28） */
+  DELETE_MEMORY_FILE: 'agent:delete-memory-file',
+  /** 删除整个项目记忆目录（invoke(dir) → { ok, error? }；设置 → 记忆右键；2026-12-28） */
+  DELETE_PROJECT_MEMORIES: 'agent:delete-project-memories',
   /** 自动复盘学习状态（记录+累计费用+开关；设置→记忆页；2026-12-28） */
   GET_LEARNING_STATE: 'agent:get-learning-state',
   /** 自动复盘开关（invoke(enabled) → { ok, enabled }；2026-12-28） */

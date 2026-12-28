@@ -8,6 +8,8 @@ import {
   checkReflectionTrigger,
   clearReflectionRecords,
   hasReflectedTask,
+  isImplementationDetailMemory,
+  REFLECTION_SYSTEM_PROMPT,
   loadReflectionRecords,
   parseReflectionOutput,
   readReflectionEnabled,
@@ -128,6 +130,43 @@ try {
     { scope: 'user', type: 'user', name: 'path-pref', description: '偏好', content: '优先文件名', confidence: 0.9 }
   ])
   check('同名记忆跳过', second.appliedCount === 0 && Boolean(second.candidates[0]?.skipReason?.includes('已存在')))
+
+  // 4.1 实现/修复细节过滤（2026-12-28）
+  check(
+    '实现细节识别：文件名/函数调用/修改修复措辞',
+    isImplementationDetailMemory(
+      '修复了 ignore 预填，修改 src/client/filesystem/use-ignore-flow.ts 的 ignoreFile()'
+    ) &&
+      isImplementationDetailMemory('新增调用方须给 IgnoreAsk 补 isDir 字段') &&
+      isImplementationDetailMemory('把 menus/row.tsx 里的写法改为锚定')
+  )
+  check(
+    '偏好/约定不误伤',
+    !isImplementationDetailMemory('用户偏好：回复先说结论，再给依据') &&
+      !isImplementationDetailMemory('提交信息按 新增：/修复：/优化：/重构：/清理：/构建： 前缀') &&
+      !isImplementationDetailMemory('干活前先征得用户明确许可')
+  )
+  const detailApplied = applyReflectionMemories(userData, workspace, 'task-detail', [
+    {
+      scope: 'project',
+      type: 'reference',
+      name: 'ignore-anchoring',
+      description: 'Git 忽略规则按 /rel 锚定',
+      content: 'src/client/filesystem/use-ignore-flow.ts 的 ignoreFile() 改为按仓库根锚定',
+      confidence: 0.9
+    }
+  ])
+  check(
+    '复盘跳过实现细节候选并给出原因',
+    detailApplied.appliedCount === 0 &&
+      detailApplied.skippedCount === 1 &&
+      Boolean(detailApplied.candidates[0]?.skipReason?.includes('实现'))
+  )
+  check(
+    '复盘提示词禁止记录实现/修复细节',
+    REFLECTION_SYSTEM_PROMPT.includes('不要保存 bug 修复或功能实现的细节') &&
+      REFLECTION_SYSTEM_PROMPT.includes('≤2~3 句')
+  )
 
   // 5. 记录存储 / 开关 / 去重 / 汇总
   check('默认开启复盘', readReflectionEnabled(userData) === true)

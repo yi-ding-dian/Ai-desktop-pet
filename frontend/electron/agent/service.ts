@@ -52,7 +52,12 @@ import {
   transcriptDir
 } from './conversation/transcript'
 import { buildPrompt, normalizeAttachments } from './conversation/attachments'
-import { buildMemoryIndexBlock, listAllMemoryGroups } from './memory/memory'
+import {
+  buildMemoryIndexBlock,
+  deleteMemoryFileAt,
+  deleteProjectMemoryDir,
+  listAllMemoryGroups
+} from './memory/memory'
 import { AgentEventTranslator } from './core/events'
 import { fetchLlmKey } from './model/llm-key'
 import { callInternal, callInternalGet } from './model/internal-api'
@@ -1535,6 +1540,16 @@ export class AgentService {
   /** 任务记忆列表（设置 → 记忆 页展示用：全局 + 所有项目分组） */
   listMemories(): ReturnType<typeof listAllMemoryGroups> {
     return listAllMemoryGroups(app.getPath('userData'))
+  }
+
+  /** 设置页右键删除单个记忆文件（2026-12-28） */
+  deleteMemoryFile(filePath: unknown): { ok: boolean; error?: string } {
+    return deleteMemoryFileAt(app.getPath('userData'), typeof filePath === 'string' ? filePath : '')
+  }
+
+  /** 设置页右键删除整个项目记忆（2026-12-28） */
+  deleteProjectMemories(dir: unknown): { ok: boolean; error?: string } {
+    return deleteProjectMemoryDir(app.getPath('userData'), typeof dir === 'string' ? dir : '')
   }
 
   /** 自动复盘记录 + 累计费用 + 开关（设置 → 记忆页；2026-12-28） */

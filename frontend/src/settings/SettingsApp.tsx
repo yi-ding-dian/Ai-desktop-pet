@@ -7,6 +7,8 @@
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import { Button, NavList, Sidebar, Toolbar } from '../shared/ui'
+import { getPetBridge } from '../shared/pet-bridge'
+import type { SettingsNavigatePayload } from '../../electron/ipc/channels'
 import { useSettingsController, type SettingsController } from './hooks/useSettingsController'
 import LlmPanel from './panels/LlmPanel'
 import SearchPanel from './panels/SearchPanel'
@@ -90,6 +92,35 @@ function statusOf(ctrl: SettingsController): { kind: 'info' | 'success' | 'error
 export default function SettingsApp(): ReactElement {
   const ctrl = useSettingsController()
   const [tab, setTab] = useState<PanelId>('llm')
+  /** 外部入口定位的项目记忆（任务顶栏「项目记忆」→ 切到记忆分区并展开目标项目） */
+  const [memoryFocus, setMemoryFocus] = useState<{ project: string; tick: number } | null>(null)
+
+  useEffect(() => {
+    let bridge: ReturnType<typeof getPetBridge> | null = null
+    try {
+      bridge = getPetBridge()
+    } catch {
+      return
+    }
+    if (!bridge?.settings?.onNavigate) return
+    const applyNav = (nav: SettingsNavigatePayload | null): void => {
+      if (!nav) return
+      if (nav.panel === 'memory' || nav.memoryProject) setTab('memory')
+      if (nav.memoryProject) {
+        const project = nav.memoryProject
+        setMemoryFocus((prev) => ({ project, tick: (prev?.tick ?? 0) + 1 }))
+      }
+    }
+    const off = bridge.settings.onNavigate(applyNav)
+    // 新建设置窗时首屏取走主进程暂存的定位请求
+    void bridge.settings
+      .consumeNavigate?.()
+      .then((nav) => applyNav(nav))
+      .catch(() => undefined)
+    return () => {
+      off?.()
+    }
+  }, [])
 
   // 首启引导（§7.6.5）：进入引导模式时自动切到 LLM 分区（用户随后手动切走不强行拉回——依赖只在 guideMode 变化时触发）
   useEffect(() => {
@@ -151,7 +182,13 @@ export default function SettingsApp(): ReactElement {
           />
         )
       case 'memory':
-        return <MemoryPanel form={ctrl.form} setField={ctrl.setField} />
+        return (
+          <MemoryPanel
+            form={ctrl.form}
+            setField={ctrl.setField}
+            focusProject={memoryFocus}
+          />
+        )
       case 'memory-book':
         return <MemoryBookPanel />
       case 'theme':

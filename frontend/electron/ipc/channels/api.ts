@@ -60,7 +60,12 @@ import type {
   ReminderListOpenPayload,
   ReminderListUpdatePayload
 } from './reminder'
-import type { SettingsVisibilityPayload, TrayMenuAction } from './settings'
+import type {
+  SettingsNavigatePayload,
+  SettingsOpenOptions,
+  SettingsVisibilityPayload,
+  TrayMenuAction
+} from './settings'
 import type { CleanDiskResult, DeletePathResult, OpenResult } from './system'
 import type {
   TeachingBoardInbox,
@@ -269,12 +274,16 @@ export interface PetBridgeApi {
   }
   /** 设置窗口（P4 前置）：宠物面请求打开独立设置窗口 */
   settings: {
-    /** 请求打开设置窗口（宠物窗口调用；托盘菜单与聊天关键词"打开设置"共用入口；单例——已打开则聚焦） */
-    open(): void
+    /** 请求打开设置窗口（可选携带目标分区/项目定位；单例——已打开则聚焦并定位） */
+    open(options?: SettingsOpenOptions): void
     /** 设置面：保存成功上报（主进程据此触发宠物向导飞回原位） */
     notifySaved(): void
     /** 宠物面：订阅设置窗显示状态（向导编排——面板收起/萌语气泡/回位）；返回取消订阅函数 */
     onVisibility(cb: (payload: SettingsVisibilityPayload) => void): () => void
+    /** 设置面：订阅定位请求（已打开设置窗时主进程推送）；返回取消订阅函数 */
+    onNavigate(cb: (payload: SettingsNavigatePayload) => void): () => void
+    /** 设置面：取走新建窗口时暂存的定位请求 */
+    consumeNavigate(): Promise<SettingsNavigatePayload | null>
     /**
      * 设置面：删除本机文件/文件夹——主进程用原生确认框（删除/取消），
      * 确认后才移入系统回收站。返回与宠物面同一结构。
@@ -427,6 +436,10 @@ export interface PetBridgeApi {
     onLlmStatus(cb: (status: AgentLlmStatus) => void): () => void
     /** 任务记忆列表（设置 → 记忆 页：全局 + 所有项目分组） */
     listMemories(): Promise<AgentMemoryGroup[]>
+    /** 删除单个任务记忆文件（设置 → 记忆右键；2026-12-28） */
+    deleteMemoryFile(filePath: string): Promise<{ ok: boolean; error?: string }>
+    /** 删除整个项目记忆目录（设置 → 记忆右键；2026-12-28） */
+    deleteProjectMemories(dir: string): Promise<{ ok: boolean; error?: string }>
     /** 自动复盘学习状态：记录列表 + 累计费用 + 开关（设置 → 记忆页） */
     getLearningState(): Promise<AgentLearningState>
     /** 自动复盘开关 */

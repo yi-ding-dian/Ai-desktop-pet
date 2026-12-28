@@ -13,6 +13,8 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 import {
   buildMemoryIndexBlock,
   deleteMemory,
+  deleteMemoryFileAt,
+  deleteProjectMemoryDir,
   ensureProjectDir,
   globalMemoryDir,
   listAllMemoryGroups,
@@ -156,6 +158,42 @@ async function main(): Promise<void> {
     assert.ok(ws1)
     assert.equal(ws1.items[0].name, 'api-base-url')
     assert.ok(fs.existsSync(ws1.items[0].path))
+  })
+
+  await check('设置页删除：记忆文件/项目目录校验与清理', () => {
+    const data = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-agent-mem-del-')))
+    const wsA = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-agent-mem-del-ws-')))
+    try {
+      const wsDir = ensureProjectDir(data, wsA)
+      saveMemory(wsDir, {
+        name: 'note-a',
+        description: 'tmp',
+        type: 'reference',
+        content: 'x'
+      })
+      const filePath = listMemories(wsDir)[0].path
+      // 越界路径 / 索引文件拒绝
+      assert.equal(deleteMemoryFileAt(data, '/etc/passwd').ok, false)
+      assert.equal(
+        deleteMemoryFileAt(data, path.join(wsDir, 'MEMORY.md')).ok,
+        false
+      )
+      // 删除单个记忆文件并重建索引
+      assert.equal(deleteMemoryFileAt(data, filePath).ok, true)
+      assert.equal(fs.existsSync(filePath), false)
+      assert.ok(
+        !fs
+          .readFileSync(path.join(wsDir, 'MEMORY.md'), 'utf8')
+          .includes('note-a')
+      )
+      // 整个项目删除：拒绝非项目目录，允许 projects/<id>
+      assert.equal(deleteProjectMemoryDir(data, globalMemoryDir(data)).ok, false)
+      assert.equal(deleteProjectMemoryDir(data, wsDir).ok, true)
+      assert.equal(fs.existsSync(wsDir), false)
+    } finally {
+      fs.rmSync(data, { recursive: true, force: true })
+      fs.rmSync(wsA, { recursive: true, force: true })
+    }
   })
 
   await check('memory 工具：save / list / read / delete', async () => {

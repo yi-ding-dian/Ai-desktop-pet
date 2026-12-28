@@ -26,6 +26,7 @@ import { app, BrowserWindow, ipcMain, screen, shell, type WebContents } from 'el
 import { join } from 'node:path'
 import { isLinux } from '../platform'
 import { IPC, IPC_EVENTS, type SettingsVisibilityPhase } from '../ipc/channels'
+import type { SettingsNavigatePayload, SettingsOpenOptions } from '../ipc/channels/settings'
 import { resolveAppIconImage } from '../app-icon'
 import { backendManager } from '../backend-process'
 import { runRelocateAnimation } from '../ball-animation'
@@ -82,6 +83,27 @@ let healthTimer: NodeJS.Timeout | null = null
 let healthProbing = false
 /** openSettings 健康校验在途标志（防用户狂点并发触发重复建窗） */
 let openingCheck = false
+/** 新建设置窗时暂存的定位请求（渲染侧首屏经 SETTINGS_CONSUME_NAV 取走） */
+let pendingNav: SettingsNavigatePayload | null = null
+
+function toNavPayload(options?: SettingsOpenOptions): SettingsNavigatePayload | null {
+  if (!options || typeof options !== 'object') return null
+  const panel = options.panel === 'memory' ? 'memory' : undefined
+  const project =
+    typeof options.memoryProject === 'string' && options.memoryProject.trim()
+      ? options.memoryProject.trim()
+      : undefined
+  if (!panel && !project) return null
+  return { ...(panel ? { panel } : {}), ...(project ? { memoryProject: project } : {}) }
+}
+
+function flushPendingNav(win: BrowserWindow): void {
+  if (!pendingNav) return
+  if (win.webContents.isLoading()) return // 仍在加载：留给渲染侧 consumeNavigate 取走
+  const nav = pendingNav
+  pendingNav = null
+  win.webContents.send(IPC_EVENTS.SETTINGS_NAVIGATE, nav)
+}
 
 // ------------------------------------------------------------------ 窗口生命周期
 
@@ -205,7 +227,9 @@ function loadSettingsPage(win: BrowserWindow): void {
  * 死窗（外部强杀，Electron 事件层不可见）清理引用并重建，**绝不聚焦死窗**；
  * 不可检测（非 Linux/Wayland/命令缺失）时保持既有聚焦行为（不误判）。
  */
-export function openSettings(): void {
+export function openSettings(options?: SettingsOpenOptions): void {
+  const nav = toNavPayload(options)
+  if (nav) pendingNav = nav
   void openSettingsChecked()
 }
 
@@ -235,6 +259,7 @@ async function openSettingsChecked(): Promise<void> {
       // show() 对已可见窗口仍是「显示并聚焦」，兼顾「存在但被隐藏」的极端态
       existing.show()
       existing.focus()
+      flushPendingNav(existing)
       console.log('[settings] 设置窗口已存在 → 聚焦（不重复创建/不重排向导）')
       return
     }
@@ -244,6 +269,7 @@ async function openSettingsChecked(): Promise<void> {
   if (current && !current.isDestroyed()) {
     current.show()
     current.focus()
+    flushPendingNav(current)
     return
   }
   settingsWin = createSettingsWindow()
@@ -558,8 +584,18 @@ export function initSettings(pet: BrowserWindow): void {
 
   // 打开设置：托盘菜单与渲染侧（宠物面关键词「打开设置」）共用入口。
   // 无 sender 过滤：「打开设置」是无害幂等操作（重复打开收敛为聚焦），任何渲染面触发都安全
-  ipcMain.on(IPC.SETTINGS_OPEN, () => {
-    openSettings()
+  ipcMain.on(IPC.SETTINGS_OPEN, (_event, payload: unknown) => {
+    const options =
+      payload && typeof payload === 'object' ? (payload as SettingsOpenOptions) : undefined
+    openSettings(options)
+  })
+
+  // 新建设置窗首屏取走定位请求（仅受管设置窗可调用）
+  ipcMain.handle(IPC.SETTINGS_CONSUME_NAV, (event) => {
+    if (!isSettingsSender(event.sender)) return null
+    const nav = pendingNav
+    pendingNav = null
+    return nav
   })
 
   // 保存成功上报（设置面 → 主）：**保存不回位**（2026-10-16 用户定稿）——宠物留在向导位
