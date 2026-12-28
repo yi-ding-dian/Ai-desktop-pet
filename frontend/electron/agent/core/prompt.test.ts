@@ -4,7 +4,7 @@
  * 校验提示词结构/优先级/平台条件注入/模式说明/按需严格评审块/浏览器验证策略，
  * 防止后续修改提示词时把踩过的坑（绕路、误判、旧指引）改回来。
  */
-import { buildAgentSystemPrompt, isGrillRequest } from './prompt'
+import { appendCurrentTimeNote, buildAgentSystemPrompt, isGrillRequest } from './prompt'
 import { loadSkillByName } from '../memory/skills'
 import { MCP_SYSTEM_HINT } from '../../mcp/tools'
 
@@ -16,9 +16,9 @@ function check(name: string, ok: boolean, detail?: string): void {
 }
 
 const now = new Date(2026, 11, 28, 15, 0)
-const linuxPlan = buildAgentSystemPrompt(now, 'plan', '', '', { platform: 'linux' })
-const winAuto = buildAgentSystemPrompt(now, 'auto', '', '', { platform: 'win32' })
-const darwinStd = buildAgentSystemPrompt(now, 'standard', '', '', { platform: 'darwin' })
+const linuxPlan = buildAgentSystemPrompt('plan', '', '', { platform: 'linux' })
+const winAuto = buildAgentSystemPrompt('auto', '', '', { platform: 'win32' })
+const darwinStd = buildAgentSystemPrompt('standard', '', '', { platform: 'darwin' })
 
 // 1. 结构分段 + 显式优先级
 for (const header of [
@@ -35,7 +35,10 @@ check(
   '显式优先级：安全与权限 > 用户当前要求 > 模式 > 风格',
   linuxPlan.includes('安全与权限策略 > 用户当前消息的明确要求 > 当前执行模式说明 > 本文的风格偏好')
 )
-check('时间块保留', linuxPlan.includes('当前本地时间：2026-12-28 15:00'))
+check('系统提示词不含当前时间（避免重启/重建 Agent 破坏前缀缓存）', !linuxPlan.includes('当前本地时间'))
+const timeNote = appendCurrentTimeNote('帮我搜一下今天的新闻', now)
+check('用户消息末尾附注当前本地时间', timeNote.startsWith('帮我搜一下今天的新闻') && timeNote.includes('当前本地时间：2026-12-28 15:00') && timeNote.includes('UTC+08:00'))
+check('用户消息附注保留联网搜索日期提示', timeNote.includes('联网搜索时把年份和日期写进关键词') && timeNote.includes('2026年12月28日 新闻'))
 check('主提示词瘦身预算', linuxPlan.length <= 6000, `${linuxPlan.length} 字符`)
 check(
   '不重复工具默认值（read_file 200 行/1500 tokens 留在工具描述）',
@@ -64,7 +67,7 @@ check(
 check('ui-verify 技能：不猜 MCP 截图保存路径', uiSkill.includes('不要猜文件保存路径去 read_file'))
 check('ui-verify 技能：验证服务用 kill 停止', uiSkill.includes('用完用 kill 进程停止') && uiSkill.includes('不要用 shutdown/reboot 类命令'))
 check('主提示词不含详细浏览器验证段/旧指引', !linuxPlan.includes('写一个尽量小的临时验证脚本') && !linuxPlan.includes('不要写临时 Playwright/e2e 脚本') && !linuxPlan.includes('直接调用它们操作/查看页面'))
-check('主提示词含技能索引注入位置说明', buildAgentSystemPrompt(now, 'plan', '', '', { platform: 'linux', skillsIndex: '- ui-verify（内置）：界面验证' }).includes('# 可用技能（skills）') && buildAgentSystemPrompt(now, 'plan', '', '', { platform: 'linux', skillsIndex: '- ui-verify（内置）：界面验证' }).includes('- ui-verify（内置）：界面验证'))
+check('主提示词含技能索引注入位置说明', buildAgentSystemPrompt('plan', '', '', { platform: 'linux', skillsIndex: '- ui-verify（内置）：界面验证' }).includes('# 可用技能（skills）') && buildAgentSystemPrompt('plan', '', '', { platform: 'linux', skillsIndex: '- ui-verify（内置）：界面验证' }).includes('- ui-verify（内置）：界面验证'))
 check(
   'MCP 提示与新验证策略一致',
   MCP_SYSTEM_HINT.includes('最小临时脚本') && !MCP_SYSTEM_HINT.includes('不要写临时 Playwright/e2e 脚本')
@@ -103,7 +106,7 @@ check('plan 只读', linuxPlan.includes('不能写文件、改文件、删除或
 check('auto 意图判断', winAuto.includes('动手前先判断用户意图'))
 for (const header of ['当前执行模式：计划', '当前执行模式：自动', '当前执行模式：全自动', '当前执行模式：标准']) {
   const mode = header.includes('计划') ? 'plan' : header.includes('全自动') ? 'full' : header.includes('自动') ? 'auto' : 'standard'
-  check(`模式说明存在：${header}`, buildAgentSystemPrompt(now, mode as 'plan').includes(header))
+  check(`模式说明存在：${header}`, buildAgentSystemPrompt(mode as 'plan').includes(header))
 }
 
 // 7. 典型任务场景提示词契约（行为回归场景清单的确定性部分）

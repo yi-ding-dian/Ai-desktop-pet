@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { AgentEventTranslator } from './events'
 import { priceForModel } from '../model/pricing'
-import { buildAgentSystemPrompt } from './prompt'
+import { appendCurrentTimeNote } from './prompt'
 import { createSession } from './session'
 import type { AgentEvent } from '@earendil-works/pi-agent-core'
 
@@ -108,8 +108,8 @@ async function main(): Promise<void> {
     assert.ok(Math.abs(priced.roundCost - expected) < 1e-12)
   })
 
-  check('系统提示词：注入当前本地时间与搜索日期提示', () => {
-    const prompt = buildAgentSystemPrompt(new Date(2026, 9, 24, 14, 43))
+  check('用户消息：末尾附注当前本地时间与搜索日期提示', () => {
+    const prompt = appendCurrentTimeNote('帮我看看', new Date(2026, 9, 24, 14, 43))
     assert.match(prompt, /当前本地时间：2026-10-24 14:43/)
     assert.match(prompt, /UTC[+-]\d{2}:\d{2}/)
     assert.match(prompt, /联网搜索时把年份和日期写进关键词/)

@@ -102,7 +102,7 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
 
   const agent = new Agent({
     initialState: {
-      systemPrompt: buildAgentSystemPrompt(new Date(), options.mode, options.memoryIndex, options.mcpHint, {
+      systemPrompt: buildAgentSystemPrompt(options.mode, options.memoryIndex, options.mcpHint, {
         skillsIndex: options.skillsIndex
       }),
       model,

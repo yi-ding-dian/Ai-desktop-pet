@@ -137,32 +137,42 @@ export function isGrillRequest(raw: string): boolean {
 }
 
 /**
- * 拼上当前本地时间（2026-10-24）：任务模式此前没有注入时间，模型不知道
- * "今天"是哪天，搜新闻会把年份猜成 2025。每次建 Agent 时取当下时间。
+ * 当前本地时间附注（2026-12-28 从 system 前缀移到用户消息末尾）：
+ * 模型需要知道「今天」是哪天，但时间精确到分钟且每次重建 Agent 都会变；
+ * 写在 system 开头会让 DeepSeek 前缀缓存从这一行起整体失效（重启/恢复首次必 miss）。
+ * 改为每轮追加到最新用户消息末尾：历史前缀保持稳定，当前时间仍然是最新的。
  */
-export function buildAgentSystemPrompt(
-  now: Date = new Date(),
-  mode: ExecutionMode = 'standard',
-  memoryIndex: string = '',
-  extraBlock: string = '',
-  options: { platform?: NodeJS.Platform; skillsIndex?: string } = {}
-): string {
-  const platform = options.platform ?? process.platform
+export function buildCurrentTimeNote(now: Date = new Date()): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   const weekdays = '日一二三四五六'
   const offsetMinutes = -now.getTimezoneOffset()
   const sign = offsetMinutes >= 0 ? '+' : '-'
   const absolute = Math.abs(offsetMinutes)
   const zone = `UTC${sign}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}`
-  const timeBlock =
+  return (
     `当前本地时间：${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
     `${pad(now.getHours())}:${pad(now.getMinutes())}（周${weekdays[now.getDay()]}，${zone}）。\n` +
     '用户说「今天/最近/最新」时以此为准；联网搜索时把年份和日期写进关键词' +
     `（例如「${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 新闻」），不要凭印象猜年份。`
+  )
+}
+
+/** 把时间附注拼到用户消息末尾（不改 system 前缀；2026-12-28） */
+export function appendCurrentTimeNote(text: string, now: Date = new Date()): string {
+  return `${text}\n\n（系统附注｜${buildCurrentTimeNote(now)}）`
+}
+
+export function buildAgentSystemPrompt(
+  mode: ExecutionMode = 'standard',
+  memoryIndex: string = '',
+  extraBlock: string = '',
+  options: { platform?: NodeJS.Platform; skillsIndex?: string } = {}
+): string {
+  const platform = options.platform ?? process.platform
   const memoryBlock = memoryIndex.trim() ? `\n\n${memoryIndex.trim()}` : ''
   const skillsBlock = options.skillsIndex?.trim()
     ? `\n\n# 可用技能（skills）\n需要某类做事方法时，先看下面的技能再调用 load_skill 加载完整说明（同一任务加载一次即可）：\n${options.skillsIndex.trim()}`
     : ''
   const extra = extraBlock.trim() ? `\n\n${extraBlock.trim()}` : ''
-  return `${AGENT_SYSTEM_PROMPT}\n\n${buildEnvInstruction(platform)}\n\n${buildModeInstruction(mode, platform)}\n\n${timeBlock}${skillsBlock}${memoryBlock}${extra}`
+  return `${AGENT_SYSTEM_PROMPT}\n\n${buildEnvInstruction(platform)}\n\n${buildModeInstruction(mode, platform)}${skillsBlock}${memoryBlock}${extra}`
 }

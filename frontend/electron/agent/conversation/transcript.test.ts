@@ -1,6 +1,6 @@
 /** 任务对话记录落盘 / 裁剪离线自测：npm run test:agent-transcript */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
@@ -92,7 +92,61 @@ function main(): void {
       assert.equal(loaded[1].role, 'assistant')
     })
 
-    check('清理：思考内容丢弃、图片换占位、工具结果截断', () => {
+    check('原样保存：思考/图片/长工具结果/长参数读回完全一致（大字段落资源文件）', () => {
+      const longArg = 'x'.repeat(5_000)
+      const longResult = 'y'.repeat(20_000)
+      const imageData = 'B'.repeat(3_000)
+      const messages = [
+        system('提示'),
+        user('看图'),
+        assistant([
+          { type: 'thinking', thinking: '内部推理'.repeat(1000) },
+          { type: 'text', text: '我看看' },
+          {
+            type: 'toolCall',
+            id: 'c1',
+            name: 'write_file',
+            arguments: { path: 'a.txt', content: longArg }
+          }
+        ]),
+        toolResult('c1', [
+          { type: 'text', text: longResult },
+          { type: 'image', data: imageData, mimeType: 'image/png' }
+        ])
+      ]
+      saveTranscript('t-roundtrip', [system('提示'), user('看图'), ...messages.slice(2)], '概要', dir)
+      // 落盘 JSON 本身不包含超长内容（已落资源文件）
+      const rawFile = readFileSync(join(dir, 't-roundtrip.json'), 'utf8')
+      assert.ok(!rawFile.includes(longArg))
+      assert.ok(!rawFile.includes(longResult))
+      assert.ok(!rawFile.includes(imageData))
+      assert.equal(existsSync(join(dir, 't-roundtrip.assets')), true)
+
+      const loaded = loadTranscript('t-roundtrip', dir)
+      assert.ok(loaded)
+      assert.equal(loaded.length, 3)
+      const assistantMessage = loaded[1] as unknown as {
+        content: Array<Record<string, unknown>>
+      }
+      const thinking = assistantMessage.content.find((block) => block.type === 'thinking') as {
+        thinking: string
+      }
+      assert.equal(thinking.thinking, '内部推理'.repeat(1000))
+      const call = assistantMessage.content.find((block) => block.type === 'toolCall') as {
+        arguments: { content: string; path: string }
+      }
+      assert.equal(call.arguments.content, longArg)
+      assert.equal(call.arguments.path, 'a.txt')
+      const result = loaded[2] as unknown as {
+        content: Array<Record<string, unknown>>
+      }
+      assert.equal(result.content[0].text, longResult)
+      assert.equal(result.content[1].type, 'image')
+      assert.equal(result.content[1].data, imageData)
+      assert.equal(result.content[1].mimeType, 'image/png')
+    })
+
+    check('清理：只去掉基座 system 与界面专用字段，不改内容', () => {
       const cleaned = sanitizeMessages([
         system('提示'),
         user('看图'),
@@ -106,29 +160,31 @@ function main(): void {
             arguments: { path: 'a.txt', content: 'x'.repeat(5000) }
           }
         ]),
-        toolResult('c1', [
-          { type: 'text', text: 'y'.repeat(20_000) },
-          { type: 'image', data: 'base64', mimeType: 'image/png' }
-        ])
+        {
+          ...toolResult('c1', [{ type: 'text', text: 'y'.repeat(20_000) }]),
+          details: { secret: 1 },
+          nestedCalls: [{ id: 'n1' }]
+        } as unknown as AgentMessage
       ])
+      assert.equal(cleaned.some((message) => message.role === 'system'), false)
       const assistantMessage = cleaned.find((message) => message.role === 'assistant') as unknown as {
         content: Array<Record<string, unknown>>
       }
-      assert.equal(assistantMessage.content.some((block) => block.type === 'thinking'), false)
+      assert.equal(assistantMessage.content.some((block) => block.type === 'thinking'), true)
       const call = assistantMessage.content.find((block) => block.type === 'toolCall') as {
         arguments: { content: string }
       }
-      assert.ok(call.arguments.content.length < 5000)
-      assert.ok(call.arguments.content.endsWith('…[已截断]'))
-
+      assert.equal(call.arguments.content.length, 5000)
       const result = cleaned.find((message) => message.role === 'toolResult') as unknown as {
         content: Array<Record<string, unknown>>
+        details?: unknown
+        nestedCalls?: unknown
       }
-      const text = result.content[0].text as string
-      assert.ok(text.length < 7_000)
-      assert.ok(text.includes('中间省略'))
-      assert.equal(result.content[1].type, 'text')
-      assert.ok(String(result.content[1].text).includes('图片结果已省略'))
+      assert.equal(result.content[0].text, 'y'.repeat(20_000))
+      assert.equal(result.details, undefined)
+      assert.equal(result.nestedCalls, undefined)
+      // 资源引用不应出现在运行中的消息上
+      assert.equal((assistantMessage.content[2] as Record<string, unknown>).argumentsRef, undefined)
     })
 
     check('半轮工具调用：没有结果的尾部整段丢弃', () => {
@@ -148,7 +204,7 @@ function main(): void {
 
     check('裁剪：从 user 处对齐，并插入带标记的概要', () => {
       const messages: AgentMessage[] = []
-      for (let i = 0; i < 40; i += 1) {
+      for (let i = 0; i < 120; i += 1) {
         messages.push(user(`第 ${i} 轮`), assistant([{ type: 'text', text: 'x'.repeat(5_000) }]))
       }
       const { kept, dropped } = trimMessages(messages, 4_000, 400)
@@ -166,7 +222,7 @@ function main(): void {
 
     check('再次保存：旧概要不会滚雪球', () => {
       const long: AgentMessage[] = [user('起点')]
-      for (let i = 0; i < 40; i += 1) {
+      for (let i = 0; i < 120; i += 1) {
         long.push(user(`轮 ${i}`), assistant([{ type: 'text', text: 'z'.repeat(5_000) }]))
       }
       saveTranscript('t3', long, '旧概要', dir)
@@ -179,7 +235,7 @@ function main(): void {
 
       // 在带旧概要的历史上继续追加，再次触发裁剪
       const messages = [system('新提示'), ...first]
-      for (let i = 0; i < 10; i += 1) {
+      for (let i = 0; i < 30; i += 1) {
         messages.push(user(`追加 ${i}`), assistant([{ type: 'text', text: 'y'.repeat(5_000) }]))
       }
       saveTranscript('t3', messages, '新概要', dir)
@@ -194,16 +250,40 @@ function main(): void {
       )
     })
 
+    check('旧版 v1 文件仍可读取（向后兼容）', () => {
+      writeFileSync(
+        join(dir, 'legacy.json'),
+        JSON.stringify({
+          version: 1,
+          messages: [
+            { role: 'system', content: '旧系统提示', timestamp: 1 },
+            { role: 'user', content: [{ type: 'text', text: '旧消息' }], timestamp: 2 }
+          ]
+        }),
+        'utf8'
+      )
+      const loaded = loadTranscript('legacy', dir)
+      assert.ok(loaded)
+      assert.equal(loaded.length, 1)
+      assert.equal(loaded[0].role, 'user')
+      assert.equal((loaded[0] as unknown as { content: Array<{ text: string }> }).content[0].text, '旧消息')
+    })
+
     check('损坏文件：返回 null，不当成空上下文', () => {
       writeFileSync(join(dir, 'broken.json'), '{not json', 'utf8')
       assert.equal(loadTranscript('broken', dir), null)
     })
 
-    check('修剪旧任务：没有对应会话的 transcript 被删除', () => {
+    check('删除/修剪旧任务：transcript 与资源目录一并清理', () => {
+      assert.equal(existsSync(join(dir, 't-roundtrip.assets')), true)
       assert.equal(hasTranscript('t1', dir), true)
-      pruneTranscripts(['t2'], dir)
+      pruneTranscripts(['t2', 't-roundtrip'], dir)
       assert.equal(hasTranscript('t1', dir), false)
       assert.equal(hasTranscript('t2', dir), true)
+      assert.equal(hasTranscript('t-roundtrip', dir), true)
+      deleteTranscript('t-roundtrip', dir)
+      assert.equal(hasTranscript('t-roundtrip', dir), false)
+      assert.equal(existsSync(join(dir, 't-roundtrip.assets')), false)
       deleteTranscript('t2', dir)
       assert.equal(hasTranscript('t2', dir), false)
     })

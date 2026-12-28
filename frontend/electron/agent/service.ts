@@ -57,7 +57,11 @@ import { AgentEventTranslator } from './core/events'
 import { fetchLlmKey } from './model/llm-key'
 import { callInternal, callInternalGet } from './model/internal-api'
 import { deletePastedImages } from '../file-picker'
-import { buildAgentSystemPrompt, buildModeInstruction } from './core/prompt'
+import {
+  appendCurrentTimeNote,
+  buildAgentSystemPrompt,
+  buildModeInstruction
+} from './core/prompt'
 import { buildSkillsIndexBlock, listAvailableSkills } from './memory/skills'
 import { isExplicitStartIntent } from './core/start-intent'
 import {
@@ -466,6 +470,7 @@ export class AgentService {
       trimmed
     )
     if (autoSkills) prompt.text += `\n\n${autoSkills}`
+    prompt.text = appendCurrentTimeNote(prompt.text)
 
     session.round += 1
     this.recordTrace(sessionId, {
@@ -550,9 +555,11 @@ export class AgentService {
     })
     return this.enqueueContinue(
       session,
-      source === 'start-intent'
-        ? '用户已明确说「开始」并自动切换到自动模式。请按上面的计划开始执行：先用 todo 更新进度，再逐步完成；完成后给出改了什么/怎么验证/剩余风险。'
-        : '用户已批准上面的计划。请按计划开始执行：先用 todo 更新进度，再逐步完成；完成后给出改了什么/怎么验证/剩余风险。'
+      appendCurrentTimeNote(
+        source === 'start-intent'
+          ? '用户已明确说「开始」并自动切换到自动模式。请按上面的计划开始执行：先用 todo 更新进度，再逐步完成；完成后给出改了什么/怎么验证/剩余风险。'
+          : '用户已批准上面的计划。请按计划开始执行：先用 todo 更新进度，再逐步完成；完成后给出改了什么/怎么验证/剩余风险。'
+      )
     )
   }
 
@@ -1036,7 +1043,6 @@ export class AgentService {
         )
       )
       const traceSystemPrompt = buildAgentSystemPrompt(
-        new Date(),
         session.state.mode,
         buildMemoryIndexBlock(app.getPath('userData'), workspace),
         hasMcpTools ? MCP_SYSTEM_HINT : undefined,
@@ -1070,6 +1076,7 @@ export class AgentService {
         session.state.task
       )
       if (autoSkills) prompt.text += `\n\n${autoSkills}`
+      prompt.text = appendCurrentTimeNote(prompt.text)
       await this.executeTurn(session, prompt.text, prompt.images)
     } catch (err) {
       // 走到这里只可能是准备阶段失败（取 Key / 建 Agent）
