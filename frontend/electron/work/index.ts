@@ -32,7 +32,7 @@ import {
 } from '../ipc/channels'
 import { resolveAppIconImage } from '../app-icon'
 import type { Rect } from '../window'
-import { attachFrameless, applyFramelessBounds, framelessBounds } from '../window/frameless'
+import { attachFrameless, applyFramelessBounds, framelessBounds } from '../window/frameless/frameless'
 import { getTeachingMode } from '../teaching'
 import { linuxOnlyWindowOptions } from '../platform'
 import { runWorkFoldFx } from '../ball-animation'

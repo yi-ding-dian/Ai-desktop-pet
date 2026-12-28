@@ -1,6 +1,6 @@
 /** 消息右键菜单：复制全文 / 复制选中 / 删除。 */
 import type { ReactElement } from 'react'
-import type { WorkMessage } from '../store'
+import type { WorkMessage } from '../state/store'
 
 export interface ContextMenuState {
   x: number

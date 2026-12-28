@@ -5,7 +5,7 @@
  * user 消息派生（本文件）。只收用户消息，助手回复不进历史；顺序按消息顺序，
  * 最旧在前、最新在后。
  */
-import type { WorkMessage } from '../store'
+import type { WorkMessage } from '../state/store'
 
 export interface ComposerHistoryItem {
   /** 定位锚点：用户消息 id（对话模式）或 round 步骤 id（任务模式） */

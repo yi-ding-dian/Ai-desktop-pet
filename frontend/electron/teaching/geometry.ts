@@ -18,7 +18,7 @@ import {
   resizeFramelessRect,
   type FramelessResizeTarget,
   type FramelessSizeLimits
-} from '../window/frameless-geometry'
+} from '../window/frameless/frameless-geometry'
 
 /** 展开态：宽 = 工作区宽 × 本比例（再受 BOARD_MAX_WIDTH 夹取；拖宽记忆值优先，仍受夹取） */
 export const BOARD_WIDTH_RATIO = 0.55

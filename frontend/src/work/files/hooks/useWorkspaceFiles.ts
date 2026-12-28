@@ -1,0 +1,184 @@
+/**
+ * 文件标签的数据源（2026-12-27）：
+ *  - 订阅主进程 agent 当前任务状态（选中任务 → 用它的 workspace 与步骤改动）；
+ *  - 没有选中任务（状态 idle）时退回默认工作区，只做普通文件浏览；
+ *  - 按当前目录调主进程 agent:list-dir（只读、限制在工作区内），支持刷新与失效重试。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type {
+  AgentState,
+  WorkspaceDirEntry,
+  WorkspaceDirListing
+} from '../../../../electron/ipc/channels'
+import { agentBridge } from '../../task/agent-bridge'
+import { errorText } from '../../task/error-text'
+import { collectFileChanges, type FileChangeMap } from '../lib/file-changes'
+
+export interface WorkspaceFilesState {
+  /** 当前选中的任务 id（没有任务时为空串） */
+  activeTaskId: string
+  /** 当前是否有选中的任务（false = 默认工作区普通浏览，不显示改动角标） */
+  taskActive: boolean
+  /** 当前任务文字 / 状态（文件页上下文条显示用；无任务时为空串 / 'idle'；2026-12-27） */
+  taskTitle: string
+  taskStatus: AgentState['status']
+  workspace: string
+  /** 工作区地址解析中 / 解析失败原因 */
+  workspaceLoading: boolean
+  workspaceError: string | null
+  /** 当前浏览目录（相对工作区；根目录为 ''） */
+  rel: string
+  setRel: (rel: string) => void
+  entries: WorkspaceDirEntry[]
+  listingLoading: boolean
+  listingError: string | null
+  truncated: boolean
+  refresh: () => void
+  /** 本任务改动汇总（path → 状态/行数/步骤） */
+  changes: FileChangeMap
+}
+
+/** 订阅主进程当前任务状态（文件标签独立于任务面板挂载，自己订阅一份） */
+function useActiveTaskState(): AgentState | null {
+  const [state, setState] = useState<AgentState | null>(null)
+  useEffect(() => {
+    const api = agentBridge()
+    if (!api?.getState) return
+    let alive = true
+    void api
+      .getState()
+      .then((snapshot) => {
+        if (alive) setState(snapshot)
+      })
+      .catch(() => {
+        /* 拿不到状态：按无任务处理 */
+      })
+    const off = api.onState((snapshot) => setState(snapshot))
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+  return state
+}
+
+export function useWorkspaceFiles(): WorkspaceFilesState {
+  const taskState = useActiveTaskState()
+  const taskActive = Boolean(taskState && taskState.status !== 'idle' && taskState.workspace)
+
+  // 默认工作区：没有选中任务时使用
+  const [defaultWorkspace, setDefaultWorkspace] = useState('')
+  const [defaultLoading, setDefaultLoading] = useState(true)
+  const [defaultError, setDefaultError] = useState<string | null>(null)
+  useEffect(() => {
+    const api = agentBridge()
+    if (!api?.getDefaultWorkspace) {
+      setDefaultLoading(false)
+      setDefaultError('文件浏览不可用：请重启应用')
+      return
+    }
+    let alive = true
+    void api
+      .getDefaultWorkspace()
+      .then((path) => {
+        if (!alive) return
+        setDefaultWorkspace(path)
+        setDefaultError(null)
+      })
+      .catch((err) => {
+        if (!alive) return
+        setDefaultError(errorText(err))
+      })
+      .finally(() => {
+        if (alive) setDefaultLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const workspace = taskActive && taskState ? taskState.workspace : defaultWorkspace
+  const workspaceLoading = !taskActive && defaultLoading
+  const workspaceError = !taskActive && !defaultLoading ? defaultError : null
+
+  const [rel, setRelState] = useState('')
+  const [listing, setListing] = useState<WorkspaceDirListing | null>(null)
+  const [listingLoading, setListingLoading] = useState(false)
+  const [listingError, setListingError] = useState<string | null>(null)
+  const [tick, setTick] = useState(0)
+  const seqRef = useRef(0)
+
+  // 工作区变化：回到根目录
+  useEffect(() => {
+    setRelState('')
+    setListing(null)
+    setListingError(null)
+  }, [workspace])
+
+  useEffect(() => {
+    if (!workspace) {
+      setListing(null)
+      setListingLoading(false)
+      return
+    }
+    const api = agentBridge()
+    if (!api?.listDir) {
+      setListingError('文件浏览不可用：请重启应用')
+      return
+    }
+    const seq = ++seqRef.current
+    setListingLoading(true)
+    setListingError(null)
+    api
+      .listDir(workspace, rel)
+      .then((result) => {
+        if (seq !== seqRef.current) return
+        if (result.ok) {
+          setListing(result.listing)
+          setListingError(null)
+        } else {
+          setListing(null)
+          setListingError(result.error)
+        }
+      })
+      .catch((err) => {
+        if (seq !== seqRef.current) return
+        setListing(null)
+        setListingError(errorText(err))
+      })
+      .finally(() => {
+        if (seq === seqRef.current) setListingLoading(false)
+      })
+  }, [workspace, rel, tick])
+
+  const setRel = useCallback((next: string): void => {
+    setRelState(next)
+  }, [])
+
+  const refresh = useCallback((): void => {
+    setTick((value) => value + 1)
+  }, [])
+
+  const changes = useMemo(
+    () => collectFileChanges(taskActive && taskState ? taskState.steps : []),
+    [taskActive, taskState]
+  )
+
+  return {
+    activeTaskId: taskState?.id ?? '',
+    taskActive,
+    taskTitle: taskActive && taskState ? (taskState.task ?? '') : '',
+    taskStatus: taskActive && taskState ? taskState.status : 'idle',
+    workspace,
+    workspaceLoading,
+    workspaceError,
+    rel,
+    setRel,
+    entries: listing?.entries ?? [],
+    listingLoading,
+    listingError,
+    truncated: Boolean(listing?.truncated),
+    refresh,
+    changes
+  }
+}

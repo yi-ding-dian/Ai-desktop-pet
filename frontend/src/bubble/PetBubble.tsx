@@ -38,7 +38,7 @@ import {
   IconTeaching,
   IconWork,
   type PetIconProps
-} from '../shared/icons'
+} from '../shared/icons/index'
 import { getPetBridge } from '../shared/pet-bridge'
 import type { Rect } from '../../electron/window'
 import type {

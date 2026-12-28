@@ -38,17 +38,17 @@ import {
   useFramelessMove,
   useFramelessResize
 } from '../shared/ui'
-import Composer from './Composer'
+import Composer from './conversation/Composer'
 import BrowserBar from './conversation/BrowserBar'
 import ConversationSidebar from './conversation/ConversationSidebar'
 import MessageContextMenu from './conversation/MessageContextMenu'
 import MessageList from './conversation/MessageList'
 import WindowTabs from './conversation/WindowTabs'
 import { copyTextToClipboard } from './conversation/format'
-import MessageNavigator from './MessageNavigator'
+import MessageNavigator from './conversation/MessageNavigator'
 import TaskPanel from './task/TaskPanel'
-import FileBrowser from './files/FileBrowser'
-import { useAgentTaskSummary } from './task/useAgentTaskSummary'
+import FileBrowser from './files/components/FileBrowser'
+import { useAgentTaskSummary } from './task/hooks/useAgentTaskSummary'
 import { buildChatHistory } from './input/chat-history'
 import type { ComposerHistoryItem } from './input/chat-history'
 import {
@@ -57,9 +57,9 @@ import {
   workReducer,
   type WorkMessage,
   type WorkState
-} from './store'
+} from './state/store'
 
-import { workBridge } from './work-bridge'
+import { workBridge } from './shared/work-bridge'
 import { useWorkScroll } from './conversation/scroll/useWorkScroll'
 import { useWorkMessages } from './conversation/messages/useWorkMessages'
 import { useWorkConversations } from './conversation/sessions/useWorkConversations'

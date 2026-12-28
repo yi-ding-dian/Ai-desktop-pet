@@ -6,11 +6,11 @@
  */
 import { app, globalShortcut, ipcMain, screen, shell, type Tray } from 'electron'
 import { join } from 'node:path'
-import { resolveWindowImpl } from './window/registry'
+import { resolveWindowImpl } from './window/platform/registry'
 import { registerIpcHandlers, pushDebugState, type IpcContext } from './ipc'
 import { IPC, IPC_EVENTS, type PetScaleApplyResult } from './ipc/channels'
 import { createClickThrough, type ClickThrough } from './window/click-through'
-import { resolveCursorSource } from './window/cursor-source'
+import { resolveCursorSource } from './window/platform/cursor-source'
 import { backendManager } from './backend-process'
 import { createTray, destroyTrayMenu } from './tray'
 import {
@@ -60,7 +60,7 @@ import { initAgentSandbox } from './agent/sandbox'
 import { initMcp, mcpManager } from './mcp'
 import { isWindowMoveLocked } from './window/move-lock'
 import { markAppQuitting } from './lifecycle'
-import { initFramelessWindows } from './window/frameless'
+import { initFramelessWindows } from './window/frameless/frameless'
 
 /** 调试快捷键（避开常见组合，选用 F9–F11 + Ctrl+Shift） */
 const SHORTCUTS = {

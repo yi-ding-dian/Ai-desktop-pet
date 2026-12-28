@@ -1,7 +1,7 @@
 /** 消息列表：空态 + 按角色分发到用户/助手消息。 */
 import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react'
 import { EmptyState } from '../../shared/ui'
-import type { WorkMessage } from '../store'
+import type { WorkMessage } from '../state/store'
 import AssistantMessage from './AssistantMessage'
 import UserMessage from './UserMessage'
 

@@ -17,7 +17,7 @@ import {
   IconSettings,
   IconTeaching,
   IconWork
-} from '../shared/icons'
+} from '../shared/icons/index'
 import type { TrayMenuAction } from '../../electron/ipc/channels'
 
 /** TRAY_MENU_INIT 载荷（契约见 electron/ipc/channels.ts） */

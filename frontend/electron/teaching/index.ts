@@ -52,7 +52,7 @@ import {
   applyFramelessBounds,
   attachFrameless,
   framelessBounds
-} from '../window/frameless'
+} from '../window/frameless/frameless'
 
 const isDev = !app.isPackaged
 

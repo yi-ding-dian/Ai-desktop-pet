@@ -10,7 +10,7 @@ import {
   type ReactElement
 } from 'react'
 import { WindowFrame } from '../shared/ui'
-import { workBridge } from './work-bridge'
+import { workBridge } from './shared/work-bridge'
 
 function WorkBadgeIcon(): ReactElement {
   return (

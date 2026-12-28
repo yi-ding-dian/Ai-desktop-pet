@@ -5,7 +5,7 @@
  */
 import type { ReactElement } from 'react'
 import type { AgentState } from '../../../electron/ipc/channels'
-import type { FileChangeCounts } from '../files/file-changes'
+import type { FileChangeCounts } from '../files/lib/file-changes'
 
 const STATUS_TEXT: Record<AgentState['status'], string> = {
   idle: '待命',

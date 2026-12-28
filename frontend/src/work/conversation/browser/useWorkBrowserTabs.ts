@@ -10,7 +10,7 @@ import type {
   WorkBrowserState,
   WorkBrowserTab
 } from '../../../../electron/ipc/channels'
-import { workBridge } from '../../work-bridge'
+import { workBridge } from '../../shared/work-bridge'
 
 const EMPTY_BROWSER_STATE: WorkBrowserState = {
   tabs: [],

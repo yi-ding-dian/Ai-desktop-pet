@@ -33,7 +33,7 @@ import {
   IconTask,
   IconTheme,
   IconVoice
-} from '../shared/icons'
+} from '../shared/icons/index'
 
 type PanelId =
   | 'llm'

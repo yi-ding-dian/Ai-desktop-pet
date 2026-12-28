@@ -1,6 +1,6 @@
 /** 时间常显；复制/删除按钮由 CSS 在消息悬浮时显现。 */
 import type { ReactElement } from 'react'
-import type { WorkMessage } from '../store'
+import type { WorkMessage } from '../state/store'
 import { formatTokens } from '../shared/format-value'
 import { formatMessageTime } from './format'
 

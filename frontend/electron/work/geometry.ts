@@ -1,6 +1,6 @@
 /** 工作窗的默认/折叠尺寸与窗口矩形动画（纯几何 + 不涉及业务状态）。 */
 import { screen, type BrowserWindow } from 'electron'
-import { applyFramelessBounds, framelessBounds } from '../window/frameless'
+import { applyFramelessBounds, framelessBounds } from '../window/frameless/frameless'
 import type { Rect } from '../window'
 
 /** 默认尺寸与最小尺寸（DIP） */

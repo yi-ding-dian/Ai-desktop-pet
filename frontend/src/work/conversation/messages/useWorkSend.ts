@@ -6,10 +6,10 @@
  */
 import { useCallback } from 'react'
 import type { AttachedFile } from '../../input/inline-ref'
-import type { WorkAction } from '../../store'
+import type { WorkAction } from '../../state/store'
 import { reasonText } from '../format'
-import { makeRequestId } from '../../request-id'
-import { workBridge } from '../../work-bridge'
+import { makeRequestId } from '../../state/request-id'
+import { workBridge } from '../../shared/work-bridge'
 
 export interface WorkSendOptions {
   /** 联网搜索开关 */

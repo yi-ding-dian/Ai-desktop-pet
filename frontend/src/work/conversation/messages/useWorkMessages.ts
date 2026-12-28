@@ -6,8 +6,8 @@
 import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { ContextMenuState } from '../MessageContextMenu'
 import { copyTextToClipboard } from '../format'
-import type { WorkMessage } from '../../store'
-import { workBridge } from '../../work-bridge'
+import type { WorkMessage } from '../../state/store'
+import { workBridge } from '../../shared/work-bridge'
 
 /** 复制成功的对勾持续多久 */
 const COPIED_HIGHLIGHT_MS = 1500

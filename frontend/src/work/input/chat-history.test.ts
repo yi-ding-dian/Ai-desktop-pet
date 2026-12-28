@@ -1,6 +1,6 @@
 /** 对话模式「已发送消息」派生纯函数离线自测（npm run test:work-history）。 */
 import assert from 'node:assert/strict'
-import type { WorkMessage } from '../store'
+import type { WorkMessage } from '../state/store'
 import { buildChatHistory } from './chat-history'
 
 function message(overrides: Partial<WorkMessage> & Pick<WorkMessage, 'id' | 'role'>): WorkMessage {

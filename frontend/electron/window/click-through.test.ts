@@ -10,7 +10,7 @@
  *       出窗保持 + null 边沿；隐藏/最小化守卫与恢复；拖拽恒实体路径；脉冲机制；销毁守卫；坐标边界。
  */
 import { createClickThrough, CLICK_THROUGH_TIMING, type ClickThroughScheduler, type ClickThroughWindow } from './click-through'
-import type { ClickThroughCursorSource } from './cursor-source'
+import type { ClickThroughCursorSource } from './platform/cursor-source'
 
 // ---------------------------------------------------------------- 假时钟调度器
 

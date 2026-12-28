@@ -46,7 +46,7 @@
 import { IPC_EVENTS } from '../ipc/channels'
 import { isWindows } from '../platform'
 import type { Point, Rect } from './index'
-import type { ClickThroughCursorSource } from './cursor-source'
+import type { ClickThroughCursorSource } from './platform/cursor-source'
 
 /** 状态机所需的最小窗口接口（BrowserWindow 结构兼容；离线测试注入假窗口） */
 export interface ClickThroughWindow {

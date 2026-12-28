@@ -20,19 +20,19 @@ import {
 } from 'react'
 import { copyCodeFromClick, renderMarkdownSafe } from '../../../board/markdown'
 import type { OpenWithApp } from '../../../../electron/ipc/channels'
-import { IconFolder, IconRename } from '../../../shared/icons'
+import { IconFolder, IconRename } from '../../../shared/icons/index'
 import { getPetBridge } from '../../../shared/pet-bridge'
 import { showConfirm } from '../../../shared/ui'
 import { agentBridge } from '../../task/agent-bridge'
 import { errorText } from '../../task/error-text'
-import { MiniIcon } from '../FileIcons'
-import { FileBadge } from '../FileViews'
+import { MiniIcon } from '../components/FileIcons'
+import { FileBadge } from '../components/FileViews'
 import {
   baseName,
   formatFileSize,
   formatMtime,
   type FileChangeEntry
-} from '../file-changes'
+} from '../lib/file-changes'
 import { highlightLineCached, inferLanguage } from './highlight'
 import './preview.css'
 

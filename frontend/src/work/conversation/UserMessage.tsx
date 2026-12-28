@@ -1,6 +1,6 @@
 /** 用户消息：气泡 + 时间/操作。 */
 import type { ReactElement } from 'react'
-import type { WorkMessage } from '../store'
+import type { WorkMessage } from '../state/store'
 import MessageMeta from './MessageMeta'
 import type { MessageActionProps } from './types'
 

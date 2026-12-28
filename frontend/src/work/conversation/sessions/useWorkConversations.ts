@@ -7,9 +7,9 @@
  */
 import { useCallback } from 'react'
 import type { WorkConversationSummary } from '../../../../electron/ipc/channels'
-import type { WorkAction, WorkState } from '../../store'
-import { workBridge } from '../../work-bridge'
-import { makeRequestId } from '../../request-id'
+import type { WorkAction, WorkState } from '../../state/store'
+import { workBridge } from '../../shared/work-bridge'
+import { makeRequestId } from '../../state/request-id'
 import { showConfirm } from '../../../shared/ui'
 
 /** 后台快照最多保留几个（长时间使用避免无限增长） */

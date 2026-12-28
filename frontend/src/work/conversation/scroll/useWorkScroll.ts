@@ -10,9 +10,9 @@ import {
   useRef,
   useState
 } from 'react'
-import type { NavigatorAnchor } from '../../navigator'
+import type { NavigatorAnchor } from '../navigator'
 import type { ComposerHistoryItem } from '../../input/chat-history'
-import type { WorkMessage } from '../../store'
+import type { WorkMessage } from '../../state/store'
 
 /** 距底部多近算「跟随中」 */
 const NEAR_BOTTOM_GAP = 80
