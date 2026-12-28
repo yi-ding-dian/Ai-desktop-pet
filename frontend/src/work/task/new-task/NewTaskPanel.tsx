@@ -55,6 +55,14 @@ export interface NewTaskPanelProps {
   onWorkspaceChange: (value: string) => void
   onWorkspaceBlur: () => void
   onStart: () => void
+  /** 拖文件/文件夹到工作区那一行（2026-12-28）：作为工作区识别落点（不添加为附件） */
+  workspaceDropActive?: boolean
+  workspaceDropHandlers?: {
+    onDragEnter?: (event: ReactDragEvent<HTMLDivElement>) => void
+    onDragOver?: (event: ReactDragEvent<HTMLDivElement>) => void
+    onDragLeave?: (event: ReactDragEvent<HTMLDivElement>) => void
+    onDrop?: (event: ReactDragEvent<HTMLDivElement>) => void
+  }
 }
 
 export default function NewTaskPanel({
@@ -79,7 +87,9 @@ export default function NewTaskPanel({
   workspaceError,
   onWorkspaceChange,
   onWorkspaceBlur,
-  onStart
+  onStart,
+  workspaceDropActive = false,
+  workspaceDropHandlers
 }: NewTaskPanelProps): ReactElement {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
@@ -133,7 +143,10 @@ export default function NewTaskPanel({
             if (onPaste(text)) event.preventDefault()
           }}
         />
-        <div className="task-hero-foot">
+        <div
+          className={`task-hero-foot${workspaceDropActive ? ' task-hero-foot-drop-active' : ''}`}
+          {...workspaceDropHandlers}
+        >
           <div className="task-hero-tools">
             <button
               type="button"

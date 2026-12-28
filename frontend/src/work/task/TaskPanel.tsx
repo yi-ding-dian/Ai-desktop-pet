@@ -14,6 +14,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement
 } from 'react'
@@ -22,9 +23,14 @@ import type {
   AgentStep,
   AgentTaskDraftPayload,
   AgentTraceRecord,
-  ExecutionMode
+  ExecutionMode,
+  PickedFile
 } from '../../../electron/ipc/channels'
-import { MAX_ATTACHMENTS, unsupportedReason } from '../../modules/chat/file-support'
+import {
+  MAX_ATTACHMENTS,
+  filesBridge,
+  unsupportedReason
+} from '../../modules/chat/file-support'
 import LinkPreviewCard from '../conversation/LinkPreviewCard'
 import { useLinkHover } from '../conversation/useLinkHover'
 import AgentFlow from './agent-flow/AgentFlow'
@@ -34,6 +40,8 @@ import HoverCard from './agent-flow/HoverCard'
 import { buildTaskHistory } from './input/input-history'
 import NewTaskPanel from './new-task/NewTaskPanel'
 import TaskSidebar from './list/TaskSidebar'
+import { baseNameOfPath, normalizeWorkspacePath } from '../shared/workspace-path'
+import { dragHasTaskDrop, resolveTaskDrop } from './task-drop'
 import TaskModeSelector from './new-task/TaskModeSelector'
 import { agentBridge } from './agent-bridge'
 import { errorText } from './error-text'
@@ -94,6 +102,8 @@ export interface TaskPanelProps {
   onOpenFile?: (path: string, workspace: string) => void
   /** 任务/文件联动：从文件页「在任务中查看」跳过来，定位到指定步骤（2026-12-27） */
   focusStep?: { stepId: string; tick: number } | null
+  /** 拖文件到任务侧栏（2026-12-28）：请求按该目录选已有任务或新建草稿并填入工作区 */
+  workspaceRequest?: { path: string; files?: string[]; tick: number } | null
 }
 
 /** 去掉 IPC 包装后的可读错误（invoke reject 会带 "Error invoking remote method ..." 前缀） */
@@ -108,7 +118,8 @@ export default function TaskPanel({
   newTaskTick = 0,
   onShowFiles,
   onOpenFile,
-  focusStep = null
+  focusStep = null,
+  workspaceRequest = null
 }: TaskPanelProps = {}): ReactElement {
   const [state, setState] = useState<AgentState | null>(null)
   /** 顶部：模型/余额/思考强度（2026-10-26 抽到 useTaskStatus） */
@@ -138,6 +149,12 @@ export default function TaskPanel({
     setWorkspaceAsDefault
   } = useTaskWorkspace({ onError: setError })
   const [compose, setCompose] = useState(true)
+  /** 虚拟任务草稿（2026-12-28）：拖入文件/点「新任务」生成；不落库，开始成功后转正式任务并清除 */
+  const [draftActive, setDraftActive] = useState(false)
+  const [draftTitle, setDraftTitle] = useState('新任务')
+  /** 任务页拖放识别高亮（工作区行 / 任务页空白区） */
+  const [taskDropActive, setTaskDropActive] = useState(false)
+  const taskDropDepthRef = useRef(0)
   const [reply, setReply] = useState('')
   const [now, setNow] = useState(() => Date.now())
   /** 本轮附件：选择/拖入/粘贴/预览（2026-10-26 抽到 useTaskAttachments） */
@@ -157,6 +174,31 @@ export default function TaskPanel({
     handleDropFiles,
     handlePasteFiles
   } = useTaskAttachments()
+
+  /** 拖入的普通文件路径 → 草稿附件（2026-12-28）：校验存在后加入附件栏 */
+  const addFilesFromPaths = useCallback(
+    async (paths: string[]): Promise<void> => {
+      const bridge = filesBridge()
+      if (!bridge?.stat || paths.length === 0) return
+      try {
+        const checked = await Promise.all(
+          paths.slice(0, MAX_ATTACHMENTS).map((path) => bridge.stat?.(path))
+        )
+        const picked = checked.filter(
+          (item): item is PickedFile => item !== null && item !== undefined
+        )
+        if (picked.length > 0) addFiles(picked)
+      } catch {
+        /* 单个路径读取失败不影响草稿 */
+      }
+    },
+    [addFiles]
+  )
+  /** 任务真正启动成功：虚拟任务草稿转正式任务 → 清除草稿标记 */
+  const handleTaskStarted = useCallback((): void => {
+    setDraftActive(false)
+    setDraftTitle('新任务')
+  }, [])
   /** 引用/来源链接卡片：来源来自联网工具（AgentState.sources） */
   const linkHover = useLinkHover(state?.sources, state?.summary)
   /** 消息流交互：滚动/展开/复制/悬浮卡片/历史定位（2026-10-26 抽到 useTaskFlow） */
@@ -406,7 +448,8 @@ export default function TaskPanel({
     onTaskChange: setTask,
     onComposeChange: setCompose,
     onFileNotice: setFileNotice,
-    stickToBottom
+    stickToBottom,
+    onStarted: handleTaskStarted
   })
 
   // 宠物窗带文件的消息：预填草稿 + 用默认工作区自动开始；工作区无效时保留草稿并报错
@@ -457,6 +500,171 @@ export default function TaskPanel({
     if (!focusTaskId) return
     void selectTask(focusTaskId).then(() => onFocusHandled?.())
   }, [focusTaskId, onFocusHandled, selectTask])
+
+  /**
+   * 拖入识别统一入口（2026-12-28）：左栏 / 新任务工作区行 / 任务页空白区 / 文件页左栏共用。
+   * 同工作区已有任务 → 切过去；否则生成虚拟任务草稿：工作区=目录、标题=文件夹名、普通文件作附件。
+   */
+  const applyWorkspaceDrop = useCallback(
+    async (payload: { dir: string; title?: string; files?: string[] }): Promise<void> => {
+      const { dir, files = [] } = payload
+      const api = agentBridge()
+      if (!api) {
+        setError('任务模式不可用：请重启应用')
+        return
+      }
+      try {
+        const list = await api.getTasks()
+        const norm = normalizeWorkspacePath(dir)
+        const match = list
+          .filter((item) => normalizeWorkspacePath(item.workspace) === norm)
+          .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+        if (match) {
+          await selectTask(match.id)
+          return
+        }
+      } catch {
+        /* 列表获取失败：按无同目录任务处理 */
+      }
+      clearWsTimer()
+      setError(null)
+      setWorkspace(dir)
+      void checkWorkspace(dir)
+      setDraftActive(true)
+      setDraftTitle(payload.title || baseNameOfPath(dir) || '新任务')
+      setCompose(true)
+      if (files.length > 0) await addFilesFromPaths(files)
+    },
+    [selectTask, clearWsTimer, setWorkspace, checkWorkspace, addFilesFromPaths]
+  )
+
+  /** 点「新任务」：进入草稿页（草稿不存在时创建虚拟任务条目） */
+  const handleNewTask = useCallback((): void => {
+    if (!draftActive) {
+      setDraftActive(true)
+      setDraftTitle('新任务')
+    }
+    setCompose(true)
+  }, [draftActive])
+
+  /** 删除草稿（丢弃）：清空输入/附件，工作区回到默认，退出草稿页 */
+  const deleteDraft = useCallback((): void => {
+    setDraftActive(false)
+    setDraftTitle('新任务')
+    setTask('')
+    setReply('')
+    clearAttachments()
+    setError(null)
+    setCompose(false)
+    const api = agentBridge()
+    if (api?.getDefaultWorkspace) {
+      void api
+        .getDefaultWorkspace()
+        .then((path) => {
+          clearWsTimer()
+          setWorkspace(path)
+          void checkWorkspace(path)
+        })
+        .catch(() => {
+          /* 默认工作区不可用：保留当前工作区 */
+        })
+    }
+  }, [clearAttachments, clearWsTimer, setWorkspace, checkWorkspace])
+
+  /** 已处理过的拖放请求 tick（防止重复处理） */
+  const handledWorkspaceRequestRef = useRef(0)
+  // 拖文件到文件页左栏等（切到任务标签后由这里处理，2026-12-28）
+  useEffect(() => {
+    if (!workspaceRequest) return
+    if (handledWorkspaceRequestRef.current === workspaceRequest.tick) return
+    handledWorkspaceRequestRef.current = workspaceRequest.tick
+    void applyWorkspaceDrop({
+      dir: workspaceRequest.path,
+      files: workspaceRequest.files ?? []
+    })
+  }, [workspaceRequest, applyWorkspaceDrop])
+
+  // ---- 任务页拖放（2026-12-28）：工作区行 / 任务页空白区 → 识别目录生成虚拟任务 ----
+  const onTaskPageDragEnter = useCallback((event: ReactDragEvent<HTMLElement>): void => {
+    if (!dragHasTaskDrop(event.dataTransfer)) return
+    event.preventDefault()
+    taskDropDepthRef.current += 1
+    setTaskDropActive(true)
+  }, [])
+
+  const onTaskPageDragOver = useCallback((event: ReactDragEvent<HTMLElement>): void => {
+    if (!dragHasTaskDrop(event.dataTransfer)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }, [])
+
+  const onTaskPageDragLeave = useCallback((event: ReactDragEvent<HTMLElement>): void => {
+    if (!dragHasTaskDrop(event.dataTransfer)) return
+    event.preventDefault()
+    taskDropDepthRef.current = Math.max(0, taskDropDepthRef.current - 1)
+    if (taskDropDepthRef.current === 0) setTaskDropActive(false)
+  }, [])
+
+  const onTaskPageDrop = useCallback(
+    (event: ReactDragEvent<HTMLElement>): void => {
+      if (!dragHasTaskDrop(event.dataTransfer)) return
+      event.preventDefault()
+      taskDropDepthRef.current = 0
+      setTaskDropActive(false)
+      const dataTransfer = event.dataTransfer
+      void resolveTaskDrop(dataTransfer).then((result) => {
+        if (!result.dir || result.error) {
+          setError(result.error ?? '无法识别拖入的文件')
+          return
+        }
+        void applyWorkspaceDrop({ dir: result.dir, title: result.title, files: result.files })
+      })
+    },
+    [applyWorkspaceDrop]
+  )
+
+  /** 输入卡片（附件拖放区）内部不参与任务页拖放识别（新任务卡片主体 / 任务输入条） */
+  const isInputCardTarget = (target: EventTarget | null): boolean => {
+    const el = target as HTMLElement | null
+    return Boolean(el?.closest?.('.task-hero-card, .task-composer'))
+  }
+  const mainDragHandlers = {
+    onDragEnter: (event: ReactDragEvent<HTMLDivElement>): void => {
+      if (isInputCardTarget(event.target)) return
+      onTaskPageDragEnter(event)
+    },
+    onDragOver: (event: ReactDragEvent<HTMLDivElement>): void => {
+      if (isInputCardTarget(event.target)) return
+      onTaskPageDragOver(event)
+    },
+    onDragLeave: (event: ReactDragEvent<HTMLDivElement>): void => {
+      if (isInputCardTarget(event.target)) return
+      onTaskPageDragLeave(event)
+    },
+    onDrop: (event: ReactDragEvent<HTMLDivElement>): void => {
+      if (isInputCardTarget(event.target)) return
+      onTaskPageDrop(event)
+    }
+  }
+  /** 工作区那一行（红框）：独立 dropzone，阻止冒泡到卡片附件拖放 */
+  const footDropHandlers = {
+    onDragEnter: (event: ReactDragEvent<HTMLDivElement>): void => {
+      event.stopPropagation()
+      onTaskPageDragEnter(event)
+    },
+    onDragOver: (event: ReactDragEvent<HTMLDivElement>): void => {
+      event.stopPropagation()
+      onTaskPageDragOver(event)
+    },
+    onDragLeave: (event: ReactDragEvent<HTMLDivElement>): void => {
+      event.stopPropagation()
+      onTaskPageDragLeave(event)
+    },
+    onDrop: (event: ReactDragEvent<HTMLDivElement>): void => {
+      event.stopPropagation()
+      onTaskPageDrop(event)
+    }
+  }
 
   const approval = state?.approval
   const remaining = approval ? Math.max(0, Math.ceil((approval.expiresAt - now) / 1000)) : 0
@@ -514,14 +722,22 @@ export default function TaskPanel({
         <TaskSidebar
           activeId={state?.id}
           compose={compose}
-          onNew={() => setCompose(true)}
+          onNew={handleNewTask}
           onSelect={(id) => void selectTask(id)}
           onError={setError}
+          onUseWorkspace={(dir, files) => void applyWorkspaceDrop({ dir, files })}
+          draft={draftActive ? { title: draftTitle || '新任务', active: compose } : null}
+          onSelectDraft={() => setCompose(true)}
+          onRenameDraft={(title) => setDraftTitle(title.trim() || '新任务')}
+          onDeleteDraft={deleteDraft}
         />
       ) : null}
 
       <div
-        className={`task-main${!showHero && (state?.todos?.length ?? 0) > 0 ? ' has-plan' : ''}`}
+        className={`task-main${!showHero && (state?.todos?.length ?? 0) > 0 ? ' has-plan' : ''}${
+          taskDropActive ? ' task-main-drop-active' : ''
+        }`}
+        {...mainDragHandlers}
         onContextMenu={(event) => {
           const selection = window.getSelection()?.toString() ?? ''
           // 消息上右键（2026-12-24）：复制本条全文（Markdown 原文）+ 复制选中
@@ -545,6 +761,9 @@ export default function TaskPanel({
           }
         }}
       >
+        {taskDropActive ? (
+          <div className="task-drop-hint">松开：以拖入的文件夹/文件生成任务</div>
+        ) : null}
         {showHero ? (
           <NewTaskPanel
             task={task}
@@ -569,6 +788,8 @@ export default function TaskPanel({
             onWorkspaceChange={handleWorkspaceChange}
             onWorkspaceBlur={handleWorkspaceBlur}
             onStart={() => void start()}
+            workspaceDropActive={taskDropActive}
+            workspaceDropHandlers={footDropHandlers}
           />
         ) : (
           <>

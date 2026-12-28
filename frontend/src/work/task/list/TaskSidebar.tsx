@@ -10,7 +10,9 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type DragEvent,
   type ReactElement
 } from 'react'
 import type { AgentTaskSummary } from '../../../../electron/ipc/channels'
@@ -20,6 +22,7 @@ import TaskContextMenu from '../TaskContextMenu'
 import { useTaskSidebar } from '../useTaskSidebar'
 import TaskList from './TaskList'
 import { useTaskDeletion } from './useTaskDeletion'
+import { dragHasWorkspacePayload, resolveDropWorkspace } from './workspace-drop'
 
 export interface TaskSidebarProps {
   /** 当前选中的任务 id */
@@ -30,6 +33,13 @@ export interface TaskSidebarProps {
   onSelect: (id: string) => void
   /** 删除/重命名失败等错误（清空传 null） */
   onError?: (message: string | null) => void
+  /** 拖文件/文件夹到侧栏松手：用该目录新建任务或切到同目录已有任务（files = 拖入的普通文件，作附件） */
+  onUseWorkspace?: (dir: string, files: string[]) => void
+  /** 虚拟任务草稿（2026-12-28）：列表顶部条目，可选中/重命名/删除 */
+  draft?: { title: string; active: boolean } | null
+  onSelectDraft?: () => void
+  onRenameDraft?: (title: string) => void
+  onDeleteDraft?: () => void
 }
 
 export default function TaskSidebar({
@@ -37,11 +47,55 @@ export default function TaskSidebar({
   compose = false,
   onNew,
   onSelect,
-  onError
+  onError,
+  onUseWorkspace,
+  draft = null,
+  onSelectDraft,
+  onRenameDraft,
+  onDeleteDraft
 }: TaskSidebarProps): ReactElement {
   const [tasks, setTasks] = useState<AgentTaskSummary[]>([])
-  const [menu, setMenu] = useState<{ taskId: string; x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<
+    | { kind: 'task'; taskId: string; x: number; y: number }
+    | { kind: 'draft'; x: number; y: number }
+    | null
+  >(null)
+  const [draftRenameTick, setDraftRenameTick] = useState(0)
   const sidebar = useTaskSidebar()
+  /** 拖文件到侧栏（2026-12-28）：进入高亮 + 松手解析文件所在目录生成工作区 */
+  const [dropActive, setDropActive] = useState(false)
+  const dragDepthRef = useRef(0)
+  const onDragEnter = useCallback((event: DragEvent<HTMLElement>): void => {
+    if (!dragHasWorkspacePayload(event.dataTransfer)) return
+    event.preventDefault()
+    dragDepthRef.current += 1
+    setDropActive(true)
+  }, [])
+  const onDragOver = useCallback((event: DragEvent<HTMLElement>): void => {
+    if (!dragHasWorkspacePayload(event.dataTransfer)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }, [])
+  const onDragLeave = useCallback((event: DragEvent<HTMLElement>): void => {
+    if (!dragHasWorkspacePayload(event.dataTransfer)) return
+    event.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setDropActive(false)
+  }, [])
+  const onDrop = useCallback(
+    (event: DragEvent<HTMLElement>): void => {
+      if (!dragHasWorkspacePayload(event.dataTransfer)) return
+      event.preventDefault()
+      dragDepthRef.current = 0
+      setDropActive(false)
+      const dataTransfer = event.dataTransfer
+      void resolveDropWorkspace(dataTransfer).then((result) => {
+        if (result.dir) onUseWorkspace?.(result.dir, result.files)
+        else if (result.error) onError?.(result.error)
+      })
+    },
+    [onUseWorkspace, onError]
+  )
 
   useEffect(() => {
     const api = agentBridge()
@@ -93,16 +147,32 @@ export default function TaskSidebar({
         onNew={onNew}
         onExpand={sidebar.expand}
         onSelect={onSelect}
-        onContextMenu={(taskId, x, y) => setMenu({ taskId, x, y })}
+        onContextMenu={(taskId, x, y) => setMenu({ kind: 'task', taskId, x, y })}
         onRename={(id, title) => void renameTask(id, title)}
         onDeleteMany={(ids, anchor) => void deleteTasks(ids, anchor)}
         onResizeStart={sidebar.onResizeStart}
+        draft={draft}
+        onSelectDraft={onSelectDraft}
+        onRenameDraft={onRenameDraft}
+        onContextMenuDraft={(x, y) => setMenu({ kind: 'draft', x, y })}
+        draftRenameTick={draftRenameTick}
+        dropActive={dropActive}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
       />
       {menu ? (
         <TaskContextMenu
-          menu={{ kind: 'task', taskId: menu.taskId, x: menu.x, y: menu.y }}
+          menu={
+            menu.kind === 'task'
+              ? { kind: 'task', taskId: menu.taskId, x: menu.x, y: menu.y }
+              : { kind: 'draft', x: menu.x, y: menu.y }
+          }
           onClose={closeMenu}
           onDeleteTask={(id) => void deleteTask(id)}
+          onRenameDraft={() => setDraftRenameTick((value) => value + 1)}
+          onDeleteDraft={() => onDeleteDraft?.()}
         />
       ) : null}
     </>

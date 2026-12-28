@@ -114,6 +114,13 @@ export default function WorkApp(): ReactElement {
     tick: number
   } | null>(null)
   const fileFocusTickRef = useRef(0)
+  /** 拖文件到任务侧栏（2026-12-28）：请求任务面板按该目录切已有任务或新建草稿 */
+  const [workspaceRequest, setWorkspaceRequest] = useState<{
+    path: string
+    files?: string[]
+    tick: number
+  } | null>(null)
+  const workspaceRequestTickRef = useRef(0)
   /** 当前任务摘要（标签角标 + 上下文条；2026-12-27） */
   const agentSummary = useAgentTaskSummary()
   /** 通知点击要聚焦的任务（传给 TaskPanel 选中后清空） */
@@ -427,6 +434,20 @@ export default function WorkApp(): ReactElement {
     [browserActivate]
   )
 
+  /** 拖文件到任务侧栏（2026-12-28）：切到任务标签并把该目录交给任务面板处理 */
+  const openWorkspaceAsTask = useCallback(
+    (path: string, files: string[] = []): void => {
+      openTaskTab()
+      workspaceRequestTickRef.current += 1
+      setWorkspaceRequest({
+        path,
+        ...(files.length > 0 ? { files } : {}),
+        tick: workspaceRequestTickRef.current
+      })
+    },
+    [openTaskTab]
+  )
+
   // 订阅镜像 + 就绪握手 + 首次历史回填
   useEffect(() => {
     const api = workBridge()
@@ -653,6 +674,7 @@ export default function WorkApp(): ReactElement {
             onShowFiles={() => openFilesTab()}
             onOpenFile={(path, ws) => openFilesTab({ path, workspace: ws })}
             focusStep={taskStepFocus}
+            workspaceRequest={workspaceRequest}
           />
         </div>
       ) : null}
@@ -674,6 +696,7 @@ export default function WorkApp(): ReactElement {
             }
             onShowTask={() => openTaskTab()}
             onShowTaskAtStep={(stepId) => openTaskTab(stepId)}
+            onUseWorkspace={openWorkspaceAsTask}
           />
         </div>
       ) : null}

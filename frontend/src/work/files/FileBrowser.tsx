@@ -176,7 +176,8 @@ export default function FileBrowser({
   onShowTask,
   onShowTaskAtStep,
   focusFile = null,
-  onFocusFileHandled
+  onFocusFileHandled,
+  onUseWorkspace
 }: {
   /** 左栏点「新任务」：切回任务标签的新任务草稿页 */
   onNewTask?: () => void
@@ -188,6 +189,8 @@ export default function FileBrowser({
   focusFile?: { rel: string; workspace: string; tick: number } | null
   /** 定位已应用：通知上层清掉 focusFile（避免后续手动进入文件页还带着旧定位请求；2026-12-27） */
   onFocusFileHandled?: (tick: number) => void
+  /** 拖文件到左栏：用该目录切任务/新建任务草稿（files = 拖入的普通文件，作为草稿附件） */
+  onUseWorkspace?: (dir: string, files: string[]) => void
 } = {}): ReactElement {
   const {
     activeTaskId,
@@ -1172,6 +1175,7 @@ export default function FileBrowser({
       onError={(message) => {
         if (message) setNotice(message)
       }}
+      onUseWorkspace={onUseWorkspace}
     />
   )
 

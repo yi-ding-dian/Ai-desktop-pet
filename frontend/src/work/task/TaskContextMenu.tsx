@@ -8,6 +8,7 @@ import { copyText } from '../shared/clipboard'
 
 export type TaskMenu =
   | { kind: 'task'; taskId: string; x: number; y: number }
+  | { kind: 'draft'; x: number; y: number }
   | { kind: 'text'; text: string; x: number; y: number }
   | { kind: 'message'; text: string; selection: string; x: number; y: number }
   | { kind: 'command'; text: string; x: number; y: number }
@@ -16,12 +17,17 @@ export interface TaskContextMenuProps {
   menu: TaskMenu
   onClose: () => void
   onDeleteTask: (id: string) => void
+  /** 虚拟任务草稿右键（2026-12-28）：重命名（进入行内编辑）/ 删除草稿 */
+  onRenameDraft?: () => void
+  onDeleteDraft?: () => void
 }
 
 export default function TaskContextMenu({
   menu,
   onClose,
-  onDeleteTask
+  onDeleteTask,
+  onRenameDraft,
+  onDeleteDraft
 }: TaskContextMenuProps): ReactElement {
   useEffect(() => {
     const close = (): void => onClose()
@@ -50,6 +56,29 @@ export default function TaskContextMenu({
         >
           删除任务
         </button>
+      ) : menu.kind === 'draft' ? (
+        <>
+          <button
+            type="button"
+            className="task-menu-item"
+            onClick={() => {
+              onRenameDraft?.()
+              onClose()
+            }}
+          >
+            重命名草稿
+          </button>
+          <button
+            type="button"
+            className="task-menu-item task-menu-item-danger"
+            onClick={() => {
+              onDeleteDraft?.()
+              onClose()
+            }}
+          >
+            删除草稿
+          </button>
+        </>
       ) : menu.kind === 'message' ? (
         <>
           <button

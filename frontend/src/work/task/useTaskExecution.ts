@@ -33,6 +33,8 @@ export interface TaskExecutionOptions {
   onFileNotice: (message: string | null) => void
   /** 切换任务后恢复「跟随到底」 */
   stickToBottom: () => void
+  /** 任务真正启动成功（2026-12-28：虚拟任务草稿转正式任务后清除草稿） */
+  onStarted?: () => void
 }
 
 export interface TaskExecutionControls {
@@ -62,7 +64,8 @@ export function useTaskExecution({
   onTaskChange,
   onComposeChange,
   onFileNotice,
-  stickToBottom
+  stickToBottom,
+  onStarted
 }: TaskExecutionOptions): TaskExecutionControls {
   /** 真正启动任务（草稿和手动「开始」共用；失败时保留输入与附件） */
   const startWith = useCallback(
@@ -105,8 +108,18 @@ export function useTaskExecution({
       onTaskChange('')
       clearAttachments()
       onComposeChange(false)
+      onStarted?.()
     },
-    [composeMode, clearAttachments, checkWorkspace, clearWsTimer, onError, onTaskChange, onComposeChange]
+    [
+      composeMode,
+      clearAttachments,
+      checkWorkspace,
+      clearWsTimer,
+      onError,
+      onTaskChange,
+      onComposeChange,
+      onStarted
+    ]
   )
 
   const start = useCallback(async (): Promise<void> => {

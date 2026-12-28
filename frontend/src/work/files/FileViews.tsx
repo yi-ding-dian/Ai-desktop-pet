@@ -2,17 +2,19 @@
  * 文件标签的三种视图（2026-12-27）：浏览（网格）/ 列表 / 树。
  * 只消费 FileItem（file-item.ts）——目录浏览与改动过滤共用同一套渲染。
  */
-import { useMemo, useState, type ReactElement } from 'react'
+import { useMemo, useState, type DragEvent, type ReactElement } from 'react'
 import type { WorkspaceDirEntry } from '../../../electron/ipc/channels'
 import { agentBridge } from '../task/agent-bridge'
 import { errorText } from '../task/error-text'
 import { GridIcon, MiniIcon } from './FileIcons'
 import ImageThumb from './ImageThumb'
+import { dirOfPath, WORKSPACE_DIR_MIME, WORKSPACE_ITEMS_MIME } from '../shared/workspace-path'
 import {
   fileChangeLabel,
   fileChangeLetter,
   formatFileSize,
   formatMtime,
+  toAbsPath,
   type ChangeTreeNode,
   type FileChangeEntry,
   type FileChangeMap
@@ -53,6 +55,30 @@ function metaText(item: FileItem, dirSizes?: Map<string, DirSizeState>): string 
   }
   if (item.linkBroken) return '链接失效'
   return formatFileSize(item.size)
+}
+
+/** 拖拽文件项到任务侧栏（2026-12-28）：把「目标工作区目录」写进自定义 MIME（文件取所在目录） */
+function beginWorkspaceDrag(
+  event: DragEvent<HTMLDivElement>,
+  item: FileItem,
+  workspace?: string
+): void {
+  if (!workspace || item.deleted || item.linkBroken) {
+    event.preventDefault()
+    return
+  }
+  const abs = toAbsPath(workspace, item.rel)
+  const dir = item.isDir ? abs : dirOfPath(abs)
+  if (!dir) {
+    event.preventDefault()
+    return
+  }
+  event.dataTransfer.setData(WORKSPACE_DIR_MIME, dir)
+  event.dataTransfer.setData(
+    WORKSPACE_ITEMS_MIME,
+    JSON.stringify([{ abs, isDir: item.isDir }])
+  )
+  event.dataTransfer.effectAllowed = 'copy'
 }
 
 /** 改动行数（+新增 −删除；改动平铺列表替代磁盘大小展示；2026-12-27） */
@@ -96,6 +122,8 @@ export function FileGrid({
               item.deleted ? ' deleted' : ''
             }${item.linkBroken ? ' broken' : ''}`}
             title={item.rel}
+            draggable={Boolean(workspace) && !item.deleted && !item.linkBroken}
+            onDragStart={(event) => beginWorkspaceDrag(event, item, workspace)}
             onContextMenu={(event) => {
               if (!onContextMenu) return
               event.preventDefault()
@@ -184,6 +212,8 @@ export function FileList({
             item.deleted ? ' deleted' : ''
           }${item.isDir ? ' dir' : ''}`}
           title={item.rel}
+          draggable={Boolean(workspace) && !item.deleted && !item.linkBroken}
+          onDragStart={(event) => beginWorkspaceDrag(event, item, workspace)}
           onContextMenu={(event) => {
             if (!onContextMenu) return
             event.preventDefault()
@@ -301,6 +331,8 @@ function DirTreeNode({
         }${item.deleted ? ' deleted' : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         title={item.rel}
+        draggable={!item.deleted && !item.linkBroken}
+        onDragStart={(event) => beginWorkspaceDrag(event, item, workspace)}
         onContextMenu={(event) => {
           if (!handlers.onContextMenu) return
           event.preventDefault()

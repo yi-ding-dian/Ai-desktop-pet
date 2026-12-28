@@ -1,7 +1,9 @@
 /** 任务页左侧列表：按时间分组、可拖动宽度、可吸附折叠。 */
 import {
   useEffect,
+  useRef,
   useState,
+  type DragEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement
 } from 'react'
@@ -26,10 +28,25 @@ export interface TaskListProps {
   /** 管理模式：批量删除（父级负责确认与刷新，逐条复用单条删除接口） */
   onDeleteMany: (ids: string[], anchor?: HTMLElement | null) => void
   onResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void
+  /** 虚拟任务草稿（2026-12-28）：不落库的草稿条目，显示在列表顶部，可重命名/删除（右键） */
+  draft?: { title: string; active: boolean } | null
+  onSelectDraft?: () => void
+  onRenameDraft?: (title: string) => void
+  onContextMenuDraft?: (x: number, y: number) => void
+  /** 右键菜单「重命名草稿」递增后进入行内编辑 */
+  draftRenameTick?: number
+  /** 拖文件到侧栏生成工作区（2026-12-28）：拖入高亮与放置事件由 TaskSidebar 提供 */
+  dropActive?: boolean
+  onDragEnter?: (event: DragEvent<HTMLElement>) => void
+  onDragOver?: (event: DragEvent<HTMLElement>) => void
+  onDragLeave?: (event: DragEvent<HTMLElement>) => void
+  onDrop?: (event: DragEvent<HTMLElement>) => void
 }
 
 /** 折叠后的窄条宽度 */
 const COLLAPSED_WIDTH = 36
+/** 草稿条目在行内重命名里的占位 id（不会与真实任务 id 冲突） */
+const DRAFT_ID = '__draft__'
 
 export default function TaskList({
   groups,
@@ -43,7 +60,17 @@ export default function TaskList({
   onContextMenu,
   onRename,
   onDeleteMany,
-  onResizeStart
+  onResizeStart,
+  draft = null,
+  onSelectDraft,
+  onRenameDraft,
+  onContextMenuDraft,
+  draftRenameTick = 0,
+  dropActive = false,
+  onDragEnter,
+  onDragOver,
+  onDragLeave,
+  onDrop
 }: TaskListProps): ReactElement {
   // 相对时间需要随时间推进刷新（"刚刚" → "n 分钟前" → "HH:MM"）
   const [now, setNow] = useState(() => Date.now())
@@ -58,8 +85,21 @@ export default function TaskList({
   const submitRename = (id: string): void => {
     const title = editingTitle.trim()
     setEditingId(null)
-    if (title) onRename(id, title)
+    if (!title) return
+    if (id === DRAFT_ID) onRenameDraft?.(title)
+    else onRename(id, title)
   }
+
+  // 右键菜单「重命名草稿」→ 进入行内编辑（只在 tick 变化时触发；不依赖 draft，避免提交后再次进入编辑）
+  const draftRef = useRef<{ title: string; active: boolean } | null>(null)
+  draftRef.current = draft
+  useEffect(() => {
+    if (draftRenameTick <= 0) return
+    const current = draftRef.current
+    if (!current) return
+    setEditingId(DRAFT_ID)
+    setEditingTitle(current.title || '新任务')
+  }, [draftRenameTick])
 
   // 管理模式（2026-10-26，与对话左栏同款）：运行中的任务不可选；列表推送刷新后剔除失效项
   const {
@@ -75,8 +115,14 @@ export default function TaskList({
 
   return (
     <aside
-      className={`task-sidebar${collapsed ? ' task-sidebar-collapsed' : ''}`}
+      className={`task-sidebar${collapsed ? ' task-sidebar-collapsed' : ''}${
+        dropActive ? ' task-sidebar-drop-active' : ''
+      }`}
       style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
     >
       {collapsed ? (
         <button
@@ -108,8 +154,77 @@ export default function TaskList({
             </button>
           </div>
           <div className="task-list pui-scroll">
+            {draft ? (
+              <div
+                className={`task-item task-item-draft${
+                  draft.active && !selectMode ? ' task-item-active' : ''
+                }`}
+                role="button"
+                tabIndex={0}
+                title={`${draft.title || '新任务'}\n草稿：尚未开始，开始后转为正式任务`}
+                onClick={() => {
+                  if (!selectMode) onSelectDraft?.()
+                }}
+                onKeyDown={(event) => {
+                  if (editingId === DRAFT_ID) return
+                  if (event.target !== event.currentTarget) return
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    if (!selectMode) onSelectDraft?.()
+                  }
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  if (selectMode) return
+                  event.stopPropagation()
+                  onContextMenuDraft?.(event.clientX, event.clientY)
+                }}
+              >
+                <span className="task-item-dot task-item-dot-draft" />
+                {editingId === DRAFT_ID ? (
+                  <input
+                    className="conv-rename-input"
+                    value={editingTitle}
+                    autoFocus
+                    onClick={(event) => event.stopPropagation()}
+                    onChange={(event) => setEditingTitle(event.target.value)}
+                    onKeyDown={(event) => {
+                      event.stopPropagation()
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        submitRename(DRAFT_ID)
+                      }
+                      if (event.key === 'Escape') {
+                        setEditingTitle('')
+                        setEditingId(null)
+                      }
+                    }}
+                    onBlur={() => submitRename(DRAFT_ID)}
+                  />
+                ) : (
+                  <span className="task-item-text">{draft.title || '新任务'}</span>
+                )}
+                <span className="task-item-badge task-item-badge-draft">草稿</span>
+                {selectMode ? null : (
+                  <span className="conv-item-actions">
+                    <button
+                      type="button"
+                      className="conv-item-action"
+                      title="重命名"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setEditingId(DRAFT_ID)
+                        setEditingTitle(draft.title || '新任务')
+                      }}
+                    >
+                      ✎
+                    </button>
+                  </span>
+                )}
+              </div>
+            ) : null}
             {groups.length === 0 ? (
-              <div className="task-list-empty">还没有任务</div>
+              draft ? null : <div className="task-list-empty">还没有任务</div>
             ) : (
               groups.map((group) => {
                 const groupIds = group.items
@@ -285,6 +400,11 @@ export default function TaskList({
           />
         </>
       )}
+      {dropActive && !collapsed ? (
+        <div className="task-sidebar-drop-hint" aria-hidden="true">
+          松开：以文件所在目录新建任务
+        </div>
+      ) : null}
     </aside>
   )
 }

@@ -920,6 +920,29 @@ body,
   color: var(--ui-fg);
 }
 
+/* 拖文件到任务侧栏生成工作区（2026-12-28）：高亮 + 松手提示 */
+.task-sidebar.task-sidebar-drop-active {
+  outline: 2px dashed var(--ui-accent);
+  outline-offset: -3px;
+  background: var(--ui-accent-soft);
+}
+
+.task-sidebar-drop-hint {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  z-index: 4;
+}
+
 .task-sidebar-resizer {
   position: absolute;
   top: 0;
@@ -991,4 +1014,53 @@ body,
 .task-item-badge-question {
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
+}
+
+/* 虚拟任务草稿条目（2026-12-28）：列表顶部，不落库；title 默认文件夹名 + 草稿徽标 */
+.task-item-draft {
+  border-style: dashed;
+  border-color: var(--ui-border-soft);
+}
+
+.task-item-dot-draft {
+  background: transparent;
+  border: 1.5px dashed var(--ui-fg-faint);
+}
+
+.task-item-badge-draft {
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 40%, transparent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+/* 任务页拖放识别高亮（2026-12-28）：工作区行 / 任务页空白区 */
+.task-main.task-main-drop-active {
+  outline: 2px dashed var(--ui-accent);
+  outline-offset: -3px;
+}
+
+.task-hero-foot.task-hero-foot-drop-active {
+  outline: 2px dashed var(--ui-accent);
+  outline-offset: 2px;
+  border-radius: 10px;
+  background: var(--ui-accent-soft);
+}
+
+.task-drop-hint {
+  position: fixed;
+  left: 50%;
+  top: 68px;
+  transform: translateX(-50%);
+  z-index: 320;
+  max-width: 70vw;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
