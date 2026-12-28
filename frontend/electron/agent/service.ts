@@ -22,7 +22,6 @@ import type { Agent, AgentTool } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
 import {
   buildAgent,
-  completePrompt,
   normalizeThinkingLevel,
   summarizeConversation,
   thinkingLevelsForModel,
@@ -58,30 +57,20 @@ import { AgentEventTranslator } from './core/events'
 import { fetchLlmKey } from './model/llm-key'
 import { callInternal, callInternalGet } from './model/internal-api'
 import { deletePastedImages } from '../file-picker'
-import { buildAgentSystemPrompt, buildModeInstruction, isGrillRequest } from './core/prompt'
-import {
-  buildSkillsIndexBlock,
-  extractSlashSkillNames,
-  listAvailableSkills,
-  loadSkillByName
-} from './memory/skills'
-import { PathReminderTracker, type ReminderRecord } from './core/reminders'
+import { buildAgentSystemPrompt, buildModeInstruction } from './core/prompt'
+import { buildSkillsIndexBlock, listAvailableSkills } from './memory/skills'
 import { isExplicitStartIntent } from './core/start-intent'
 import {
-  applyReflectionMemories,
-  buildReflectionDigest,
-  buildReflectionUserText,
-  checkReflectionTrigger,
   clearReflectionRecords,
-  hasReflectedTask,
   loadReflectionRecords,
-  parseReflectionOutput,
   readReflectionEnabled,
   reflectionTotals,
-  saveReflectionRecord,
-  writeReflectionEnabled,
-  REFLECTION_SYSTEM_PROMPT
+  writeReflectionEnabled
 } from './memory/reflection'
+import { nextActiveTiming } from './runtime/active-timer'
+import { SessionSkills } from './runtime/session-skills'
+import { ReminderBridge } from './runtime/reminders-bridge'
+import { ReflectionRunner } from './runtime/reflection-runner'
 import { mcpManager } from '../mcp/manager'
 import { MCP_SYSTEM_HINT } from '../mcp/tools'
 import { buildBashSpawn, getAgentSandboxState } from './sandbox'
@@ -125,7 +114,6 @@ import type {
   AgentFollowUpPayload,
   AgentLearningState,
   AgentQuestionAnswerPayload,
-  AgentReflectionRecord,
   AgentSetModePayload,
   AgentStartPayload,
   AgentState,
@@ -155,13 +143,40 @@ export class AgentService {
   private modelId = ''
   /** 任务面板是否正在显示（且工作窗可见）——决定完成时是否标未读 */
   private panelActive = false
-  /** 技能按需加载状态（2026-12-28）：每任务已加载技能名（小写）与正文字符总量；不落盘 */
-  private loadedSkills = new Map<string, Set<string>>()
-  private loadedSkillChars = new Map<string, number>()
-  /** 防绕路提醒状态机（2026-12-28）：每任务一份（不落盘） */
-  private reminders = new Map<string, PathReminderTracker>()
-  /** 正在后台复盘的任务 id（防并发重复复盘，2026-12-28） */
-  private reflectionInFlight = new Set<string>()
+  /** 任务级技能按需加载（2026-12-28 抽到 runtime/session-skills） */
+  private readonly sessionSkills = new SessionSkills({
+    userDataDir: () => app.getPath('userData'),
+    onLoaded: (info) => {
+      this.recordTrace(info.sessionId, {
+        type: 'skill_loaded',
+        at: Date.now(),
+        round: Math.max(1, info.round),
+        name: info.name,
+        source: info.source,
+        trigger: info.trigger
+      })
+      this.audit('skill-load', {
+        id: info.sessionId,
+        name: info.name,
+        source: info.source,
+        trigger: info.trigger
+      })
+    }
+  })
+  /** 防绕路提醒桥（2026-12-28 抽到 runtime/reminders-bridge） */
+  private readonly reminderBridge = new ReminderBridge({
+    getSession: (taskId) => this.sessions.get(taskId),
+    appendTrace: (taskId, record) => this.appendTraceRecord(taskId, record),
+    audit: (event, data) => this.audit(event, data)
+  })
+  /** 自动复盘执行器（2026-12-28 抽到 runtime/reflection-runner） */
+  private readonly reflectionRunner = new ReflectionRunner({
+    getUserDataDir: () => app.getPath('userData'),
+    traceRoot: () => this.traceRoot(),
+    appendTrace: (taskId, record) => this.appendTraceRecord(taskId, record),
+    audit: (event, data) => this.audit(event, data),
+    fetchKey: fetchLlmKey
+  })
   /** Agent 事件 → 步骤（思考/回复/工具/待办） */
   private readonly translator = new AgentEventTranslator({
     touch: (session) => this.touch(session),
@@ -310,9 +325,8 @@ export class AgentService {
     this.sessions.delete(id)
     deleteTranscript(id, this.transcriptRoot())
     deleteTrace(this.traceRoot(), id)
-    this.loadedSkills.delete(id)
-    this.loadedSkillChars.delete(id)
-    this.reminders.delete(id)
+    this.sessionSkills.clear(id)
+    this.reminderBridge.clear(id)
     // 粘贴图片是主进程落盘的副本：任务删除后一并清理（仍被其他任务引用的保留）
     const stillReferenced = new Set<string>()
     for (const other of this.sessions.values()) {
@@ -445,7 +459,12 @@ export class AgentService {
       prompt.text +=
         '\n\n（系统提示：用户已明确说「开始」，已自动切换到自动模式；请直接按前面的讨论开始执行，不要再问是否开始。）'
     }
-    const autoSkills = this.collectAutoSkillText(session, trimmed)
+    const autoSkills = this.sessionSkills.collectAutoForSession(
+      session.state.id,
+      session.state.workspace,
+      session.round,
+      trimmed
+    )
     if (autoSkills) prompt.text += `\n\n${autoSkills}`
 
     session.round += 1
@@ -789,7 +808,14 @@ export class AgentService {
       trashPath: (abs) => shell.trashItem(abs),
       memoryBaseDir,
       mode: () => session.state.mode,
-      loadSkill: (name) => this.loadSkillForSession(session, name, 'tool'),
+      loadSkill: (name) =>
+        this.sessionSkills.loadForSession(
+          session.state.id,
+          session.state.workspace,
+          session.round,
+          name,
+          'tool'
+        ),
       bashSandbox: {
         state: () => getAgentSandboxState(),
         build: (command, cwd, mode) => buildBashSpawn(command, cwd, mode)
@@ -1037,7 +1063,12 @@ export class AgentService {
             : undefined
       })
       const prompt = await buildPrompt(session.state.task, attachments, callInternal)
-      const autoSkills = this.collectAutoSkillText(session, session.state.task)
+      const autoSkills = this.sessionSkills.collectAutoForSession(
+        session.state.id,
+        session.state.workspace,
+        session.round,
+        session.state.task
+      )
       if (autoSkills) prompt.text += `\n\n${autoSkills}`
       await this.executeTurn(session, prompt.text, prompt.images)
     } catch (err) {
@@ -1528,150 +1559,14 @@ export class AgentService {
   private maybeReflect(session: Session): void {
     const status = session.state.status
     if (status !== 'done' && status !== 'failed' && status !== 'cancelled') return
-    const taskId = session.state.id
-    if (this.reflectionInFlight.has(taskId)) return
-    const snapshot = {
-      taskId,
+    this.reflectionRunner.start({
+      taskId: session.state.id,
       taskTitle: session.state.title || session.state.task,
       workspace: session.state.workspace,
       status,
       mode: session.state.mode,
       round: Math.max(1, session.round)
-    }
-    void this.runReflection(snapshot)
-  }
-
-  /** 后台自动复盘：轨迹摘要 → 模型提炼记忆候选 → 去重写 memory → 记录结果与独立费用 */
-  private async runReflection(snapshot: {
-    taskId: string
-    taskTitle: string
-    workspace: string
-    status: string
-    mode: string
-    round: number
-  }): Promise<void> {
-    const userData = app.getPath('userData')
-    const { taskId } = snapshot
-    if (!readReflectionEnabled(userData)) {
-      this.audit('reflection-skip', { id: taskId, reason: 'disabled' })
-      return
-    }
-    if (hasReflectedTask(userData, taskId) || this.reflectionInFlight.has(taskId)) return
-    this.reflectionInFlight.add(taskId)
-    try {
-      const records = hasTrace(this.traceRoot(), taskId) ? loadTrace(this.traceRoot(), taskId) : []
-      const check = checkReflectionTrigger(records, snapshot.workspace)
-      if (!check.reflect) {
-        this.audit('reflection-skip', { id: taskId, reason: check.reason ?? 'no-trigger' })
-        return
-      }
-      const digest = buildReflectionDigest(records, {
-        status: snapshot.status,
-        mode: snapshot.mode,
-        taskTitle: snapshot.taskTitle
-      })
-      let memoryIndex = ''
-      try {
-        memoryIndex = buildMemoryIndexBlock(userData, snapshot.workspace)
-      } catch {
-        memoryIndex = ''
-      }
-      const skillsText = listAvailableSkills(snapshot.workspace, userData)
-        .map((item) => `- ${item.name}：${item.description}`)
-        .join('\n')
-      const key = await fetchLlmKey()
-      const usageAt = Date.now()
-      const result = await completePrompt({
-        apiKey: key.key,
-        baseUrl: key.baseUrl,
-        model: key.model,
-        systemPrompt: REFLECTION_SYSTEM_PROMPT,
-        userText: buildReflectionUserText(digest, memoryIndex, skillsText)
-      })
-      const price = priceForModel(key.model)
-      const cost = price
-        ? estimateCost(
-            price,
-            {
-              input: result.usage.input,
-              cacheRead: result.usage.cacheRead,
-              output: result.usage.output
-            },
-            usageAt
-          ).total
-        : undefined
-      const parsed = parseReflectionOutput(result.text)
-      const applied = applyReflectionMemories(userData, snapshot.workspace, taskId, parsed.memories)
-      const record: AgentReflectionRecord = {
-        taskId,
-        taskTitle: snapshot.taskTitle,
-        workspace: snapshot.workspace,
-        at: Date.now(),
-        trigger: check.trigger ?? '',
-        status: 'done',
-        model: key.model,
-        durationMs: result.durationMs,
-        usage: {
-          input: result.usage.input,
-          output: result.usage.output,
-          cacheRead: result.usage.cacheRead,
-          ...(cost !== undefined ? { cost } : {})
-        },
-        summary: parsed.summary,
-        digestChars: digest.length,
-        digest,
-        candidates: applied.candidates,
-        appliedCount: applied.appliedCount,
-        skippedCount: applied.skippedCount
-      }
-      saveReflectionRecord(userData, record)
-      this.appendTraceRecord(taskId, {
-        type: 'reflection',
-        at: record.at,
-        round: snapshot.round,
-        status: 'done',
-        trigger: record.trigger,
-        summary: record.summary,
-        model: key.model,
-        durationMs: result.durationMs,
-        input: result.usage.input,
-        output: result.usage.output,
-        cacheRead: result.usage.cacheRead,
-        ...(cost !== undefined ? { cost } : {}),
-        appliedCount: applied.appliedCount,
-        skippedCount: applied.skippedCount
-      })
-      this.audit('reflection', {
-        id: taskId,
-        status: 'done',
-        applied: applied.appliedCount,
-        skipped: applied.skippedCount,
-        cost,
-        durationMs: result.durationMs
-      })
-    } catch (err) {
-      const message = sanitizeError((err as Error)?.message ?? String(err))
-      const record: AgentReflectionRecord = {
-        taskId,
-        taskTitle: snapshot.taskTitle,
-        workspace: snapshot.workspace,
-        at: Date.now(),
-        trigger: '',
-        status: 'failed',
-        error: message
-      }
-      saveReflectionRecord(userData, record)
-      this.appendTraceRecord(taskId, {
-        type: 'reflection',
-        at: record.at,
-        round: snapshot.round,
-        status: 'failed',
-        error: message
-      })
-      this.audit('reflection-failed', { id: taskId, error: message })
-    } finally {
-      this.reflectionInFlight.delete(taskId)
-    }
+    })
   }
 
   /** transcript 根目录（userData/agent-transcripts） */
@@ -1689,78 +1584,18 @@ export class AgentService {
    * 等待确认/提交、排队、轮次间隔不计入；waiting→running 重新计时。
    */
   private setTaskStatus(session: Session, next: AgentState['status']): void {
-    const counting = next === 'preparing' || next === 'running'
-    const wasCounting = session.activeSince > 0
-    const now = Date.now()
-    if (counting && !wasCounting) {
-      session.activeSince = now
-    } else if (!counting && wasCounting) {
-      session.state.activeMs = (session.state.activeMs ?? 0) + Math.max(0, now - session.activeSince)
-      session.activeSince = 0
-    }
+    const timing = nextActiveTiming(
+      { activeMs: session.state.activeMs ?? 0, activeSince: session.activeSince },
+      next
+    )
+    session.state.activeMs = timing.activeMs
+    session.activeSince = timing.activeSince
     session.state.status = next
-  }
-
-  /** 按需加载技能（load_skill 工具 / 显式 /技能名 / grill 规则共用；同一任务去重并限额） */
-  private loadSkillForSession(
-    session: Session,
-    rawName: string,
-    trigger: 'tool' | 'slash' | 'rule'
-  ): { ok: boolean; text: string } {
-    const name = typeof rawName === 'string' ? rawName.trim() : ''
-    if (!name) return { ok: false, text: '技能名不能为空' }
-    const skill = loadSkillByName(name, session.state.workspace, app.getPath('userData'))
-    if (!skill) {
-      return { ok: false, text: `没有这个技能：${name}（可用技能见系统提示的「可用技能」索引）` }
-    }
-    const id = session.state.id
-    const loaded = this.loadedSkills.get(id) ?? new Set<string>()
-    this.loadedSkills.set(id, loaded)
-    const key = skill.name.toLowerCase()
-    if (loaded.has(key)) {
-      return { ok: true, text: `技能「${skill.name}」已加载过：直接按已加载的内容执行（不重复返回正文）。` }
-    }
-    const used = this.loadedSkillChars.get(id) ?? 0
-    if (loaded.size >= 5 || used + skill.body.length > 20000) {
-      return { ok: false, text: '本任务已加载的技能数量/内容够多了：直接按现有信息继续，不要继续加载新技能。' }
-    }
-    loaded.add(key)
-    this.loadedSkillChars.set(id, used + skill.body.length)
-    this.recordTrace(id, {
-      type: 'skill_loaded',
-      at: Date.now(),
-      round: Math.max(1, session.round),
-      name: skill.name,
-      source: skill.source,
-      trigger
-    })
-    this.audit('skill-load', { id, name: skill.name, source: skill.source, trigger })
-    return {
-      ok: true,
-      text: `【技能：${skill.name}】\n${skill.body}\n（以上技能方法受当前执行模式与安全权限约束；与权限冲突时以权限策略为准。）`
-    }
-  }
-
-  /** 用户显式 /技能名 或严格评审规则 → 自动注入技能正文（2026-12-28） */
-  private collectAutoSkillText(session: Session, text: string): string {
-    const wanted: Array<{ name: string; trigger: 'slash' | 'rule' }> = []
-    for (const slash of extractSlashSkillNames(text)) wanted.push({ name: slash, trigger: 'slash' })
-    if (isGrillRequest(text)) wanted.push({ name: 'grill-review', trigger: 'rule' })
-    const blocks: string[] = []
-    for (const item of wanted) {
-      const skill = loadSkillByName(item.name, session.state.workspace, app.getPath('userData'))
-      if (!skill) continue // 不存在的 /xxx 当普通文本，不报错
-      const loaded = this.loadedSkills.get(session.state.id)
-      if (loaded?.has(skill.name.toLowerCase())) continue
-      const result = this.loadSkillForSession(session, skill.name, item.trigger)
-      if (result.ok) blocks.push(result.text)
-    }
-    return blocks.join('\n\n')
   }
 
   /** 追加一条全量轨迹记录（失败只告警，不影响任务） */
   private recordTrace(taskId: string, record: AgentTraceRecord): void {
-    this.feedReminder(taskId, record)
+    this.reminderBridge.handleRecord(taskId, record)
     this.appendTraceRecord(taskId, record)
   }
 
@@ -1770,44 +1605,6 @@ export class AgentService {
       appendTrace(this.traceRoot(), taskId, record)
     } catch (err) {
       console.warn('[agent] 轨迹写入失败：', (err as Error).message)
-    }
-  }
-
-  /** 轨迹回调里喂给防绕路提醒状态机；命中时注入一次性 system 提醒（2026-12-28） */
-  private feedReminder(taskId: string, record: AgentTraceRecord): void {
-    if (record.type !== 'tool_call' && record.type !== 'tool_result') return
-    let tracker = this.reminders.get(taskId)
-    if (!tracker) {
-      tracker = new PathReminderTracker()
-      this.reminders.set(taskId, tracker)
-    }
-    const events = tracker.onRecord(record as unknown as ReminderRecord)
-    if (events.length === 0) return
-    const session = this.sessions.get(taskId)
-    if (!session?.agent) return
-    for (const event of events) {
-      this.appendTraceRecord(taskId, {
-        type: 'reminder',
-        at: Date.now(),
-        round: session.round,
-        kind: event.kind,
-        text: event.text
-      })
-      this.injectSystemNotice(session, event.text)
-      this.audit('reminder', { id: taskId, kind: event.kind })
-    }
-  }
-
-  /** 向模型注入一条 system 提示（不进步骤流；复用 setMode 的注入方式） */
-  private injectSystemNotice(session: Session, content: string): void {
-    const agent = session.agent
-    if (!agent) return
-    const message = { role: 'system' as const, content, timestamp: Date.now() }
-    try {
-      if (session.running || session.state.status === 'waiting') agent.steer(message)
-      else agent.state.messages = [...agent.state.messages, message]
-    } catch (err) {
-      console.warn('[agent] 提醒注入失败：', (err as Error).message)
     }
   }
 

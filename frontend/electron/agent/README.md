@@ -5,7 +5,13 @@
 ```
 electron/agent/
 ├── service.ts          # AgentService：任务生命周期/队列/事件接线（对外主入口）
-├── types.ts            # 跨模块共享的公共类型（IPC/前端 types 从这里 re-export）
+├── types.ts            # 公共类型出口（re-export types/*；外部继续从 './types' 引用）
+├── types/              # 按域拆分的纯类型：core / workspace / memory / trace
+├── runtime/            # service 抽出的可单测运行时模块
+│   ├── active-timer.ts       # 累计执行时长状态机（preparing/running）
+│   ├── session-skills.ts     # 任务级技能按需加载/去重/限额
+│   ├── reminders-bridge.ts   # 防绕路提醒轨迹 → 注入
+│   └── reflection-runner.ts  # 终态后台复盘执行（依赖注入）
 ├── core/               # 任务运行时内核与规则
 │   ├── pi.ts           # pi-agent-core / pi-ai 接入（建 Agent、单次补全、摘要调用）
 │   ├── session.ts      # Session 模型、创建/恢复/收尾
