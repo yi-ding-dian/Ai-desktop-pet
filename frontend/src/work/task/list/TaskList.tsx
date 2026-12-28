@@ -330,7 +330,7 @@ export default function TaskList({
                             <span
                               className={`task-item-badge task-item-badge-${item.waitingFor}`}
                             >
-                              {item.waitingFor === 'question' ? '待回答' : '待确认'}
+                              {item.waitingFor === 'question' ? '待提交' : '待确认'}
                             </span>
                           ) : item.queuePosition !== undefined ? (
                             <span className="task-item-badge">排队 {item.queuePosition}</span>

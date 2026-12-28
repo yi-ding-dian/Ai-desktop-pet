@@ -35,6 +35,8 @@ export interface PersistedSession {
   model?: string
   createdAt: number
   updatedAt: number
+  /** 累计执行时长（ms；2026-12-28） */
+  activeMs?: number
   status: AgentStatus
   /** 执行模式（旧记录没有 → 读取时回退 standard） */
   mode?: ExecutionMode

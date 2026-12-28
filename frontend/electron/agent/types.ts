@@ -239,6 +239,10 @@ export interface AgentState {
   approval?: AgentApprovalRequest
   /** 当前等待用户回答的问题（ask_user；回答后清空） */
   question?: AgentQuestionRequest
+  /** 累计执行时长（ms；只统计 preparing/running，不含等待用户与轮次间隔；2026-12-28） */
+  activeMs?: number
+  /** 当前执行段起点（仅执行中提供，用于前端实时累加；不落盘） */
+  activeSince?: number
   /** 任务结束时的模型总结 */
   summary?: string
   /** 首轮任务附件（2026-12-25；展示用：缩略图/文件名；旧记录可能缺省） */

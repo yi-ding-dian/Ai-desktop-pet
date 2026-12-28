@@ -600,8 +600,8 @@ export default function TraceDrawer({
         case 'question_answer':
           nodes.push(
             <div className="trace-chip" key={key}>
-              用户回答：
-              <Highlighted text={record.answer ?? '（未回答）'} tokens={queryTokens} />
+              用户提交：
+              <Highlighted text={record.answer ?? '（未提交）'} tokens={queryTokens} />
             </div>
           )
           break

@@ -343,7 +343,7 @@ function RoundStats({ step, showCost }: { step: AgentStep; showCost: boolean }):
   )
 }
 
-/** 提问卡：模型问你 2–4 选一。点选项只选中，可补充说明，点「回答」才提交。 */
+/** 提问卡：模型问你 2–4 选一。点选项只选中，可补充说明，点「提交」才提交。 */
 function QuestionCard({
   question,
   onAnswer
@@ -386,7 +386,7 @@ function QuestionCard({
           value={extra}
           placeholder={
             selected
-              ? '补充说明（可选），会和上面的选择一起发给小兔'
+              ? '补充说明（可选），会和上面的选择一起提交'
               : '也可以直接输入你的答案'
           }
           onChange={(event) => setExtra(event.target.value)}
@@ -403,10 +403,10 @@ function QuestionCard({
           disabled={answer.length === 0}
           onClick={submit}
         >
-          回答
+          提交
         </button>
       </div>
-      <div className="task-approval-hint">选好可以再补充说明，点「回答」后小兔才会继续</div>
+      <div className="task-approval-hint">选好可以再补充说明，点「提交」后才会继续</div>
     </div>
   )
 }

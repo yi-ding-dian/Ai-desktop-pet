@@ -10,6 +10,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -52,13 +53,16 @@ function savePos(pos: PlanPos | null): void {
 export default function TaskPlanCard({
   items,
   active,
-  elapsedText = ''
+  elapsedText = '',
+  onClose
 }: {
   items: AgentTodoItem[]
   /** 任务是否正在执行（running / waiting / preparing / queued） */
   active: boolean
-  /** 当前任务耗时 mm:ss（2026-12-26） */
+  /** 当前任务累计执行时长 mm:ss（2026-12-28） */
   elapsedText?: string
+  /** 关闭计划卡（2026-12-28：隐藏；由顶部「计划 N/M」按钮恢复） */
+  onClose?: () => void
 }): ReactElement | null {
   const [wide, setWide] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -66,7 +70,11 @@ export default function TaskPlanCard({
   })
   /** 用户手动展开/收起覆盖默认宽度策略；null = 跟随窗口宽度 */
   const [manualExpanded, setManualExpanded] = useState<boolean | null>(null)
-  const [pos, setPos] = useState<PlanPos | null>(readSavedPos)
+  /** 保存的偏好位置（只有拖动松手/双击复位才改） */
+  const [pos, setPos] = useState<PlanPos | null>(() => readSavedPos())
+  /** 当前显示位置 = 偏好位置按当前容器大小夹取（resize 不改写偏好位置，窗口变回大小时能回原位） */
+  const [displayPos, setDisplayPos] = useState<PlanPos | null>(() => readSavedPos())
+  const [layoutTick, setLayoutTick] = useState(0)
   const [dragging, setDragging] = useState(false)
 
   const elRef = useRef<HTMLElement | null>(null)
@@ -115,22 +123,34 @@ export default function TaskPlanCard({
     return () => mq.removeEventListener?.('change', onChange)
   }, [])
 
-  // 窗口缩放 / 宽窄切换 / 展开收起后，把已保存位置夹回可见范围
-  useEffect(() => {
-    const onResize = (): void => setPos((prev) => (prev ? clampPosition(prev) : prev))
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [clampPosition])
+  // 显示位置按当前容器大小夹取（不改写偏好位置；2026-12-28 修缩小再放大回不到原位）
+  useLayoutEffect(() => {
+    if (!pos) {
+      setDisplayPos(null)
+      return
+    }
+    const clamped = clampPosition(pos)
+    setDisplayPos((prev) =>
+      prev && prev.x === clamped.x && prev.y === clamped.y ? prev : clamped
+    )
+  }, [pos, expanded, wide, items.length, layoutTick, clampPosition])
 
+  // 容器尺寸变化（窗口缩放、侧栏拉宽/折叠、展开收起卡片尺寸变化）时重新夹取显示位置
+  const hasItems = items.length > 0
   useEffect(() => {
-    if (!wide || pos === null) return
-    const id = window.requestAnimationFrame(() => {
-      setPos((prev) => (prev ? clampPosition(prev) : prev))
-    })
-    return () => window.cancelAnimationFrame(id)
-    // 只在可见/宽度变化时夹取；pos 本身变化由拖动逻辑限制
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wide, expanded, clampPosition])
+    if (!hasItems) return
+    const bump = (): void => setLayoutTick((value) => value + 1)
+    const parent = elRef.current?.parentElement
+    const ro = typeof ResizeObserver !== 'undefined' && parent ? new ResizeObserver(bump) : null
+    if (ro && parent) ro.observe(parent)
+    window.addEventListener('resize', bump)
+    const raf = window.requestAnimationFrame(bump)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', bump)
+      window.cancelAnimationFrame(raf)
+    }
+  }, [hasItems, expanded, wide])
 
   useEffect(() => {
     return () => {
@@ -148,8 +168,8 @@ export default function TaskPlanCard({
     const pr = parent.getBoundingClientRect()
     const cr = el.getBoundingClientRect()
     const scale = parent.offsetWidth > 0 ? pr.width / parent.offsetWidth : 1
-    const originX = pos?.x ?? Math.round((cr.left - pr.left) / scale)
-    const originY = pos?.y ?? Math.round((cr.top - pr.top) / scale)
+    const originX = displayPos?.x ?? Math.round((cr.left - pr.left) / scale)
+    const originY = displayPos?.y ?? Math.round((cr.top - pr.top) / scale)
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -216,9 +236,6 @@ export default function TaskPlanCard({
     clickTimerRef.current = window.setTimeout(() => {
       clickTimerRef.current = null
       setManualExpanded(nextExpanded)
-      window.requestAnimationFrame(() => {
-        setPos((prev) => (prev ? clampPosition(prev) : prev))
-      })
     }, 180)
   }
 
@@ -238,36 +255,49 @@ export default function TaskPlanCard({
       className={`task-plan-float${expanded ? '' : ' is-collapsed'}${active ? ' is-active' : ''}${
         dragging ? ' is-dragging' : ''
       }`}
-      style={pos ? { left: pos.x, top: pos.y, right: 'auto' } : undefined}
+      style={displayPos ? { left: displayPos.x, top: displayPos.y, right: 'auto' } : undefined}
       aria-label="任务计划"
     >
       {expanded ? (
         <>
-          <button
-            type="button"
-            className="task-plan-head"
-            title="拖动移动，双击复位；点击收起"
-            aria-expanded="true"
-            onPointerDown={beginDrag}
-            onPointerMove={moveDrag}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
-            onClick={() => onHeaderClick(false)}
-            onDoubleClick={onHeaderDoubleClick}
-          >
-            <span className="task-plan-title-wrap">
-              <span className="task-plan-grip" aria-hidden="true">⋮⋮</span>
-              <span className="task-plan-title">
-                {allDone ? `✓ 计划完成 ${done}/${total}` : `计划 ${done}/${total}`}
+          <div className="task-plan-head-row">
+            <button
+              type="button"
+              className="task-plan-head"
+              title="拖动移动，双击复位；点击收起"
+              aria-expanded="true"
+              onPointerDown={beginDrag}
+              onPointerMove={moveDrag}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onClick={() => onHeaderClick(false)}
+              onDoubleClick={onHeaderDoubleClick}
+            >
+              <span className="task-plan-title-wrap">
+                <span className="task-plan-grip" aria-hidden="true">⋮⋮</span>
+                <span className="task-plan-title">
+                  {allDone ? `✓ 计划完成 ${done}/${total}` : `计划 ${done}/${total}`}
+                </span>
               </span>
-            </span>
-            {elapsedText ? (
-              <span className="task-plan-elapsed" title="当前任务耗时">
-                {elapsedText}
-              </span>
+              {elapsedText ? (
+                <span className="task-plan-elapsed" title="当前任务累计执行时长（不含等待）">
+                  {elapsedText}
+                </span>
+              ) : null}
+              <span className="task-plan-caret" aria-hidden="true">▾</span>
+            </button>
+            {onClose ? (
+              <button
+                type="button"
+                className="task-plan-close"
+                title="关闭计划卡（可在顶部「计划」按钮重新打开）"
+                aria-label="关闭计划卡"
+                onClick={onClose}
+              >
+                ×
+              </button>
             ) : null}
-            <span className="task-plan-caret" aria-hidden="true">▾</span>
-          </button>
+          </div>
           <div
             className="task-plan-progress"
             role="progressbar"
@@ -289,31 +319,44 @@ export default function TaskPlanCard({
           </ul>
         </>
       ) : (
-        <button
-          type="button"
-          className="task-plan-head task-plan-head-collapsed"
-          title="拖动移动，双击复位；点击展开"
-          aria-expanded="false"
-          onPointerDown={beginDrag}
-          onPointerMove={moveDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onClick={() => onHeaderClick(true)}
-          onDoubleClick={onHeaderDoubleClick}
-        >
-          <span className="task-plan-title-wrap">
-            <span className="task-plan-grip" aria-hidden="true">⋮⋮</span>
-            <span className="task-plan-title">
-              {allDone ? `✓ 计划 ${done}/${total}` : `计划 ${done}/${total}`}
+        <div className="task-plan-head-row">
+          <button
+            type="button"
+            className="task-plan-head task-plan-head-collapsed"
+            title="拖动移动，双击复位；点击展开"
+            aria-expanded="false"
+            onPointerDown={beginDrag}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onClick={() => onHeaderClick(true)}
+            onDoubleClick={onHeaderDoubleClick}
+          >
+            <span className="task-plan-title-wrap">
+              <span className="task-plan-grip" aria-hidden="true">⋮⋮</span>
+              <span className="task-plan-title">
+                {allDone ? `✓ 计划 ${done}/${total}` : `计划 ${done}/${total}`}
+              </span>
             </span>
-          </span>
-          {elapsedText ? (
-            <span className="task-plan-elapsed" title="当前任务耗时">
-              {elapsedText}
-            </span>
+            {elapsedText ? (
+              <span className="task-plan-elapsed" title="当前任务累计执行时长（不含等待）">
+                {elapsedText}
+              </span>
+            ) : null}
+            <span className="task-plan-caret" aria-hidden="true">▸</span>
+          </button>
+          {onClose ? (
+            <button
+              type="button"
+              className="task-plan-close"
+              title="关闭计划卡（可在顶部「计划」按钮重新打开）"
+              aria-label="关闭计划卡"
+              onClick={onClose}
+            >
+              ×
+            </button>
           ) : null}
-          <span className="task-plan-caret" aria-hidden="true">▸</span>
-        </button>
+        </div>
       )}
     </aside>
   )

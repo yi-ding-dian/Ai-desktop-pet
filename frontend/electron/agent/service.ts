@@ -279,7 +279,7 @@ export class AgentService {
 
     this.dropQueue(id)
     this.clearTaskTimer(session)
-    session.state.status = 'cancelled'
+    this.setTaskStatus(session, 'cancelled')
     finalizeRunningSteps(session.state.steps, Date.now())
     session.agent?.abort()
     this.resolveApproval(session, false)
@@ -534,7 +534,7 @@ export class AgentService {
     this.resolveQuestion(session, null)
     session.state.approval = undefined
     session.state.question = undefined
-    session.state.status = 'cancelled'
+    this.setTaskStatus(session, 'cancelled')
     session.state.endedAt = Date.now()
     finalizeRunningSteps(session.state.steps, session.state.endedAt)
     session.state.error = reason === 'timeout' ? '任务超过 30 分钟上限，已自动中止' : undefined
@@ -562,7 +562,7 @@ export class AgentService {
       if (!pending || pending.id !== id) continue
       this.resolveApproval(session, allow)
       session.state.approval = undefined
-      if (session.state.status === 'waiting') session.state.status = 'running'
+      if (session.state.status === 'waiting') this.setTaskStatus(session, 'running')
       this.audit('approval', { id: session.state.id, approvalId: id, allow })
       if (session.state.id === this.activeId) this.push(true)
       this.pushTasks()
@@ -578,7 +578,7 @@ export class AgentService {
       if (!pending || pending.id !== payload?.id) continue
       this.resolveQuestion(session, answer || null)
       session.state.question = undefined
-      if (session.state.status === 'waiting') session.state.status = 'running'
+      if (session.state.status === 'waiting') this.setTaskStatus(session, 'running')
       this.audit('question-answer', {
         id: session.state.id,
         questionId: pending.id,
@@ -610,14 +610,14 @@ export class AgentService {
     if (mode === 'plan' && session.pending) {
       this.resolveApproval(session, false)
       session.state.approval = undefined
-      if (session.state.status === 'waiting') session.state.status = 'running'
+      if (session.state.status === 'waiting') this.setTaskStatus(session, 'running')
     }
     // 切到全自动：在途确认直接放行（用户已完全信任，不再等确认）
     if (mode === 'full' && session.pending) {
       const pending = session.pending
       this.resolveApproval(session, true)
       session.state.approval = undefined
-      if (session.state.status === 'waiting') session.state.status = 'running'
+      if (session.state.status === 'waiting') this.setTaskStatus(session, 'running')
       this.audit('approval', {
         id: session.state.id,
         approvalId: pending.id,
@@ -671,7 +671,7 @@ export class AgentService {
     session.roundOutput = 0
     session.roundCache = 0
     session.roundCost = 0
-    session.state.status = 'queued'
+    this.setTaskStatus(session, 'queued')
     session.state.error = undefined
     session.state.endedAt = undefined
     session.state.approval = undefined
@@ -705,7 +705,7 @@ export class AgentService {
       this.runningIds.add(session.state.id)
       this.workspaceRuns.set(session.state.workspace, session.state.id)
       session.running = true
-      session.state.status = item.kind === 'start' ? 'preparing' : 'running'
+      this.setTaskStatus(session, item.kind === 'start' ? 'preparing' : 'running')
       if (item.kind === 'continue') {
         session.roundGenMs = 0
         session.turnStartedAt = 0
@@ -1025,7 +1025,7 @@ export class AgentService {
         this.releaseExecution(session)
         return
       }
-      session.state.status = 'failed'
+      this.setTaskStatus(session, 'failed')
       session.state.error = sanitizeError((err as Error)?.message ?? String(err))
       session.state.endedAt = Date.now()
       finalizeRunningSteps(session.state.steps, session.state.endedAt)
@@ -1037,7 +1037,7 @@ export class AgentService {
       this.pushTasks()
       this.scheduleSave()
       this.clearTaskTimer(session)
-    }
+      }
   }
 
   /**
@@ -1179,7 +1179,7 @@ export class AgentService {
       this.releaseExecution(session)
       return
     }
-    session.state.status = 'running'
+    this.setTaskStatus(session, 'running')
     // 每轮重新累计生成时长（首轮与继续追问共用）
     session.roundGenMs = 0
     session.roundPlanned = false
@@ -1214,8 +1214,10 @@ export class AgentService {
       session.state.summary = this.translator.extractSummary(agent)
       // 计划模式只有本轮真的用 todo 列了步骤才停在「待执行」；
       // 纯聊天/答疑正常结束为 done，避免每句话都弹「计划已完成」卡。
-      session.state.status =
+      this.setTaskStatus(
+        session,
         session.state.mode === 'plan' && session.roundPlanned ? 'planned' : 'done'
+      )
       session.state.endedAt = Date.now()
       this.markFinished(session)
       this.audit(session.state.status === 'planned' ? 'planned' : 'done', {
@@ -1248,12 +1250,13 @@ export class AgentService {
       this.closeTraceRound(session, Date.now() - traceStartedAt, roundStats)
       this.releaseExtraAgents()
       this.releaseExecution(session)
-    }
+      // 任务进入终态后后台复盘一次（同任务只一次；不阻塞/不影响任务结果，2026-12-28）
+      }
   }
 
   /** 一轮失败收尾：异常与 stopReason=error 共用，保证状态/错误文案/推送一致。 */
   private failTurn(session: Session, message: string): void {
-    session.state.status = 'failed'
+    this.setTaskStatus(session, 'failed')
     session.state.error = sanitizeError(message)
     session.state.endedAt = Date.now()
     finalizeRunningSteps(session.state.steps, session.state.endedAt)
@@ -1370,7 +1373,7 @@ export class AgentService {
         if (session.pending?.id !== id) return
         session.pending = null
         session.state.approval = undefined
-        if (session.state.status === 'waiting') session.state.status = 'running'
+        if (session.state.status === 'waiting') this.setTaskStatus(session, 'running')
         this.audit('approval', {
           id: session.state.id,
           approvalId: id,
@@ -1383,7 +1386,7 @@ export class AgentService {
 
       session.pending = { id, timer, resolve }
       session.state.approval = request
-      session.state.status = 'waiting'
+      this.setTaskStatus(session, 'waiting')
       this.touch(session)
       this.notifyAttention(session, 'approval')
     })
@@ -1437,7 +1440,7 @@ export class AgentService {
         options,
         createdAt: Date.now()
       }
-      session.state.status = 'waiting'
+      this.setTaskStatus(session, 'waiting')
       this.touch(session)
       this.notifyAttention(session, 'question')
     })
@@ -1481,6 +1484,23 @@ export class AgentService {
   /** 全量轨迹目录（userData/agent-traces；保留最近 50 个任务） */
   private traceRoot(): string {
     return traceDir(app.getPath('userData'))
+  }
+
+  /**
+   * 状态切换 + 累计执行时长（2026-12-28）：只统计 preparing/running，
+   * 等待确认/提交、排队、轮次间隔不计入；waiting→running 重新计时。
+   */
+  private setTaskStatus(session: Session, next: AgentState['status']): void {
+    const counting = next === 'preparing' || next === 'running'
+    const wasCounting = session.activeSince > 0
+    const now = Date.now()
+    if (counting && !wasCounting) {
+      session.activeSince = now
+    } else if (!counting && wasCounting) {
+      session.state.activeMs = (session.state.activeMs ?? 0) + Math.max(0, now - session.activeSince)
+      session.activeSince = 0
+    }
+    session.state.status = next
   }
 
   /** 按需加载技能（load_skill 工具 / 显式 /技能名 / grill 规则共用；同一任务去重并限额） */
@@ -1695,6 +1715,7 @@ export class AgentService {
             model: session.state.model,
             createdAt: session.createdAt,
             updatedAt: session.updatedAt,
+            activeMs: session.state.activeMs,
             status: session.state.status,
             mode: session.state.mode,
             steps: session.state.steps,
@@ -1731,6 +1752,8 @@ export class AgentService {
     const state = session ? session.state : emptyState()
     return {
       ...state,
+      // 当前执行段起点（仅执行中；前端用 activeMs + (now - activeSince) 实时显示；2026-12-28）
+      ...(session && session.activeSince > 0 ? { activeSince: session.activeSince } : {}),
       // 有 Agent 可直接续；只有 transcript 也能在下次追问时懒重建
       resumable: session !== null && (session.agent !== null || session.hasTranscript),
       steps: state.steps.map((step) => ({ ...step })),

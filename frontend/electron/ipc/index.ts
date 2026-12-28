@@ -943,7 +943,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   const activeNotifications = new Set<Notification>()
   agentService.onAttention((attention) => {
     if (!Notification.isSupported()) return
-    const title = attention.kind === 'approval' ? '任务需要你确认' : '任务在等你回答'
+    const title = attention.kind === 'approval' ? '任务需要你确认' : '任务在等你提交'
     const body = attention.task.slice(0, 120)
     const notification = new Notification({
       title,

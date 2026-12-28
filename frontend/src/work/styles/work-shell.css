@@ -425,10 +425,9 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  /* 2026-12-25：窗口变窄时允许换行（meta 组自动折到下一行），避免单行挤压重叠 */
-  flex-wrap: wrap;
-  row-gap: 6px;
-  gap: 12px;
+  /* 2026-12-28：强制单行（空间不够时由容器查询按优先级隐藏次要项，不换行） */
+  flex-wrap: nowrap;
+  gap: 10px;
   padding: 16px 24px 10px;
 }
 
@@ -440,17 +439,38 @@ body,
   min-width: 0;
 }
 
+/* 计划卡关闭后，顶部状态栏旁的重新打开入口（2026-12-28） */
+.task-head-plan-reopen {
+  flex: none;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  background: var(--ui-panel);
+  color: var(--ui-fg-dim);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-head-plan-reopen:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
 /* 任务头部中间：模型 / 工作目录 / 本次费用 / 余额（2026-10-25） */
 
 .task-head-meta {
-  /* 2026-12-25：允许内部换行；基础宽度不够时整组折到第二行，再窄时逐项隐去 */
-  flex: 1 1 220px;
+  /* 2026-12-28：强制单行；容器宽度不够时按优先级隐藏次要项（工作区可省略） */
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  row-gap: 4px;
-  gap: 12px;
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow: hidden;
   color: var(--ui-fg-faint);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
@@ -472,13 +492,17 @@ body,
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .task-thinking-btn {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  min-width: 0;
   max-width: 240px;
+  overflow: hidden;
   padding: 0;
   border: 0;
   background: transparent;
@@ -490,10 +514,16 @@ body,
 }
 
 .task-thinking-btn > span:first-child {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.task-thinking-btn .task-thinking-level,
+.task-thinking-btn .task-thinking-caret {
+  flex: none;
 }
 
 .task-thinking-btn:hover {
@@ -636,28 +666,30 @@ body,
   text-underline-offset: 2px;
 }
 
-/* 2026-12-25：顶栏窄窗分级收起（状态/模式/新任务永不被压） */
-@media (max-width: 860px) {
-  .task-head .task-cost {
-    display: none;
-  }
+/* 2026-12-28：窄容器下优先保留压缩上下文（不被右侧裁切），工作区/模型可继续收缩省略 */
+.task-head-meta .task-workspace {
+  min-width: 0;
 }
 
-@media (max-width: 760px) {
+.task-head-meta .task-compact,
+.task-head-meta .task-cost,
+.task-head-meta .task-balance {
+  flex: none;
+}
+
+/* 2026-12-28：顶栏窄容器分级收起（按主区实际宽度；始终保留工作区(省略)/模型/压缩上下文）
+   阈值考虑左侧状态+模式组约占 280px，过早隐藏费用/余额避免挤压重叠 */
+@container (max-width: 760px) {
   .task-head .task-balance {
     display: none;
   }
 }
 
-@media (max-width: 680px) {
-  .task-head .task-thinking-level,
-  .task-head .task-thinking-caret {
+@container (max-width: 700px) {
+  .task-head .task-cost {
     display: none;
   }
-}
-
-@media (max-width: 600px) {
-  .task-head .task-workspace {
+  .task-head .task-thinking-level {
     display: none;
   }
 }

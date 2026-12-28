@@ -22,7 +22,7 @@ export interface AgentTaskSummary {
   workspace: string
   /** 正在执行（运行/排队/准备中） */
   busy: boolean
-  /** 等你确认 / 等你回答 */
+  /** 等你确认 / 等你提交 */
   waiting: boolean
   counts: FileChangeCounts
 }

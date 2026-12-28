@@ -28,6 +28,8 @@ export interface TaskContextBarProps {
   counts?: FileChangeCounts
   /** task 变体：切到文件标签 */
   onShowFiles?: () => void
+  /** task 变体：关闭横幅（有新文件改动时会再次显示；2026-12-28） */
+  onClose?: () => void
   /** files 变体：切到任务标签 */
   onShowTask?: () => void
 }
@@ -41,6 +43,7 @@ export default function TaskContextBar({
   status = 'idle',
   counts = EMPTY_COUNTS,
   onShowFiles,
+  onClose,
   onShowTask
 }: TaskContextBarProps): ReactElement {
   if (!taskActive) {
@@ -106,6 +109,17 @@ export default function TaskContextBar({
         </button>
       )}
       <span className="work-ctx-spacer" />
+      {onClose ? (
+        <button
+          type="button"
+          className="work-ctx-close"
+          title="关闭横幅（有新改动会再次提示）"
+          aria-label="关闭横幅"
+          onClick={onClose}
+        >
+          ×
+        </button>
+      ) : null}
     </div>
   )
 }

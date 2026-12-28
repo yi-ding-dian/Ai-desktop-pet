@@ -384,7 +384,7 @@ export function traceToMarkdown(records: AgentTraceRecord[]): string {
           lines.push('')
           break
         case 'question_answer':
-          lines.push(`- 用户回答：${record.answer ?? '（未回答）'}`)
+          lines.push(`- 用户提交：${record.answer ?? '（未提交）'}`)
           lines.push('')
           break
         case 'todo':

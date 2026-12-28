@@ -307,6 +307,7 @@ export default function TaskPanel({
   )
   useEffect(() => {
     if (!ticking) return
+    setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [ticking])
@@ -421,6 +422,60 @@ export default function TaskPanel({
     () => fileChangeCounts(collectFileChanges(state?.steps ?? [])),
     [state?.steps]
   )
+  /** 计划卡累计执行时长（2026-12-28）：只累计 preparing/running（不含等待确认/间隔） */
+  const activeElapsedMs = useMemo(() => {
+    const base = state?.activeMs ?? 0
+    const counting = state?.status === 'preparing' || state?.status === 'running'
+    const live = counting && state?.activeSince ? Math.max(0, now - state.activeSince) : 0
+    return base + live
+  }, [state?.activeMs, state?.activeSince, state?.status, now])
+  /** 计划卡关闭状态（按任务 id 记录；顶部「计划 N/M」按钮可重新打开；2026-12-28） */
+  const [closedPlanIds, setClosedPlanIds] = useState<Set<string>>(() => new Set())
+  const planTotal = state?.todos?.length ?? 0
+  const planDone = (state?.todos ?? []).filter((item) => item.status === 'done').length
+  const planHidden = Boolean(state?.id && closedPlanIds.has(state.id))
+  const closePlan = useCallback((): void => {
+    const id = state?.id
+    if (!id) return
+    setClosedPlanIds((prev) => {
+      if (prev.has(id)) return prev
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+  }, [state?.id])
+  const openPlan = useCallback((): void => {
+    const id = state?.id
+    if (!id) return
+    setClosedPlanIds((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+  }, [state?.id])
+  /** 横幅关闭状态（2026-12-28）：按任务+改动步骤签名记录；新文件改动签名变化后重新弹出 */
+  const [dismissedBanner, setDismissedBanner] = useState<{
+    taskId: string
+    sig: string
+  } | null>(null)
+  const changeSignature = useMemo(
+    () =>
+      (state?.steps ?? [])
+        .filter((step) => step.fileChange)
+        .map((step) => `${step.id}:${step.endedAt ?? step.startedAt}`)
+        .join('|'),
+    [state?.steps]
+  )
+  // 切换任务后重置横幅关闭状态：切走再切回也会再次显示（同任务内关闭后仍等新改动才弹出；2026-12-28）
+  const lastTaskIdRef = useRef<string>('')
+  useEffect(() => {
+    const id = state?.id ?? ''
+    if (id !== lastTaskIdRef.current) {
+      lastTaskIdRef.current = id
+      setDismissedBanner(null)
+    }
+  }, [state?.id])
 
   // 任务执行：启动/发送/切换/审批/回答/计划（2026-10-26 抽到 useTaskExecution）
   const {
@@ -673,7 +728,43 @@ export default function TaskPanel({
     state?.status === 'preparing' ||
     state?.status === 'running' ||
     state?.status === 'waiting'
+  /** 可被 Esc 强制中断的状态（不含 waiting：等你确认/提交时避免误取消，2026-12-28） */
+  const interruptible =
+    state?.status === 'queued' || state?.status === 'preparing' || state?.status === 'running'
+  const stopTask = useCallback((): void => {
+    const id = state?.id
+    if (id) void agentBridge()?.cancel(id)
+  }, [state?.id])
+  // 任务执行中按 Esc 强制中断（有菜单/弹窗/输入法组合时让它们先处理；阻止全屏 Esc 退出）
+  useEffect(() => {
+    if (!interruptible) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      if (event.defaultPrevented || event.isComposing) return
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (
+        document.querySelector(
+          '.task-menu, .modal-mask, .task-attach-lightbox, [role="dialog"]'
+        )
+      ) {
+        return
+      }
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      stopTask()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [interruptible, stopTask])
   const showHero = compose || !state || state.status === 'idle'
+  /** 任务页顶部横幅显示条件（2026-12-28）：有文件改动且未被关闭（新改动后签名变化会重新显示） */
+  const showContextBanner = Boolean(
+    state &&
+      state.status !== 'idle' &&
+      state.id &&
+      taskCounts.total > 0 &&
+      !(dismissedBanner && dismissedBanner.taskId === state.id && dismissedBanner.sig === changeSignature)
+  )
   const flow = (state?.steps ?? []).filter((step) => step.kind !== 'todo').slice(-200)
   const history = useMemo(() => buildTaskHistory(state), [state])
   /** 当前正在跑的命令/工具（输入框上方常驻状态条用） */
@@ -734,7 +825,7 @@ export default function TaskPanel({
       ) : null}
 
       <div
-        className={`task-main${!showHero && (state?.todos?.length ?? 0) > 0 ? ' has-plan' : ''}${
+        className={`task-main${!showHero && planTotal > 0 && !planHidden ? ' has-plan' : ''}${
           taskDropActive ? ' task-main-drop-active' : ''
         }`}
         {...mainDragHandlers}
@@ -799,12 +890,23 @@ export default function TaskPanel({
                   <i className="task-dot" aria-hidden="true" />
                   <span>
                     {state?.status === 'waiting' && state.question
-                      ? '等你回答'
+                      ? '等你提交'
                       : STATUS_TEXT[state?.status ?? 'idle']}
                   </span>
                 </span>
                 {state && state.id && state.status !== 'idle' ? (
                   <TaskModeSelector mode={state.mode} onChange={(mode) => void changeMode(mode)} compact />
+                ) : null}
+                {!showHero && planHidden && planTotal > 0 ? (
+                  <button
+                    type="button"
+                    className="task-head-plan-reopen"
+                    title="打开计划卡"
+                    aria-label="打开计划卡"
+                    onClick={openPlan}
+                  >
+                    计划 {planDone}/{planTotal}
+                  </button>
                 ) : null}
               </div>
               <TaskStatusBar
@@ -842,7 +944,7 @@ export default function TaskPanel({
               />
             </header>
 
-            {state && state.status !== 'idle' && state.id ? (
+            {showContextBanner && state ? (
               <TaskContextBar
                 variant="task"
                 taskActive
@@ -850,6 +952,9 @@ export default function TaskPanel({
                 status={state.status}
                 counts={taskCounts}
                 onShowFiles={onShowFiles}
+                onClose={() => {
+                  if (state.id) setDismissedBanner({ taskId: state.id, sig: changeSignature })
+                }}
               />
             ) : null}
 
@@ -932,23 +1037,17 @@ export default function TaskPanel({
                 locateHistoryItem({ id: step.id, text: step.title, at: step.startedAt })
               }
               onSend={() => void send()}
-              onStop={() => {
-                const id = state?.id
-                if (id) void agentBridge()?.cancel(id)
-              }}
+              onStop={stopTask}
             />
           </>
         )}
 
-        {!showHero ? (
+        {!showHero && planTotal > 0 && !planHidden ? (
           <TaskPlanCard
             items={state?.todos ?? []}
             active={busy}
-            elapsedText={
-              state?.startedAt
-                ? formatTaskElapsed((state.endedAt ?? now) - state.startedAt)
-                : ''
-            }
+            elapsedText={state?.startedAt ? formatTaskElapsed(activeElapsedMs) : ''}
+            onClose={closePlan}
           />
         ) : null}
 

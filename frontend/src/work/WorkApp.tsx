@@ -309,6 +309,8 @@ export default function WorkApp(): ReactElement {
         return
       }
       if (event.key !== 'Escape' || !fullscreen) return
+      // 任务执行中 Esc 先强制中断任务（TaskPanel 处理），不退出全屏（2026-12-28）
+      if (agentSummary.busy) return
       if (
         document.querySelector(
           '.task-menu, .modal-mask, .task-attach-lightbox, [role="dialog"]'
@@ -321,7 +323,7 @@ export default function WorkApp(): ReactElement {
     }
     window.addEventListener('keydown', onFullscreenKey)
     return () => window.removeEventListener('keydown', onFullscreenKey)
-  }, [fullscreen, taskOpen])
+  }, [fullscreen, taskOpen, agentSummary.busy])
 
   const move = useFramelessMove()
   const resize = useFramelessResize()

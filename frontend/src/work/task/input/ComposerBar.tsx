@@ -162,7 +162,12 @@ export default function ComposerBar({
           >
             定位
           </button>
-          <button type="button" className="task-running-action" onClick={onStop}>
+          <button
+            type="button"
+            className="task-running-action"
+            title="中止任务（Esc）"
+            onClick={onStop}
+          >
             中止
           </button>
         </div>
@@ -226,7 +231,7 @@ export default function ComposerBar({
             <button
               type="button"
               className="work-send work-send-stop"
-              title="中止任务"
+              title="中止任务（Esc）"
               aria-label="中止"
               onClick={onStop}
             >

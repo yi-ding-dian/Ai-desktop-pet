@@ -111,6 +111,8 @@ export interface Session {
   autoCompact: boolean
   /** 正在压缩上下文（防并发；state.compacting 同步给 UI） */
   compacting: boolean
+  /** 执行时长计时起点（0 = 未在计时；只统计 preparing/running；2026-12-28） */
+  activeSince: number
 }
 
 export function zeroUsage(): AgentUsage {
@@ -194,6 +196,7 @@ export function createSession(
       workspace,
       mode,
       startedAt: now,
+      activeMs: 0,
       steps: [],
       todos: [],
       usage: zeroUsage(),
@@ -228,7 +231,8 @@ export function createSession(
     hasUpdate: false,
     hasTranscript: false,
     autoCompact: true,
-    compacting: false
+    compacting: false,
+    activeSince: 0
   }
 }
 
@@ -257,6 +261,8 @@ export function restoreSession(record: {
   attachmentPaths?: string[]
   /** 首轮附件元数据（2026-12-25；旧记录没有时按 attachmentPaths 兜底） */
   attachments?: AgentAttachment[]
+  /** 累计执行时长（2026-12-28；旧记录缺省按墙钟总时长兜底） */
+  activeMs?: number
 }): Session {
   const mode = normalizeMode(record.mode)
   const interrupted =
@@ -293,6 +299,10 @@ export function restoreSession(record: {
       mode,
       startedAt: record.createdAt,
       endedAt: record.updatedAt,
+      activeMs:
+        typeof record.activeMs === 'number'
+          ? record.activeMs
+          : Math.max(0, record.updatedAt - record.createdAt),
       steps: restoredSteps,
       todos: Array.isArray(record.todos) ? record.todos : [],
       // 旧记录没有 cost 字段：补默认值，避免累加时 NaN
@@ -335,6 +345,7 @@ export function restoreSession(record: {
     hasUpdate: false,
     hasTranscript: false,
     autoCompact: true,
-    compacting: false
+    compacting: false,
+    activeSince: 0
   }
 }

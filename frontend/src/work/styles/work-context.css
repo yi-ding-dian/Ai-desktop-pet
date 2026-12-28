@@ -73,18 +73,89 @@
   line-height: 1.4;
 }
 
-/* 任务页：做成一条轻量卡片条，与消息流留出间距 */
+/* 任务页：做成一条轻量卡片条，与消息流留出间距（2026-12-28：压到约 24px 单行） */
 .work-ctx-bar-task {
-  margin: 0 24px 8px;
-  padding: 5px 12px;
+  margin: 0 24px 4px;
+  padding: 2px 10px;
+  min-height: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  gap: 2px 6px;
+  font-size: 11px;
   border: 1px solid var(--ui-border-soft);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--ui-panel-faint);
 }
 
-/* 任务页顶部右侧有悬浮计划卡（230px + 16px 边距）：上下文条让出右侧，别被卡片压住 */
+.work-ctx-bar-task .work-ctx-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.work-ctx-bar-task .work-ctx-status {
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.work-ctx-bar-task .work-ctx-count {
+  padding: 0 4px;
+  font-size: 9.5px;
+  line-height: 14px;
+}
+
+.work-ctx-bar-task .work-ctx-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 240px;
+}
+
+.work-ctx-bar-task .work-ctx-spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* 关键项不参与收缩（只有标题用省略号收缩），避免窄宽度文字互相重叠 */
+.work-ctx-bar-task .work-ctx-label,
+.work-ctx-bar-task .work-ctx-sep,
+.work-ctx-bar-task .work-ctx-status,
+.work-ctx-bar-task .work-ctx-changes,
+.work-ctx-bar-task .work-ctx-action,
+.work-ctx-bar-task .work-ctx-close {
+  flex: none;
+}
+
+/* 容器宽度不够时按优先级隐藏次要项（不换行；2026-12-28，配合 .task-main 容器查询） */
+@container (max-width: 760px) {
+  .work-ctx-bar-task .work-ctx-label,
+  .work-ctx-bar-task .work-ctx-sep,
+  .work-ctx-bar-task .work-ctx-status {
+    display: none;
+  }
+}
+
+@container (max-width: 620px) {
+  .work-ctx-bar-task .work-ctx-counts {
+    display: none;
+  }
+}
+
+@container (max-width: 500px) {
+  .work-ctx-bar-task .work-ctx-action {
+    display: none;
+  }
+}
+
+/* 任务页顶部右侧有悬浮计划卡：窄窗默认收起胶囊（约 96px 宽），横幅只让出 116px；
+   宽屏（≥1500px）计划卡展开才让 262px（2026-12-28 修窄窗被压成 445px 导致重叠） */
 .task-main.has-plan .work-ctx-bar-task {
-  margin-right: 262px;
+  margin-right: 116px;
+}
+
+@media (min-width: 1500px) {
+  .task-main.has-plan .work-ctx-bar-task {
+    margin-right: 262px;
+  }
 }
 
 .work-ctx-bar-task .work-ctx-title {
@@ -262,4 +333,25 @@
   outline: none;
   border-color: var(--ui-accent);
   box-shadow: var(--ui-focus-ring);
+}
+
+/* 任务页横幅关闭按钮（2026-12-28） */
+.work-ctx-close {
+  flex: none;
+  margin-left: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-fg-dim);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.work-ctx-close:hover {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
 }
