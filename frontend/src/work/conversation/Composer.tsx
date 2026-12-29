@@ -19,17 +19,18 @@ import type { PickedFile } from '../../../electron/ipc/channels'
 import { Textarea } from '../../shared/ui/components/Textarea'
 import {
   MAX_ATTACHMENTS,
-  SUPPORTED_FILE_HINT,
   attachmentKindOf,
   clipboardFileList,
   filesBridge,
   filesFromFileList,
+  insertTextAtCursor,
   looksLikeAbsolutePath,
+  quotePath,
   unsupportedReason
 } from '../../modules/chat/file-support'
+import type { AttachAddResult } from '../task/hooks/useTaskAttachments'
 import {
   createRefCounters,
-  insertRefToken,
   nextAttachmentRef,
   refToken,
   removeRefToken,
@@ -109,19 +110,16 @@ export default function Composer({
   }, [])
 
   const addFiles = useCallback(
-    (files: PickedFile[]): AttachedFile[] => {
-      if (files.length === 0) return []
+    (files: PickedFile[]): AttachAddResult => {
+      if (files.length === 0) return { added: [], rejected: [] }
+      // 类型不支持的不再提示"看不了"：路径直接插进输入框（2026-12-29 用户定稿）
       const supported: PickedFile[] = []
       const rejected: PickedFile[] = []
       for (const file of files) {
         if (unsupportedReason(file) === null) supported.push(file)
         else rejected.push(file)
       }
-      if (rejected.length > 0) {
-        const names = rejected.slice(0, 3).map((file) => file.name).join('、')
-        showLocal(`「${names}」暂时看不了～${SUPPORTED_FILE_HINT}`)
-      }
-      if (supported.length === 0) return []
+      if (supported.length === 0) return { added: [], rejected }
       const merged = [...attachmentsRef.current]
       const added: AttachedFile[] = []
       let full = false
@@ -143,17 +141,20 @@ export default function Composer({
         attachmentsRef.current = merged
         setAttachments(merged)
       }
-      return added
+      return { added, rejected }
     },
     [showLocal]
   )
 
-  /** 新增附件后，把 [图片1] / [文件1.pdf] 插到光标处 */
+  /** 新增附件后，把 [图片1] / [文件1.pdf] 插到光标处；不支持类型的文件直接插绝对路径 */
   const insertFiles = useCallback(
-    (added: AttachedFile[]): void => {
-      if (added.length === 0) return
-      const token = added.map((file) => refToken(file.ref ?? file.name)).join(' ')
-      insertRefToken(textareaRef.current, token, input, setInput)
+    (result: AttachAddResult): void => {
+      const tokens = [
+        ...result.added.map((file) => refToken(file.ref ?? file.name)),
+        ...result.rejected.map((file) => quotePath(file.path))
+      ]
+      if (tokens.length === 0) return
+      insertTextAtCursor(textareaRef.current, tokens.join(' '), input, setInput)
     },
     [input]
   )

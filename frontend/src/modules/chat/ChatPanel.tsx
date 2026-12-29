@@ -17,6 +17,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type ClipboardEvent,
   type ReactElement,
@@ -35,15 +36,15 @@ import {
 } from '../work-mode/active-conversation'
 import { notifyUserMessage } from './name-onboarding'
 import { clearChatNotice, showChatNotice, subscribeChatNotice, type ChatNotice } from './notice'
-import { speakLocalNotice } from './speech'
 import {
   MAX_ATTACHMENTS,
-  SUPPORTED_FILE_HINT,
   attachmentKindOf,
   clipboardFileList,
   filesBridge,
   filesFromFileList,
+  insertTextAtCursor,
   looksLikeAbsolutePath,
+  unsupportedPathsText,
   unsupportedReason
 } from './file-support'
 
@@ -81,6 +82,7 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
   const [notice, setNotice] = useState<ChatNotice | null>(null)
   /** 正有文件拖到窗口上（显示"松开添加"提示；透明区可能收不到事件，属平台限制） */
   const [dragActive, setDragActive] = useState(false)
+  const inputRef = useRef<HTMLInputElement | null>(null)
 
   // 连接状态（决定输入是否可用）
   useEffect(() => client.onStateChange((s) => setConnected(s === 'connected')), [client])
@@ -106,38 +108,28 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
     setAttachments((prev) => prev.filter((item) => item.path !== path))
   }, [])
 
-  /** 不支持的类型：上传时就拦住，由宠物短提示（5s）或聊天区 notice（5s）告知。 */
-  const notifyUnsupportedFiles = useCallback((files: PickedFile[]): void => {
-    if (files.length === 0) return
-    const names = files
-      .slice(0, 3)
-      .map((file) => file.name)
-      .join('、')
-    const more = files.length > 3 ? ` 等 ${files.length} 个文件` : ''
-    const detail =
-      files.length === 1
-        ? `「${files[0].name}」：${unsupportedReason(files[0]) ?? '这个类型我暂时看不了'}`
-        : `有 ${files.length} 个文件我暂时看不了（${names}${more}）`
-    const message = `${detail}～${SUPPORTED_FILE_HINT}`
-    // 回复气泡活跃/常驻时不覆盖它，改用聊天区 notice；两者都是 5s 自动消失
-    if (!speakLocalNotice(message, 5_000)) {
-      showChatNotice(message, 'warn', 5_000)
-    }
-  }, [])
-
-  /** 过滤掉不支持的类型，只返回可加入附件的文件。 */
-  const acceptSupported = useCallback(
-    (files: PickedFile[]): PickedFile[] => {
+  /** 按类型拆分文件：不支持的由调用方把绝对路径填进输入框（2026-12-29 用户定稿） */
+  const splitSupported = useCallback(
+    (files: PickedFile[]): { supported: PickedFile[]; rejected: PickedFile[] } => {
       const supported: PickedFile[] = []
-      const unsupported: PickedFile[] = []
+      const rejected: PickedFile[] = []
       for (const file of files) {
         if (unsupportedReason(file) === null) supported.push(file)
-        else unsupported.push(file)
+        else rejected.push(file)
       }
-      if (unsupported.length > 0) notifyUnsupportedFiles(unsupported)
-      return supported
+      return { supported, rejected }
     },
-    [notifyUnsupportedFiles]
+    []
+  )
+
+  /** 类型不支持的文件：把本地绝对路径插到输入框光标处 */
+  const insertRejectedPaths = useCallback(
+    (files: PickedFile[]): void => {
+      const text = unsupportedPathsText(files)
+      if (!text) return
+      insertTextAtCursor(inputRef.current, text, input, setInput)
+    },
+    [input]
   )
 
   /** 拖入/粘贴的 File 对象 → 附件（有本地路径直接 stat；内存图片落盘后加）。 */
@@ -148,7 +140,8 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
         showChatNotice('没有识别到可添加的文件（网页里的文件请先保存到本地）～', 'warn')
         return
       }
-      const accepted = acceptSupported(picked)
+      const { supported: accepted, rejected } = splitSupported(picked)
+      if (rejected.length > 0) insertRejectedPaths(rejected)
       if (accepted.length === 0) return
       const room = MAX_ATTACHMENTS - attachments.length
       if (room <= 0) {
@@ -160,7 +153,7 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
       }
       addAttachments(accepted.slice(0, room))
     },
-    [acceptSupported, addAttachments, attachments.length]
+    [addAttachments, attachments.length, insertRejectedPaths, splitSupported]
   )
 
   // 文件拖拽：拖到兔子/窗口任意可接收区域 = 拖到输入框（松手后显示附件 chip）。
@@ -204,7 +197,8 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
     try {
       const picked = await bridge.pick()
       if (picked.length === 0) return
-      const accepted = acceptSupported(picked)
+      const { supported: accepted, rejected } = splitSupported(picked)
+      if (rejected.length > 0) insertRejectedPaths(rejected)
       if (accepted.length === 0) return
       const room = MAX_ATTACHMENTS - attachments.length
       if (room <= 0) {
@@ -219,7 +213,7 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
       console.error('[chat] 选择文件失败：', err)
       showChatNotice('打开文件选择框失败，请重试～', 'error')
     }
-  }, [acceptSupported, addAttachments, attachments.length])
+  }, [addAttachments, attachments.length, insertRejectedPaths, splitSupported])
 
   /** 粘贴：文件/图片优先变附件；其次绝对路径；其余按普通文本。 */
   const handlePaste = useCallback(
@@ -237,7 +231,12 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
       try {
         const picked = await bridge.stat(raw)
         if (picked) {
-          const accepted = acceptSupported([picked])
+          const { supported: accepted, rejected } = splitSupported([picked])
+          if (rejected.length > 0) {
+            // 类型不支持：把路径原样填回输入框
+            insertRejectedPaths(rejected)
+            return
+          }
           if (accepted.length === 0) return
           if (attachments.length >= MAX_ATTACHMENTS) {
             showChatNotice(`一次最多带 ${MAX_ATTACHMENTS} 个文件～`, 'warn')
@@ -253,7 +252,7 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
         setInput((prev) => (prev ? `${prev}${raw}` : raw))
       }
     },
-    [acceptSupported, addFileObjects, addAttachments, attachments.length]
+    [addFileObjects, addAttachments, attachments.length, insertRejectedPaths, splitSupported]
   )
 
   // 服务端事件订阅（chat 域只关心自己的事件，设计文档 §5.5 分发模式）
@@ -409,6 +408,7 @@ export default function ChatPanel({ client, containerRef, hidden = false }: Chat
         <input
           className="chat-input"
           data-testid="chat-input"
+          ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onPaste={handlePaste}

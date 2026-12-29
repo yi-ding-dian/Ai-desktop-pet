@@ -26,9 +26,9 @@ import type {
 } from '../../electron/ipc/channels'
 import {
   MAX_ATTACHMENTS,
-  SUPPORTED_FILE_HINT,
   filesBridge,
   looksLikeAbsolutePath,
+  quotePath,
   unsupportedReason
 } from '../modules/chat/file-support'
 import {
@@ -373,6 +373,19 @@ export default function BoardApp(): JSX.Element {
     }, 4000)
   }
 
+  /** 类型不支持的文件：把本地绝对路径填进黑板输入框（2026-12-29 用户定稿） */
+  const appendRejectedPaths = (files: PickedFile[]): void => {
+    const text = files
+      .map((file) => file.path)
+      .filter((path) => path.length > 0)
+      .map(quotePath)
+      .join(' ')
+    if (!text) return
+    setDraft((prev) =>
+      prev.length > 0 && !/\s$/.test(prev) ? `${prev} ${text}` : `${prev}${text}`
+    )
+  }
+
   const addFiles = (files: PickedFile[]): void => {
     if (files.length === 0) return
     const supported: PickedFile[] = []
@@ -381,10 +394,7 @@ export default function BoardApp(): JSX.Element {
       if (unsupportedReason(file) === null) supported.push(file)
       else rejected.push(file)
     }
-    if (rejected.length > 0) {
-      const names = rejected.slice(0, 3).map((file) => file.name).join('、')
-      showAttachNotice(`「${names}」暂时看不了～${SUPPORTED_FILE_HINT}`)
-    }
+    if (rejected.length > 0) appendRejectedPaths(rejected)
     if (supported.length === 0) return
     const next = [...attachments]
     let overflow = false

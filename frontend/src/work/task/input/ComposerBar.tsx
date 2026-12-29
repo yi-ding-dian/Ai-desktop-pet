@@ -2,14 +2,14 @@
 import { useEffect, useRef, type DragEvent as ReactDragEvent, type ReactElement } from 'react'
 import type { AgentStep } from '../../../../electron/ipc/channels'
 import { Textarea } from '../../../shared/ui/components/Textarea'
-import { clipboardFileList } from '../../../modules/chat/file-support'
+import { clipboardFileList, insertTextAtCursor, quotePath } from '../../../modules/chat/file-support'
 import AttachmentStrip from '../../input/AttachmentStrip'
 import {
-  insertRefToken,
   refToken,
   removeRefToken,
   type AttachedFile
 } from '../../input/inline-ref'
+import type { AttachAddResult } from '../hooks/useTaskAttachments'
 import {
   ComposerHistoryButton,
   ComposerHistoryPopover,
@@ -72,13 +72,13 @@ export interface ComposerBarProps {
   /** 点击历史条目的时间：定位到消息流里的原文 */
   onLocateHistory: (item: ComposerHistoryItem) => void
   onValueChange: (value: string) => void
-  onDrop: (event: ReactDragEvent<HTMLDivElement>) => Promise<AttachedFile[]>
+  onDrop: (event: ReactDragEvent<HTMLDivElement>) => Promise<AttachAddResult>
   onRemoveAttachment: (path: string) => void
-  /** 粘贴的是本机绝对路径时返回 true（并异步读取文件） */
-  onPaste: (text: string) => boolean
-  /** 剪贴板里的文件/图片对象（与拖拽共用附件逻辑），返回新增附件 */
-  onPasteFiles: (files: File[]) => Promise<AttachedFile[]>
-  onPickFiles: () => Promise<AttachedFile[]>
+  /** 粘贴的是本机绝对路径时返回 true（并异步读取文件）；不支持的路径经 onRejectedPath 填回输入框 */
+  onPaste: (text: string, onRejectedPath?: (path: string) => void) => boolean
+  /** 剪贴板里的文件/图片对象（与拖拽共用附件逻辑），返回新增附件与不支持类型的文件 */
+  onPasteFiles: (files: File[]) => Promise<AttachAddResult>
+  onPickFiles: () => Promise<AttachAddResult>
   /** 点击运行条：定位到消息流里正在跑的那一行 */
   onLocateStep?: (step: AgentStep) => void
   onSend: () => void
@@ -136,11 +136,19 @@ export default function ComposerBar({
     el.scrollIntoView({ block: 'nearest' })
   }, [focusTick])
 
-  /** 新增附件后，把 [图片1] / [文件1.pdf] 插到光标处 */
-  const insertFiles = (added: AttachedFile[]): void => {
-    if (added.length === 0) return
-    const token = added.map((file) => refToken(file.ref ?? file.name)).join(' ')
-    insertRefToken(textareaRef.current, token, value, onValueChange)
+  /** 新增附件后，把 [图片1] / [文件1.pdf] 插到光标处；不支持类型的文件直接插绝对路径 */
+  const insertFiles = (result: AttachAddResult): void => {
+    const tokens = [
+      ...result.added.map((file) => refToken(file.ref ?? file.name)),
+      ...result.rejected.map((file) => quotePath(file.path))
+    ]
+    if (tokens.length === 0) return
+    insertTextAtCursor(textareaRef.current, tokens.join(' '), value, onValueChange)
+  }
+
+  /** 粘贴的绝对路径类型不支持：把路径填回输入框（原文本已 preventDefault 拦下） */
+  const insertRejectedPath = (path: string): void => {
+    insertTextAtCursor(textareaRef.current, quotePath(path), value, onValueChange)
   }
 
   /** 删除缩略图时同步删掉正文里的引用标记 */
@@ -226,7 +234,7 @@ export default function ComposerBar({
               return
             }
             const text = event.clipboardData.getData('text')
-            if (onPaste(text)) event.preventDefault()
+            if (onPaste(text, insertRejectedPath)) event.preventDefault()
           }}
         />
         <div className="work-input-actions">

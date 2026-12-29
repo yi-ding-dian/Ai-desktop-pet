@@ -2,13 +2,13 @@
 import { useRef, type DragEvent as ReactDragEvent, type ReactElement } from 'react'
 import type { ExecutionMode } from '../../../../electron/ipc/channels'
 import AttachmentStrip from '../../input/AttachmentStrip'
+import { refToken, removeRefToken, type AttachedFile } from '../../input/inline-ref'
 import {
-  insertRefToken,
-  refToken,
-  removeRefToken,
-  type AttachedFile
-} from '../../input/inline-ref'
-import { clipboardFileList } from '../../../modules/chat/file-support'
+  clipboardFileList,
+  insertTextAtCursor,
+  quotePath
+} from '../../../modules/chat/file-support'
+import type { AttachAddResult } from '../hooks/useTaskAttachments'
 import TaskModeSelector, { MODE_HINTS } from './TaskModeSelector'
 
 function PaperclipIcon(): ReactElement {
@@ -38,13 +38,13 @@ export interface NewTaskPanelProps {
   /** 轻提示（如"已设为默认工作区"），不是错误 */
   notice?: string | null
   onTaskChange: (value: string) => void
-  onDrop: (event: ReactDragEvent<HTMLDivElement>) => Promise<AttachedFile[]>
+  onDrop: (event: ReactDragEvent<HTMLDivElement>) => Promise<AttachAddResult>
   onRemoveAttachment: (path: string) => void
-  /** 粘贴的是本机绝对路径时返回 true（并异步读取文件） */
-  onPaste: (text: string) => boolean
-  /** 剪贴板里的文件/图片对象（与拖拽共用附件逻辑），返回新增附件 */
-  onPasteFiles: (files: File[]) => Promise<AttachedFile[]>
-  onPickFiles: () => Promise<AttachedFile[]>
+  /** 粘贴的是本机绝对路径时返回 true（并异步读取文件）；不支持的路径经 onRejectedPath 填回输入框 */
+  onPaste: (text: string, onRejectedPath?: (path: string) => void) => boolean
+  /** 剪贴板里的文件/图片对象（与拖拽共用附件逻辑），返回新增附件与不支持类型的文件 */
+  onPasteFiles: (files: File[]) => Promise<AttachAddResult>
+  onPickFiles: () => Promise<AttachAddResult>
   onPickWorkspace: () => void
   onSetDefaultWorkspace: () => void
   /** 工作区是否已通过主进程校验（开始与设为默认都要求 true） */
@@ -93,13 +93,19 @@ export default function NewTaskPanel({
 }: NewTaskPanelProps): ReactElement {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
-  /** 新增附件后，把 [图片1] / [文件1.pdf] 插到光标处 */
-  const insertFiles = (added: AttachedFile[]): void => {
-    if (added.length === 0) return
-    const token = added
-      .map((file) => refToken(file.ref ?? file.name))
-      .join(' ')
-    insertRefToken(textareaRef.current, token, task, onTaskChange)
+  /** 新增附件后，把 [图片1] / [文件1.pdf] 插到光标处；不支持类型的文件直接插绝对路径 */
+  const insertFiles = (result: AttachAddResult): void => {
+    const tokens = [
+      ...result.added.map((file) => refToken(file.ref ?? file.name)),
+      ...result.rejected.map((file) => quotePath(file.path))
+    ]
+    if (tokens.length === 0) return
+    insertTextAtCursor(textareaRef.current, tokens.join(' '), task, onTaskChange)
+  }
+
+  /** 粘贴的绝对路径类型不支持：把路径填回输入框（原文本已 preventDefault 拦下） */
+  const insertRejectedPath = (path: string): void => {
+    insertTextAtCursor(textareaRef.current, quotePath(path), task, onTaskChange)
   }
 
   /** 删除缩略图时同步删掉正文里的引用标记，避免指向不存在的附件 */
@@ -140,7 +146,7 @@ export default function NewTaskPanel({
               return
             }
             const text = event.clipboardData.getData('text')
-            if (onPaste(text)) event.preventDefault()
+            if (onPaste(text, insertRejectedPath)) event.preventDefault()
           }}
         />
         <div

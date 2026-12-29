@@ -76,6 +76,11 @@ function extractEntries(dataTransfer: DataTransfer | null): RawEntry[] {
   return entries
 }
 
+/** 拖拽里的原始本地路径（系统文件/文件夹 pathFor、文件页自定义 MIME）；保持顺序与重复项 */
+export function extractDropPaths(dataTransfer: DataTransfer | null): string[] {
+  return extractEntries(dataTransfer).map((entry) => entry.path)
+}
+
 export async function resolveTaskDrop(
   dataTransfer: DataTransfer | null
 ): Promise<TaskDropResolved> {

@@ -30,6 +30,47 @@ const WORD_EXTENSIONS = new Set(['docx', 'docm'])
 const EXCEL_EXTENSIONS = new Set(['xlsx', 'xlsm'])
 const PDF_EXTENSIONS = new Set(['pdf'])
 
+/** 路径用单引号包起来（填进输入框的统一形式：'文件路径'；2026-12-29 用户定稿） */
+export function quotePath(path: string): string {
+  return `'${path}'`
+}
+
+/** 不支持类型的文件路径 → 插进输入框的文本（单引号包裹、空格分隔） */
+export function unsupportedPathsText(files: readonly PickedFile[]): string {
+  return files
+    .map((file) => file.path)
+    .filter((path) => path.length > 0)
+    .map(quotePath)
+    .join(' ')
+}
+
+/**
+ * 在输入框光标处插入文本（前后自动补一个空格隔开已有内容），光标移到插入之后。
+ * 用于把不支持类型的文件路径填进输入框（input / textarea 通用）。
+ */
+export function insertTextAtCursor(
+  el: HTMLInputElement | HTMLTextAreaElement | null,
+  text: string,
+  value: string,
+  onChange: (next: string) => void
+): void {
+  if (!text) return
+  const start = el?.selectionStart ?? value.length
+  const end = el?.selectionEnd ?? start
+  const before = value.slice(0, start)
+  const after = value.slice(end)
+  const sepBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : ''
+  const sepAfter = after.length > 0 && !/^\s/.test(after) ? ' ' : ''
+  const insertion = sepBefore + text + sepAfter
+  onChange(before + insertion + after)
+  requestAnimationFrame(() => {
+    if (!el) return
+    el.focus()
+    const pos = start + insertion.length
+    el.setSelectionRange(pos, pos)
+  })
+}
+
 export const SUPPORTED_FILE_HINT =
   '目前支持：文本/代码、图片（PNG/JPEG/WebP/GIF）、PDF、Word（.docx/.docm）、Excel（.xlsx/.xlsm）。'
 
