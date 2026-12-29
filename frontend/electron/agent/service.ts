@@ -78,7 +78,7 @@ import {
 } from './memory/reflection'
 import { nextActiveTiming } from './runtime/active-timer'
 import { SessionSkills } from './runtime/session-skills'
-import { ReminderBridge } from './runtime/reminders-bridge'
+import { ReminderBridge, injectUserNotice } from './runtime/reminders-bridge'
 import { ReflectionRunner } from './runtime/reflection-runner'
 import { mcpManager } from '../mcp/manager'
 import { MCP_SYSTEM_HINT } from '../mcp/tools'
@@ -685,21 +685,8 @@ export class AgentService {
     session.firstWriteConfirmed = false
     this.audit('mode-change', { id: session.state.id, mode })
     if (session.agent) {
-      const message = {
-        role: 'system' as const,
-        content: buildModeInstruction(mode, process.platform),
-        timestamp: Date.now()
-      }
-      try {
-        if (session.running || session.state.status === 'waiting') {
-          session.agent.steer(message)
-        } else {
-          session.agent.state.messages = [...session.agent.state.messages, message]
-        }
-      } catch (err) {
-        // 提示词更新失败不影响权限切换（policy 每次读实时 mode）
-        console.warn('[agent] 模式说明注入失败：', (err as Error).message)
-      }
+      // 尾部 user 提醒：中途 system 消息会被 pi-ai 折叠到开头，打穿 DeepSeek 前缀缓存
+      injectUserNotice(session, buildModeInstruction(mode, process.platform))
     }
     if (session.state.id === this.activeId) this.push(true)
     this.pushTasks()

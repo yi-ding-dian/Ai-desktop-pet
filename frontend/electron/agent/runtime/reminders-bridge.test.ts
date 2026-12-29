@@ -10,11 +10,10 @@ function check(name: string, ok: boolean, detail?: string): void {
   else failures.push(detail ? `${name}: ${detail}` : name)
 }
 
-const steered: string[] = []
-const pushed: string[] = []
+const steered: Array<{ role?: string; content: string }> = []
 const fakeAgent = {
-  steer(message: { content: string }): void {
-    steered.push(message.content)
+  steer(message: { role?: string; content: string }): void {
+    steered.push(message)
   },
   state: { messages: [] as unknown[] }
 }
@@ -42,14 +41,20 @@ send('c1', 'search_text', { query: 'a' }, '没有找到「a」（扫描 20 个�
 check('一次零命中不提醒', traces.length === 0 && steered.length === 0)
 send('c2', 'search_text', { query: 'b' }, '没有找到「b」（扫描 20 个文件）')
 check('两次零命中写 reminder 轨迹', traces.length === 1 && traces[0]?.type === 'reminder')
-check('提醒注入 agent.steer', steered.length === 1 && steered[0].includes('search_text'))
+check('提醒注入 agent.steer', steered.length === 1 && steered[0].content.includes('search_text'))
+check('提醒用尾部 user 消息（不用 system，避免折叠到开头打穿前缀缓存）', steered[0]?.role === 'user' && steered[0].content.startsWith('（系统提醒）'))
 check('提醒写审计', audits.some((a) => a.event === 'reminder'))
 send('c3', 'search_text', { query: 'c' }, '命中一行')
 check('非触发记录不产生新提醒', traces.length === 1)
 
-// 非运行状态：append messages 而不是 steer
+// waiting 状态：走 steer；非运行空闲：直接追加到消息尾部
+const waitingSteered: Array<{ role?: string; content?: string }> = []
+const waitingMessages: unknown[] = []
 const waitingSession = {
-  agent: { steer: () => undefined, state: { messages: [] as unknown[] } },
+  agent: {
+    steer: (message: { role?: string; content?: string }) => waitingSteered.push(message),
+    state: { messages: waitingMessages }
+  },
   running: false,
   round: 1,
   state: { status: 'waiting' }
@@ -64,7 +69,13 @@ bridge2.handleRecord('t2', { type: 'tool_call', at: 1, round: 1, turn: 1, toolCa
 bridge2.handleRecord('t2', { type: 'tool_result', at: 2, round: 1, turn: 1, toolCallId: 'r1', name: 'read_file', isError: false, output: 'x' })
 bridge2.handleRecord('t2', { type: 'tool_call', at: 3, round: 1, turn: 1, toolCallId: 'r2', name: 'read_file', args: { path: 'a.ts' } })
 bridge2.handleRecord('t2', { type: 'tool_result', at: 4, round: 1, turn: 1, toolCallId: 'r2', name: 'read_file', isError: false, output: 'x' })
-check('waiting 状态用 steer 注入（与 setMode 一致）', true)
+check(
+  'waiting 状态用 steer 注入尾部 user 提醒',
+  waitingSteered.length === 1 &&
+    waitingSteered[0].role === 'user' &&
+    String(waitingSteered[0].content).startsWith('（系统提醒）') &&
+    waitingMessages.length === 0
+)
 
 // clear 后重新计数
 send('d1', 'bash', { command: 'echo hi' }, 'hi')

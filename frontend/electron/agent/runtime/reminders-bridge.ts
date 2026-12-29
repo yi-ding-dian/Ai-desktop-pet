@@ -1,6 +1,6 @@
 /**
  * 防绕路提醒桥（2026-12-28 从 service.ts 抽出）：
- * 消费轨迹记录 → PathReminderTracker 状态机 → 追加 reminder 轨迹 + 注入 system 提醒。
+ * 消费轨迹记录 → PathReminderTracker 状态机 → 追加 reminder 轨迹 + 注入尾部 user 提醒。
  */
 import { PathReminderTracker, type ReminderEvent, type ReminderRecord } from '../core/reminders'
 import type { Session } from '../core/session'
@@ -13,11 +13,22 @@ export interface ReminderBridgeDeps {
   now?: () => number
 }
 
-/** 向模型注入一条 system 提示（不进步骤流；复用模式切换的注入方式） */
-export function injectSystemNotice(session: Session, content: string, now = Date.now()): void {
+/** 系统提醒的文本前缀（以 user 消息注入，模型能区分不是用户说的） */
+const NOTICE_PREFIX = '（系统提醒）'
+
+/**
+ * 向模型注入一条尾部提醒（不进步骤流）。
+ *
+ * 用 user 角色而不是 system（2026-12-29）：deepseek-flash 的 pi-ai 定义没开
+ * supportsMidConvoSystemMessages，中途 system 消息会被折叠拼接到请求开头的
+ * system prompt，导致 DeepSeek 前缀缓存整体失效（轨迹实测：每次提醒后下一轮
+ * 全量 miss，只剩公共前缀 ~1.5k 命中）。追加在对话尾部的 user 消息不改动
+ * 已有前缀，只 miss 提醒本身。
+ */
+export function injectUserNotice(session: Session, content: string, now = Date.now()): void {
   const agent = session.agent
   if (!agent) return
-  const message = { role: 'system' as const, content, timestamp: now }
+  const message = { role: 'user' as const, content: `${NOTICE_PREFIX}${content}`, timestamp: now }
   try {
     if (session.running || session.state.status === 'waiting') agent.steer(message)
     else agent.state.messages = [...agent.state.messages, message]
@@ -52,7 +63,7 @@ export class ReminderBridge {
         kind: event.kind,
         text: event.text
       })
-      injectSystemNotice(session, event.text, now)
+      injectUserNotice(session, event.text, now)
       this.deps.audit('reminder', { id: taskId, kind: event.kind })
     }
     return events
