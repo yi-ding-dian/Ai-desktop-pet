@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import type {
+  AgentAckBatch,
   AgentAttachment,
   AgentSourceItem,
   AgentStatus,
@@ -52,6 +53,10 @@ export interface PersistedSession {
   attachments?: AgentAttachment[]
   summary?: string
   error?: string
+  /** 文件改动已处理到第几轮（用户轮次 1 起；2026-12-29；旧记录没有） */
+  ackedRound?: number
+  /** 每次「标记本轮已处理」的批次记录（2026-12-29；旧记录没有） */
+  ackedBatches?: AgentAckBatch[]
 }
 
 export interface PersistedState {

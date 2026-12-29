@@ -173,6 +173,21 @@ export interface AgentSetModePayload {
   mode: ExecutionMode
 }
 
+/** 标记文件改动已处理到第几轮（2026-12-29；round 为用户轮次，1 起） */
+export interface AgentAckChangesPayload {
+  /** 任务 id；缺省 = 当前任务 */
+  id?: string
+  round: number
+}
+
+/** 一次「标记本轮已处理」的批次（2026-12-29）：从上次批次之后一轮到 toRound 的改动一次归档 */
+export interface AgentAckBatch {
+  /** 本批次归档到的用户轮次（含此轮及之前未归档的轮次） */
+  toRound: number
+  /** 点击时间（ms；旧数据兜底为 0） */
+  at: number
+}
+
 /** 计划任务「按此执行」：只能切到可执行的模式 */
 export interface AgentExecutePlanPayload {
   id: string
@@ -249,6 +264,10 @@ export interface AgentState {
   attachments?: AgentAttachment[]
   /** 失败原因（已脱敏） */
   error?: string
+  /** 文件改动已处理到第几轮（用户轮次 1 起；缺省/0 = 未处理；2026-12-29） */
+  ackedRound?: number
+  /** 每次「标记本轮已处理」的批次记录（按点击顺序；2026-12-29；旧数据只有 ackedRound） */
+  ackedBatches?: AgentAckBatch[]
 }
 
 /** 左侧任务列表的一行（不含步骤明细） */

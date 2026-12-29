@@ -263,6 +263,10 @@ export function restoreSession(record: {
   attachments?: AgentAttachment[]
   /** 累计执行时长（2026-12-28；旧记录缺省按墙钟总时长兜底） */
   activeMs?: number
+  /** 文件改动已处理到第几轮（2026-12-29；旧记录没有） */
+  ackedRound?: number
+  /** 每次「标记本轮已处理」的批次记录（2026-12-29；旧记录没有） */
+  ackedBatches?: Array<{ toRound: number; at: number }>
 }): Session {
   const mode = normalizeMode(record.mode)
   const interrupted =
@@ -311,6 +315,25 @@ export function restoreSession(record: {
       sources: Array.isArray(record.sources) ? record.sources : [],
       ...(restoredAttachments.length > 0 ? { attachments: restoredAttachments } : {}),
       summary: record.summary,
+      ...(typeof record.ackedRound === 'number' && record.ackedRound > 0
+        ? { ackedRound: record.ackedRound }
+        : {}),
+      ...(Array.isArray(record.ackedBatches) && record.ackedBatches.length > 0
+        ? {
+            ackedBatches: record.ackedBatches
+              .filter(
+                (item) =>
+                  item &&
+                  typeof item.toRound === 'number' &&
+                  Number.isFinite(item.toRound) &&
+                  item.toRound > 0
+              )
+              .map((item) => ({
+                toRound: Math.floor(item.toRound),
+                at: typeof item.at === 'number' && Number.isFinite(item.at) ? item.at : 0
+              }))
+          }
+        : {}),
       error: interrupted
         ? record.status === 'queued'
           ? '应用重启，排队任务已取消'

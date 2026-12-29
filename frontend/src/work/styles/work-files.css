@@ -1175,3 +1175,148 @@ body.work-files-resizing * {
   font-size: 12px;
   line-height: 1.7;
 }
+
+/* ---------- 轮次切换（2026-12-29）：标签显示输入 16 字摘要，悬浮全文 ---------- */
+
+.work-files-round-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.work-root .work-files-round-btn {
+  max-width: 320px;
+  gap: 4px;
+}
+
+.work-files-round-text {
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-files-round-caret {
+  flex: none;
+  opacity: 0.7;
+  font-size: 10px;
+}
+
+.work-files-round-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.work-files-round-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 61;
+  box-sizing: border-box;
+  min-width: 320px;
+  max-width: 460px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 9px;
+  background: var(--ui-panel-strong, var(--ui-panel));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+}
+
+.work-root .work-files-round-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-root .work-files-round-item:hover {
+  background: var(--ui-hover);
+}
+
+.work-root .work-files-round-item.active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+
+.work-files-round-item-main {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-files-round-item.acked .work-files-round-item-main {
+  color: var(--ui-fg-dim);
+}
+
+.work-files-round-item-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.work-files-round-acked {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ui-panel);
+  color: var(--ui-success);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.work-files-round-count {
+  color: var(--ui-fg-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-files-detail-step-round {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 999px;
+  color: var(--ui-fg-dim);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* 已处理批次分组（2026-12-29）：批次头 + 缩进的批次内单轮 */
+.work-files-round-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0;
+  border-top: 1px dashed var(--ui-border-soft);
+  margin-top: 2px;
+}
+
+.work-root .work-files-round-item.work-files-round-batch-head {
+  font-weight: 600;
+}
+
+.work-root .work-files-round-item.work-files-round-item-child {
+  min-height: 24px;
+  padding-left: 22px;
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+}

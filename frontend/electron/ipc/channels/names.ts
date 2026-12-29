@@ -353,6 +353,8 @@ export const IPC_AGENT = {
   ANSWER_QUESTION: 'agent:answer-question',
   /** 切换执行模式（payload: AgentSetModePayload） */
   SET_MODE: 'agent:set-mode',
+  /** 标记文件改动已处理到第 N 轮（payload: AgentAckChangesPayload；2026-12-29） */
+  ACK_CHANGES: 'agent:ack-changes',
   /** 计划任务「按此执行」（payload: AgentExecutePlanPayload） */
   EXECUTE_PLAN: 'agent:execute-plan',
   /** 主 → 工作窗：通知点击后切到指定任务（payload: id） */

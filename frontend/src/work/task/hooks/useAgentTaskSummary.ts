@@ -6,8 +6,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentState } from '../../../../electron/ipc/channels'
 import {
-  collectFileChanges,
+  collectFileChangeRounds,
   fileChangeCounts,
+  pendingChanges,
   type FileChangeCounts
 } from '../../files/lib/file-changes'
 import { agentBridge } from '../agent-bridge'
@@ -50,7 +51,10 @@ export function useAgentTaskSummary(): AgentTaskSummary {
 
   return useMemo(() => {
     const status = state?.status ?? 'idle'
-    const counts = fileChangeCounts(collectFileChanges(state?.steps ?? []))
+    // 只计未处理轮次（已处理轮次不再计入角标；2026-12-29）
+    const counts = fileChangeCounts(
+      pendingChanges(collectFileChangeRounds(state), state?.ackedRound ?? 0)
+    )
     return {
       active: Boolean(state && status !== 'idle' && state.workspace),
       taskId: state?.id ?? '',

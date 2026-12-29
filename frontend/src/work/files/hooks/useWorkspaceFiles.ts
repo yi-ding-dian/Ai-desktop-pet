@@ -12,7 +12,12 @@ import type {
 } from '../../../../electron/ipc/channels'
 import { agentBridge } from '../../task/agent-bridge'
 import { errorText } from '../../task/error-text'
-import { collectFileChanges, type FileChangeMap } from '../lib/file-changes'
+import {
+  collectFileChangeRounds,
+  mergeRoundChanges,
+  type FileChangeMap,
+  type FileChangeRound
+} from '../lib/file-changes'
 
 export interface WorkspaceFilesState {
   /** 当前选中的任务 id（没有任务时为空串） */
@@ -34,8 +39,14 @@ export interface WorkspaceFilesState {
   listingError: string | null
   truncated: boolean
   refresh: () => void
-  /** 本任务改动汇总（path → 状态/行数/步骤） */
+  /** 本任务改动汇总（path → 状态/行数/步骤；全部轮次合并） */
   changes: FileChangeMap
+  /** 按用户轮次分组的改动（含每轮用户输入摘要与时间；2026-12-29） */
+  rounds: FileChangeRound[]
+  /** 已处理到第几轮（用户轮次 1 起；0 = 未处理；2026-12-29） */
+  ackedRound: number
+  /** 每次「标记本轮已处理」的批次记录（按点击顺序；旧数据为空，按 ackedRound 兜底；2026-12-29） */
+  ackedBatches: { toRound: number; at: number }[]
 }
 
 /** 订阅主进程当前任务状态（文件标签独立于任务面板挂载，自己订阅一份） */
@@ -159,10 +170,16 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
     setTick((value) => value + 1)
   }, [])
 
-  const changes = useMemo(
-    () => collectFileChanges(taskActive && taskState ? taskState.steps : []),
+  const rounds = useMemo(
+    () => (taskActive && taskState ? collectFileChangeRounds(taskState) : []),
     [taskActive, taskState]
   )
+  const ackedRound = taskActive && taskState ? (taskState.ackedRound ?? 0) : 0
+  const ackedBatches =
+    taskActive && taskState && Array.isArray(taskState.ackedBatches)
+      ? taskState.ackedBatches
+      : []
+  const changes = useMemo(() => mergeRoundChanges(rounds), [rounds])
 
   return {
     activeTaskId: taskState?.id ?? '',
@@ -179,6 +196,9 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
     listingError,
     truncated: Boolean(listing?.truncated),
     refresh,
-    changes
+    changes,
+    rounds,
+    ackedRound,
+    ackedBatches
   }
 }

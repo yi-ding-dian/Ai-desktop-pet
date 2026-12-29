@@ -65,12 +65,18 @@ import {
 import FilePreview from '../preview/FilePreview'
 import { ContentHitsView, LineResultsView } from './SearchViews'
 import TaskContextBar from '../../shared/TaskContextBar'
+import RoundInputTip from '../../shared/RoundInputTip'
 import {
+  ackBatchGroups,
   buildChangeTree,
   fileChangeCounts,
   listChangedFiles,
+  mergeRoundChanges,
   normalizeChangePath,
+  roundText,
   toAbsPath,
+  type FileChangeEntry,
+  type FileChangeMap,
   type FileChangeStatus
 } from '../lib/file-changes'
 import {
@@ -142,6 +148,22 @@ const VIEW_DEFS: { key: ViewMode; label: string }[] = [
   { key: 'grid', label: '浏览' }
 ]
 
+/** 空改动表（无选中轮次时复用；避免每次新建 Map 触发依赖变化） */
+const EMPTY_CHANGES: FileChangeMap = new Map()
+
+/** 批次时间（HH:mm） */
+function formatBatchTime(ms: number): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return ''
+  const date = new Date(ms)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** 批次轮次范围文字：单个轮次显示「第 1 轮」，多轮显示「第 2–4 轮」 */
+function batchRangeText(fromRound: number, toRound: number): string {
+  return fromRound === toRound ? `第 ${fromRound} 轮` : `第 ${fromRound}–${toRound} 轮`
+}
+
 function loadView(): ViewMode {
   try {
     const saved = localStorage.getItem(VIEW_KEY)
@@ -210,13 +232,23 @@ export default function FileBrowser({
     listingError,
     truncated,
     refresh,
-    changes
+    rounds,
+    ackedRound,
+    ackedBatches
   } = useWorkspaceFiles()
 
   const [view, setView] = useState<ViewMode>(loadView)
   const [filters, setFilters] = useState<Set<FileChangeStatus>>(() => new Set())
   /** 「仅看改动」：平铺列出本任务全部改动文件（不选具体类型时用；2026-12-27） */
   const [onlyChanges, setOnlyChanges] = useState(false)
+  /**
+   * 轮次选择（2026-12-29）：'latest' = 自动跟随最新未处理有改动轮次；'all' = 全部轮次累计；
+   * number = 指定单轮；{ batchIndex } = 已处理批次（按点击批次的合并改动）
+   */
+  const [roundSel, setRoundSel] = useState<'latest' | 'all' | number | { batchIndex: number }>(
+    'latest'
+  )
+  const [roundMenuOpen, setRoundMenuOpen] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   /** 树视图重挂载用（刷新时让已展开的目录重新取数据） */
@@ -241,6 +273,50 @@ export default function FileBrowser({
   } | null>(null)
   const [dropActive, setDropActive] = useState(false)
   const dropDepthRef = useRef(0)
+
+  // ---- 按用户轮次过滤改动（2026-12-29）----
+  const pendingChangedRounds = useMemo(
+    () => rounds.filter((item) => item.round > ackedRound && item.counts.total > 0),
+    [rounds, ackedRound]
+  )
+  const latestPendingRound = pendingChangedRounds[pendingChangedRounds.length - 1] ?? null
+  const lastChangedRound = useMemo(() => {
+    for (let index = rounds.length - 1; index >= 0; index -= 1) {
+      if (rounds[index].counts.total > 0) return rounds[index]
+    }
+    return null
+  }, [rounds])
+  const allChanges = useMemo(() => mergeRoundChanges(rounds), [rounds])
+  const allCounts = useMemo(() => fileChangeCounts(allChanges), [allChanges])
+  /** 已处理批次分组（按每次点击「标记本轮已处理」的批次；2026-12-29） */
+  const batchGroups = useMemo(
+    () => ackBatchGroups(rounds, ackedBatches, ackedRound),
+    [rounds, ackedBatches, ackedRound]
+  )
+  const batchSel =
+    typeof roundSel === 'object' && roundSel !== null ? roundSel.batchIndex : null
+  const selectedBatch = useMemo(
+    () => (batchSel === null ? null : (batchGroups.find((item) => item.index === batchSel) ?? null)),
+    [batchGroups, batchSel]
+  )
+  const showingAllRounds = roundSel === 'all'
+  const selectedRound = useMemo(() => {
+    if (roundSel === 'latest') return latestPendingRound
+    if (roundSel === 'all' || typeof roundSel !== 'number') return null
+    return rounds.find((item) => item.round === roundSel) ?? null
+  }, [roundSel, latestPendingRound, rounds])
+  const changes = useMemo<FileChangeMap>(() => {
+    if (showingAllRounds) return allChanges
+    if (selectedBatch) return selectedBatch.changes
+    return selectedRound ? selectedRound.changes : EMPTY_CHANGES
+  }, [showingAllRounds, allChanges, selectedBatch, selectedRound])
+  /** 标记已处理的目标轮次：显示某轮就标记该轮；全部轮次 → 最后一个有改动的轮次 */
+  const ackTargetRound = showingAllRounds
+    ? (lastChangedRound?.round ?? rounds[rounds.length - 1]?.round ?? 0)
+    : selectedBatch
+      ? selectedBatch.toRound
+      : (selectedRound?.round ?? 0)
+  const ackDone = ackTargetRound > 0 && ackTargetRound <= ackedRound
 
   // ---- 隐藏文件开关（2026-12-27，对齐 svn-git：默认隐藏 . 开头的条目） ----
   const [showHidden, setShowHidden] = useState<boolean>(loadShowHidden)
@@ -318,6 +394,8 @@ export default function FileBrowser({
     setNameError(null)
     setDropActive(false)
     dropDepthRef.current = 0
+    setRoundSel('latest')
+    setRoundMenuOpen(false)
     setConflictAsk((current) => {
       current?.resolve(null)
       return null
@@ -334,7 +412,17 @@ export default function FileBrowser({
     if (focusAppliedRef.current === key) return
     focusAppliedRef.current = key
     const target = normalizeChangePath(focus.rel)
-    const entry = changes.get(target)
+    // 目标文件可能属于任意一轮改动：切到包含它的最后一轮（2026-12-29）
+    let entry: FileChangeEntry | undefined
+    let foundRound: number | null = null
+    for (let index = rounds.length - 1; index >= 0; index -= 1) {
+      const candidate = rounds[index].changes.get(target)
+      if (!candidate) continue
+      entry = candidate
+      foundRound = rounds[index].round
+      break
+    }
+    if (foundRound !== null) setRoundSel(foundRound)
     searchSeqRef.current += 1
     setNotice(null)
     setQuery('')
@@ -353,7 +441,7 @@ export default function FileBrowser({
     // 已删除的文件不在目录里：切到「删除」改动筛选（平铺列表）才能选中并显示详情
     setFilters(new Set<FileChangeStatus>(entry?.change === 'deleted' ? ['deleted'] : []))
     onFocusFileHandled?.(focus.tick)
-  }, [focusFile, workspace, changes, setRel, onFocusFileHandled])
+  }, [focusFile, workspace, rounds, setRel, onFocusFileHandled])
 
   // 选中任务默认视角（2026-12-27）：
   //  - 有改动 → 「仅看改动」+ 树（先看这个任务改了什么）；不写 localStorage，目录浏览的视图偏好保留；
@@ -370,7 +458,8 @@ export default function FileBrowser({
     if (autoTaskRef.current === id) return
     autoTaskRef.current = id
     if (focusFile && focusFile.workspace === workspace) return
-    if (changes.size > 0) {
+    // 有未处理改动 → 先看最新一轮的改动；已处理完 → 回到目录浏览（2026-12-29）
+    if (latestPendingRound) {
       setFilters(new Set())
       setOnlyChanges(true)
       setView('tree')
@@ -378,7 +467,34 @@ export default function FileBrowser({
       setOnlyChanges(false)
       setView(loadView())
     }
-  }, [taskActive, workspace, activeTaskId, changes, focusFile])
+  }, [taskActive, workspace, activeTaskId, latestPendingRound, focusFile])
+
+  /** 切换查看轮次（2026-12-29）：选某轮/全部轮次后直接平铺该轮改动文件 */
+  const chooseRound = useCallback((next: number | 'all'): void => {
+    setRoundSel(next)
+    setRoundMenuOpen(false)
+    setFilters(new Set())
+    setOnlyChanges(true)
+    setSelected(null)
+  }, [])
+
+  /** 查看某个已处理批次（2026-12-29）：平铺该批次合并的改动文件 */
+  const chooseBatch = useCallback((batchIndex: number): void => {
+    setRoundSel({ batchIndex })
+    setRoundMenuOpen(false)
+    setFilters(new Set())
+    setOnlyChanges(true)
+    setSelected(null)
+  }, [])
+
+  // 默认跟随最新未处理轮次：该轮被标记已处理（或新改动消失）→ 自动退出「仅看改动」回到目录
+  useEffect(() => {
+    if (!taskActive || roundSel !== 'latest' || latestPendingRound) return
+    if (!onlyChanges) return
+    setOnlyChanges(false)
+    setSelected(null)
+    setFilters(new Set())
+  }, [taskActive, roundSel, latestPendingRound, onlyChanges])
 
   /** 切回任务标签前：预览有未保存修改时先确认（2026-12-27） */
   const confirmLeavePreview = useCallback(async (): Promise<boolean> => {
@@ -946,6 +1062,28 @@ export default function FileBrowser({
   }
 
   const counts = useMemo(() => fileChangeCounts(changes), [changes])
+  /**
+   * 文件页上下文条统一参数（2026-12-29）：
+   * 轮次标签只放在工具栏的轮次选择器里（不在这里重复显示）；这里保留改动计数/累计/标记已处理。
+   */
+  const contextBarProps = {
+    variant: 'files' as const,
+    taskActive,
+    title: taskTitle,
+    status: taskStatus,
+    counts,
+    totalCount: allCounts.total,
+    onAck:
+      taskActive && ackTargetRound > 0
+        ? (): void => {
+            if (activeTaskId) {
+              void agentBridge()?.ackChanges?.({ id: activeTaskId, round: ackTargetRound })
+            }
+          }
+        : undefined,
+    acked: ackDone,
+    onShowTask: showTask
+  }
   const filtering = filters.size > 0
   /** 「仅看改动」生效：没选具体类型时平铺列出全部改动 */
   const showingChangesAll = onlyChanges && !filtering
@@ -1190,14 +1328,7 @@ export default function FileBrowser({
         {sidebar}
         <div className="task-main">
           <div className="work-files" ref={filesRef}>
-            <TaskContextBar
-              variant="files"
-              taskActive={taskActive}
-              title={taskTitle}
-              status={taskStatus}
-              counts={counts}
-              onShowTask={showTask}
-            />
+            <TaskContextBar {...contextBarProps} />
             <FilePreview
               key={`${workspace}|${previewRel}`}
               workspace={workspace}
@@ -1232,14 +1363,7 @@ export default function FileBrowser({
               松开：复制到 {rel || '工作区根目录'}
             </div>
           ) : null}
-          <TaskContextBar
-            variant="files"
-            taskActive={taskActive}
-            title={taskTitle}
-            status={taskStatus}
-            counts={counts}
-            onShowTask={showTask}
-          />
+          <TaskContextBar {...contextBarProps} />
           <header className="work-files-bar">
             <div className="work-files-tools">
               <div className="work-files-group" role="group" aria-label="目录导航">
@@ -1269,6 +1393,181 @@ export default function FileBrowser({
                   隐藏文件
                 </button>
               </div>
+              {taskActive && rounds.length > 0 ? (
+                <div className="work-files-group work-files-round-group" role="group" aria-label="轮次">
+                  <div className="work-files-round-wrap">
+                    <button
+                      type="button"
+                      className="work-files-tool work-files-round-btn"
+                      aria-haspopup="menu"
+                      aria-expanded={roundMenuOpen}
+                      title="按用户轮次查看改动：标签显示输入前 16 字，悬浮看完整输入"
+                      onClick={() => setRoundMenuOpen((open) => !open)}
+                    >
+                      {showingAllRounds ? (
+                        <span className="work-files-round-text">全部轮次</span>
+                      ) : selectedBatch ? (
+                        <RoundInputTip
+                          className="work-files-round-text"
+                          round={selectedBatch.toRound}
+                          input=""
+                          entries={selectedBatch.rounds.map((item) => ({
+                            round: item.round,
+                            input: item.input,
+                            startedAt: item.startedAt
+                          }))}
+                        >
+                          {`已处理批次 ${selectedBatch.index} · ${batchRangeText(
+                            selectedBatch.fromRound,
+                            selectedBatch.toRound
+                          )}`}
+                        </RoundInputTip>
+                      ) : selectedRound ? (
+                        <RoundInputTip
+                          className="work-files-round-text"
+                          round={selectedRound.round}
+                          input={selectedRound.input}
+                          startedAt={selectedRound.startedAt}
+                        >
+                          {roundText(selectedRound)}
+                        </RoundInputTip>
+                      ) : (
+                        <span className="work-files-round-text">已处理完</span>
+                      )}
+                      <span className="work-files-round-caret" aria-hidden="true">
+                        ▾
+                      </span>
+                    </button>
+                    {roundMenuOpen ? (
+                      <>
+                        <div
+                          className="work-files-round-mask"
+                          onClick={() => setRoundMenuOpen(false)}
+                        />
+                        <div className="work-files-round-menu" role="menu" aria-label="选择轮次">
+                          <button
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={showingAllRounds}
+                            className={`work-files-round-item${showingAllRounds ? ' active' : ''}`}
+                            onClick={() => chooseRound('all')}
+                          >
+                            <span className="work-files-round-item-main">全部轮次</span>
+                            <span className="work-files-round-item-meta">
+                              <span className="work-files-round-count">{allCounts.total}</span>
+                            </span>
+                          </button>
+                          {/* 已处理批次（2026-12-29）：每次点「标记本轮已处理」一个批次；批次头点选看合并改动 */}
+                          {batchGroups.map((group) => {
+                            const batchActive = batchSel === group.index
+                            return (
+                              <div className="work-files-round-batch" key={group.index}>
+                                <button
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={batchActive}
+                                  className={`work-files-round-item work-files-round-batch-head${
+                                    batchActive ? ' active' : ''
+                                  }`}
+                                  onClick={() => chooseBatch(group.index)}
+                                >
+                                  <RoundInputTip
+                                    className="work-files-round-item-main"
+                                    round={group.toRound}
+                                    input=""
+                                    entries={group.rounds.map((item) => ({
+                                      round: item.round,
+                                      input: item.input,
+                                      startedAt: item.startedAt
+                                    }))}
+                                  >
+                                    {`已处理 ${group.index} · ${batchRangeText(
+                                      group.fromRound,
+                                      group.toRound
+                                    )}`}
+                                    {group.at > 0 ? ` · ${formatBatchTime(group.at)}` : ''}
+                                  </RoundInputTip>
+                                  <span className="work-files-round-item-meta">
+                                    <span className="work-files-round-acked">已处理</span>
+                                    <span className="work-files-round-count">
+                                      {group.counts.total}
+                                    </span>
+                                  </span>
+                                </button>
+                                {group.rounds.map((item) => {
+                                  const roundActive =
+                                    !showingAllRounds &&
+                                    !selectedBatch &&
+                                    selectedRound?.round === item.round
+                                  return (
+                                    <button
+                                      key={item.round}
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={roundActive}
+                                      className={`work-files-round-item work-files-round-item-child${
+                                        roundActive ? ' active' : ''
+                                      }`}
+                                      onClick={() => chooseRound(item.round)}
+                                    >
+                                      <RoundInputTip
+                                        className="work-files-round-item-main"
+                                        round={item.round}
+                                        input={item.input}
+                                        startedAt={item.startedAt}
+                                      >
+                                        {roundText(item)}
+                                      </RoundInputTip>
+                                      <span className="work-files-round-item-meta">
+                                        <span className="work-files-round-count">
+                                          {item.counts.total}
+                                        </span>
+                                      </span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )
+                          })}
+                          {/* 未处理轮次（round > ackedRound） */}
+                          {rounds
+                            .filter((item) => item.round > ackedRound)
+                            .map((item) => {
+                              const active =
+                                !showingAllRounds &&
+                                !selectedBatch &&
+                                selectedRound?.round === item.round
+                              return (
+                                <button
+                                  key={item.round}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={active}
+                                  className={`work-files-round-item${active ? ' active' : ''}`}
+                                  onClick={() => chooseRound(item.round)}
+                                >
+                                  <RoundInputTip
+                                    className="work-files-round-item-main"
+                                    round={item.round}
+                                    input={item.input}
+                                    startedAt={item.startedAt}
+                                  >
+                                    {roundText(item)}
+                                  </RoundInputTip>
+                                  <span className="work-files-round-item-meta">
+                                    <span className="work-files-round-count">
+                                      {item.counts.total}
+                                    </span>
+                                  </span>
+                                </button>
+                              )
+                            })}
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
               {taskActive ? (
                 <div className="work-files-group" role="group" aria-label="变更筛选">
                   {FILTER_DEFS.map((def) => {
@@ -1503,6 +1802,7 @@ export default function FileBrowser({
               <FileDetail
                 path={selected}
                 change={changes.get(selected)}
+                rounds={rounds}
                 onClose={() => setSelected(null)}
                 onShowInTask={showTaskAtStep}
               />

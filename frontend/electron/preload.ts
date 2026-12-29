@@ -11,6 +11,7 @@ import {
   IPC_BALL_ANIMATION,
   IPC_REMINDER_LIST,
   IPC_WORK,
+  type AgentAckChangesPayload,
   type AgentApprovePayload,
   type AgentExecutePlanPayload,
   type AgentFollowUpPayload,
@@ -667,6 +668,10 @@ const api: PetBridgeApi = {
 
     setMode(payload: AgentSetModePayload): Promise<{ ok: boolean; error?: string }> {
       return ipcRenderer.invoke(IPC_AGENT.SET_MODE, payload)
+    },
+
+    ackChanges(payload: AgentAckChangesPayload): Promise<{ ok: boolean; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.ACK_CHANGES, payload)
     },
 
     executePlan(payload: AgentExecutePlanPayload): Promise<{ ok: boolean; error?: string }> {

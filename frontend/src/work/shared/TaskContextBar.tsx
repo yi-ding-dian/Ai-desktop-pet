@@ -2,10 +2,14 @@
  * 「任务 / 文件」共用的当前任务上下文条（2026-12-27）：
  * 两个标签都在顶部显示同一条「当前会话 · 状态 · 本次改动 N 个文件」，并可互相跳转，
  * 让人一眼看出文件页显示的就是当前任务的工作区与改动。
+ *
+ * 2026-12-29：支持按用户轮次展示（轮次标签 16 字摘要 + 悬浮全文）、累计计数与
+ * 「标记本轮已处理」（已处理轮次从当前改动统计隐藏，数据保留可按轮次回看）。
  */
 import type { ReactElement } from 'react'
 import type { AgentState } from '../../../electron/ipc/channels'
-import type { FileChangeCounts } from '../files/lib/file-changes'
+import { roundText, type FileChangeCounts } from '../files/lib/file-changes'
+import RoundInputTip from './RoundInputTip'
 
 const STATUS_TEXT: Record<AgentState['status'], string> = {
   idle: '待命',
@@ -26,6 +30,18 @@ export interface TaskContextBarProps {
   title?: string
   status?: AgentState['status']
   counts?: FileChangeCounts
+  /** 当前展示轮次（2026-12-29）：标签自动拼「第 N 轮 · 摘要」，悬浮显示完整输入 */
+  roundInfo?: { round: number; input: string; startedAt: number } | null
+  /** 自定义轮次标签文字（如「全部轮次」；缺省用 roundText(roundInfo)） */
+  roundLabel?: string
+  /** 全部轮次的累计改动文件数（传了显示「· 累计 M」） */
+  totalCount?: number
+  /** 标记当前轮改动已处理（已处理轮次从当前改动统计隐藏；2026-12-29） */
+  onAck?: () => void
+  /** 当前轮已经是已处理状态 */
+  acked?: boolean
+  /** 改动计数说明（title 悬浮；缺省为工具改动口径说明） */
+  countsScopeTitle?: string
   /** task 变体：切到文件标签 */
   onShowFiles?: () => void
   /** task 变体：关闭横幅（有新文件改动时会再次显示；2026-12-28） */
@@ -42,6 +58,12 @@ export default function TaskContextBar({
   title,
   status = 'idle',
   counts = EMPTY_COUNTS,
+  roundInfo = null,
+  roundLabel,
+  totalCount,
+  onAck,
+  acked = false,
+  countsScopeTitle,
   onShowFiles,
   onClose,
   onShowTask
@@ -69,10 +91,31 @@ export default function TaskContextBar({
         {text}
       </span>
       <span className={`work-ctx-status work-ctx-status-${status}`}>{statusText}</span>
+      {roundInfo ? (
+        <>
+          <span className="work-ctx-sep">·</span>
+          <RoundInputTip
+            className="work-ctx-round"
+            round={roundInfo.round}
+            input={roundInfo.input}
+            startedAt={roundInfo.startedAt}
+          >
+            {roundLabel ?? roundText(roundInfo)}
+          </RoundInputTip>
+        </>
+      ) : roundLabel ? (
+        <>
+          <span className="work-ctx-sep">·</span>
+          <span className="work-ctx-round">{roundLabel}</span>
+        </>
+      ) : null}
       <span className="work-ctx-sep">·</span>
       <span
         className="work-ctx-changes"
-        title={`本任务改动：新增 ${counts.created} · 修改 ${counts.modified} · 删除 ${counts.deleted}`}
+        title={
+          countsScopeTitle ??
+          `当前改动：新增 ${counts.created} · 修改 ${counts.modified} · 删除 ${counts.deleted}（仅统计 edit_file / write_file / delete_path 成功执行的改动）`
+        }
       >
         本次改动 <b>{counts.total}</b> 个文件
         {counts.total > 0 ? (
@@ -88,7 +131,21 @@ export default function TaskContextBar({
             ) : null}
           </span>
         ) : null}
+        {totalCount !== undefined && totalCount !== counts.total ? (
+          <span className="work-ctx-total"> · 累计 {totalCount}</span>
+        ) : null}
       </span>
+      {onAck ? (
+        <button
+          type="button"
+          className="work-ctx-action work-ctx-ack"
+          disabled={acked}
+          title="标记当前轮改动已处理：从当前改动统计中隐藏（数据保留，可在轮次里回看）"
+          onClick={onAck}
+        >
+          {acked ? '已处理 ✓' : '标记本轮已处理'}
+        </button>
+      ) : null}
       {variant === 'task' ? (
         <button
           type="button"

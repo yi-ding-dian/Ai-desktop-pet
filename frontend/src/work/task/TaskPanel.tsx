@@ -58,7 +58,13 @@ import { useTaskStatus } from './model-status/useTaskStatus'
 import TaskContextMenu, { type TaskMenu } from './components/TaskContextMenu'
 import TraceDrawer from './trace/TraceDrawer'
 import TaskContextBar from '../shared/TaskContextBar'
-import { collectFileChanges, fileChangeCounts } from '../files/lib/file-changes'
+import {
+  collectFileChangeRounds,
+  fileChangeCounts,
+  lastPendingChangedRound,
+  mergeRoundChanges,
+  pendingChanges
+} from '../files/lib/file-changes'
 
 const STATUS_TEXT: Record<AgentState['status'], string> = {
   idle: '待命',
@@ -450,11 +456,19 @@ export default function TaskPanel({
     }
   }, [focusStep, locateStep])
 
-  /** 本次任务改动统计（上下文条用；与标签上「文件 N」角标同口径） */
-  const taskCounts = useMemo(
-    () => fileChangeCounts(collectFileChanges(state?.steps ?? [])),
-    [state?.steps]
-  )
+  /** 按用户轮次分组的改动 + 未处理计数（上下文条/横幅用；与标签上「文件 N」角标同口径；2026-12-29） */
+  const roundData = useMemo(() => {
+    const rounds = collectFileChangeRounds(state)
+    const acked = state?.ackedRound ?? 0
+    return {
+      rounds,
+      acked,
+      pendingCounts: fileChangeCounts(pendingChanges(rounds, acked)),
+      totalCount: fileChangeCounts(mergeRoundChanges(rounds)).total,
+      current: lastPendingChangedRound(rounds, acked)
+    }
+  }, [state])
+  const taskCounts = roundData.pendingCounts
   /** 计划卡累计执行时长（2026-12-28）：只累计 preparing/running（不含等待确认/间隔） */
   const activeElapsedMs = useMemo(() => {
     const base = state?.activeMs ?? 0
@@ -1110,6 +1124,25 @@ export default function TaskPanel({
                 title={state.task}
                 status={state.status}
                 counts={taskCounts}
+                totalCount={roundData.totalCount}
+                roundInfo={
+                  roundData.current
+                    ? {
+                        round: roundData.current.round,
+                        input: roundData.current.input,
+                        startedAt: roundData.current.startedAt
+                      }
+                    : null
+                }
+                onAck={
+                  roundData.current
+                    ? () => {
+                        const target = roundData.current
+                        if (!state.id || !target) return
+                        void agentBridge()?.ackChanges?.({ id: state.id, round: target.round })
+                      }
+                    : undefined
+                }
                 onShowFiles={onShowFiles}
                 onClose={() => {
                   if (state.id) setDismissedBanner({ taskId: state.id, sig: changeSignature })

@@ -355,3 +355,97 @@
   background: var(--ui-hover);
   color: var(--ui-fg);
 }
+
+/* ---------- 轮次标签 / 悬浮全文 / 标记已处理（2026-12-29） ---------- */
+
+.work-ctx-round {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 999px;
+  color: var(--ui-fg-dim);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.work-ctx-bar-task .work-ctx-round {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 180px;
+}
+
+.work-ctx-total {
+  color: var(--ui-fg-faint);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-root .work-ctx-action.work-ctx-ack {
+  border-color: var(--ui-border-soft);
+}
+
+.work-root .work-ctx-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+  color: var(--ui-success);
+  border-color: transparent;
+  background: transparent;
+}
+
+/* 轮次输入悬浮全文（RoundInputTip，portal 到 .work-root） */
+.work-round-tip {
+  position: fixed;
+  z-index: 420;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+  background: var(--ui-panel-strong, var(--ui-panel));
+  color: var(--ui-fg);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+  pointer-events: auto;
+}
+
+.work-round-tip-head {
+  margin-bottom: 4px;
+  color: var(--ui-fg-dim);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.work-round-tip-time {
+  color: var(--ui-fg-faint);
+  font-weight: 400;
+}
+
+.work-round-tip-input {
+  max-height: 200px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ui-fg);
+  font-size: 12px;
+}
+
+.work-round-tip-extra {
+  margin-top: 6px;
+  color: var(--ui-fg-faint);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* 批次悬浮全文：多轮分段显示（RoundInputTip entries 模式；2026-12-29） */
+.work-round-tip-entry + .work-round-tip-entry {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ui-border-soft);
+}

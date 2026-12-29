@@ -4,12 +4,14 @@
  */
 import type { ReactElement } from 'react'
 import TaskDiff from '../../task/agent-flow/TaskDiff'
+import RoundInputTip from '../../shared/RoundInputTip'
 import { MiniIcon } from './FileIcons'
 import {
   baseName,
   fileChangeLabel,
   fileChangeLetter,
-  type FileChangeEntry
+  type FileChangeEntry,
+  type FileChangeRound
 } from '../lib/file-changes'
 
 function clock(ms: number): string {
@@ -22,12 +24,15 @@ function clock(ms: number): string {
 export default function FileDetail({
   path,
   change,
+  rounds = [],
   onClose,
   onShowInTask
 }: {
   /** 相对工作区的文件路径 */
   path: string
   change?: FileChangeEntry
+  /** 全部轮次（步骤按轮显示「第 N 轮」标签，悬浮看该轮完整输入；2026-12-29） */
+  rounds?: readonly FileChangeRound[]
   onClose: () => void
   /** 任务/文件联动：切回任务标签并定位到该步骤（2026-12-27） */
   onShowInTask?: (stepId: string) => void
@@ -83,6 +88,21 @@ export default function FileDetail({
           change.steps.map((step, index) => (
             <div className="work-files-detail-step" key={`${step.stepId}:${index}`}>
               <div className="work-files-detail-step-head">
+                {step.round
+                  ? (() => {
+                      const roundItem = rounds.find((item) => item.round === step.round)
+                      return roundItem ? (
+                        <RoundInputTip
+                          className="work-files-detail-step-round"
+                          round={roundItem.round}
+                          input={roundItem.input}
+                          startedAt={roundItem.startedAt}
+                        >
+                          第 {roundItem.round} 轮
+                        </RoundInputTip>
+                      ) : null
+                    })()
+                  : null}
                 <span className={`work-files-detail-step-kind kind-${step.change}`}>
                   {fileChangeLabel(step.change)}
                 </span>

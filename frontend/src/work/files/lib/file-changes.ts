@@ -4,6 +4,10 @@
  * 数据来源：步骤上的 fileChange（edit_file / write_file / delete_path，主进程在工具
  * 开始前记下，随步骤一起落盘）+ diff 摘要（+/- 行数）。只统计执行成功（status='done'）的步骤；
  * bash 里 mv/rm/sed 之类的改动不在统计内（工具改动口径，UI 上注明）。
+ *
+ * 2026-12-29：新增按用户轮次分组（collectFileChangeRounds / mergeRoundChanges）。
+ * 轮次来源：第 1 轮 = 任务原话（state.task），之后每个 kind='round' 追问步骤各算一轮；
+ * 轮次标签展示用户输入摘要（16 字）+ 悬浮全文。已处理轮次（ackedRound）只隐藏不删除。
  */
 import type {
   AgentFileChangeKind,
@@ -19,6 +23,8 @@ export interface FileChangeStepRef {
   title: string
   /** 该步骤自身的操作类型（同一文件可能先新增再修改） */
   change: FileChangeStatus
+  /** 该步骤所属用户轮次（1 起；2026-12-29） */
+  round?: number
   startedAt: number
   added: number
   deleted: number
@@ -57,8 +63,8 @@ function nextStatus(previous: FileChangeStatus | undefined, kind: FileChangeStat
   return previous === 'created' ? 'created' : 'modified'
 }
 
-/** 汇总任务步骤里所有成功的文件改动 */
-export function collectFileChanges(steps: readonly AgentStep[]): FileChangeMap {
+/** 汇总一批步骤里所有成功的文件改动（round 有值时写到每个步骤引用上） */
+function collectFromSteps(steps: readonly AgentStep[], round?: number): FileChangeMap {
   const map: FileChangeMap = new Map()
   for (const step of steps) {
     if (step.kind !== 'tool' || step.status !== 'done') continue
@@ -83,6 +89,7 @@ export function collectFileChanges(steps: readonly AgentStep[]): FileChangeMap {
       stepId: step.id,
       title: step.title,
       change: kind,
+      ...(round !== undefined ? { round } : {}),
       startedAt: step.startedAt,
       added,
       deleted,
@@ -90,6 +97,11 @@ export function collectFileChanges(steps: readonly AgentStep[]): FileChangeMap {
     })
   }
   return map
+}
+
+/** 汇总任务步骤里所有成功的文件改动 */
+export function collectFileChanges(steps: readonly AgentStep[]): FileChangeMap {
+  return collectFromSteps(steps)
 }
 
 export interface FileChangeCounts {
@@ -228,4 +240,219 @@ export function buildChangeTree(entries: readonly FileChangeEntry[]): ChangeTree
   }
   sortNodes(roots)
   return roots
+}
+
+// ---------------------------------------------------------------- 用户轮次（2026-12-29）
+
+/** 轮次标签里用户输入的展示字数（用户定稿） */
+export const ROUND_INPUT_SUMMARY_CHARS = 16
+
+/** 按用户轮次归组的改动（含没有改动的轮次，便于展示每轮用户输入摘要） */
+export interface FileChangeRound {
+  /** 用户可见轮次（1 起：1 = 首轮任务原话，之后每次追问各一轮） */
+  round: number
+  /** 该轮用户完整输入（首轮取任务原话；追问取 round 步骤 title） */
+  input: string
+  /** 该轮用户输入时间（首轮 = 任务开始时间；追问 = round 步骤时间） */
+  startedAt: number
+  /** 该轮改动汇总（path → 状态/行数/步骤） */
+  changes: FileChangeMap
+  counts: FileChangeCounts
+  added: number
+  deleted: number
+}
+
+export interface FileChangeRoundState {
+  task?: string
+  steps?: readonly AgentStep[]
+  /** 任务开始时间（首轮没有 round 步骤时的时间兜底） */
+  startedAt?: number
+}
+
+/** 轮次标签摘要：折叠空白后取前 maxChars 个字符（按码点，避免 emoji 截半），超长加 … */
+export function summarizeRoundInput(
+  input: string,
+  maxChars = ROUND_INPUT_SUMMARY_CHARS
+): string {
+  const flat = input.replace(/\s+/g, ' ').trim()
+  const chars = Array.from(flat)
+  if (chars.length <= maxChars) return flat
+  return `${chars.slice(0, maxChars).join('')}…`
+}
+
+/** 轮次标签文字：第 N 轮 · 输入摘要（输入为空时只显示 第 N 轮） */
+export function roundText(
+  item: Pick<FileChangeRound, 'round' | 'input'>,
+  maxChars = ROUND_INPUT_SUMMARY_CHARS
+): string {
+  const summary = summarizeRoundInput(item.input, maxChars)
+  return summary ? `第 ${item.round} 轮 · ${summary}` : `第 ${item.round} 轮`
+}
+
+/**
+ * 按用户轮次汇总改动：steps 里 kind='round' 的追问步骤是轮次边界；
+ * 第一个 round 步骤之前的所有步骤属于第 1 轮（首轮任务原话 = state.task）。
+ * 没有 round 步骤的旧任务/单轮任务只返回第 1 轮。
+ */
+export function collectFileChangeRounds(
+  state: FileChangeRoundState | null | undefined
+): FileChangeRound[] {
+  if (!state) return []
+  const steps = state.steps ?? []
+  const firstStart = steps[0]?.startedAt ?? state.startedAt ?? 0
+  const buckets: {
+    round: number
+    input: string
+    startedAt: number
+    steps: AgentStep[]
+  }[] = []
+  let current = {
+    round: 1,
+    input: (state.task ?? '').trim(),
+    startedAt: state.startedAt ?? firstStart,
+    steps: [] as AgentStep[]
+  }
+  for (const step of steps) {
+    if (step.kind === 'round') {
+      buckets.push(current)
+      current = {
+        round: current.round + 1,
+        input: (step.title ?? '').trim(),
+        startedAt: step.startedAt || firstStart,
+        steps: []
+      }
+      continue
+    }
+    current.steps.push(step)
+  }
+  buckets.push(current)
+  return buckets.map((bucket) => {
+    const changes = collectFromSteps(bucket.steps, bucket.round)
+    let added = 0
+    let deleted = 0
+    for (const entry of changes.values()) {
+      added += entry.added
+      deleted += entry.deleted
+    }
+    return {
+      round: bucket.round,
+      input: bucket.input,
+      startedAt: bucket.startedAt || firstStart,
+      changes,
+      counts: fileChangeCounts(changes),
+      added,
+      deleted
+    }
+  })
+}
+
+/** 合并多个轮次的改动（按轮顺序累加；状态按发生顺序流转；步骤引用保留各自 round） */
+export function mergeRoundChanges(
+  rounds: readonly Pick<FileChangeRound, 'changes'>[]
+): FileChangeMap {
+  const merged: FileChangeMap = new Map()
+  for (const item of rounds) {
+    for (const entry of item.changes.values()) {
+      let target = merged.get(entry.path)
+      if (!target) {
+        target = { path: entry.path, change: entry.change, added: 0, deleted: 0, steps: [] }
+        merged.set(entry.path, target)
+      } else {
+        target.change = nextStatus(target.change, entry.change)
+      }
+      target.added += entry.added
+      target.deleted += entry.deleted
+      target.steps.push(...entry.steps)
+    }
+  }
+  return merged
+}
+
+/** 未处理轮次（round > ackedRound） */
+export function pendingRounds(
+  rounds: readonly FileChangeRound[],
+  ackedRound = 0
+): FileChangeRound[] {
+  return rounds.filter((item) => item.round > ackedRound)
+}
+
+/** 未处理改动合集（任务横幅 / 文件标签角标计数用） */
+export function pendingChanges(
+  rounds: readonly FileChangeRound[],
+  ackedRound = 0
+): FileChangeMap {
+  return mergeRoundChanges(pendingRounds(rounds, ackedRound))
+}
+
+/** 未处理轮次里最后一个有改动的轮次（没有返回 null；用于「本轮改动」标签与标记已处理目标） */
+export function lastPendingChangedRound(
+  rounds: readonly FileChangeRound[],
+  ackedRound = 0
+): FileChangeRound | null {
+  for (let index = rounds.length - 1; index >= 0; index -= 1) {
+    const item = rounds[index]
+    if (item.round <= ackedRound) break
+    if (item.counts.total > 0) return item
+  }
+  return null
+}
+
+/** 一次「标记本轮已处理」的批次（与主进程 AgentAckBatch 对齐；2026-12-29） */
+export interface AckBatch {
+  /** 本批次归档到的用户轮次 */
+  toRound: number
+  /** 点击时间（ms；旧数据兜底 0） */
+  at: number
+}
+
+/** 已处理批次分组（按点击顺序；用于菜单按批次回看） */
+export interface AckBatchGroup {
+  /** 批次序号（1 起，按点击顺序） */
+  index: number
+  fromRound: number
+  toRound: number
+  at: number
+  /** 本批次覆盖的轮次（连续区间） */
+  rounds: FileChangeRound[]
+  changes: FileChangeMap
+  counts: FileChangeCounts
+}
+
+/**
+ * 把已处理轮次按点击批次分组：
+ * - 正常：按 ackedBatches 顺序，每批覆盖 (上一批 toRound+1 .. 本批 toRound)；
+ * - 兼容旧数据：只有 ackedRound 没有批次记录时，视为一个批次；batch 记录落后于 ackedRound 时补一段。
+ */
+export function ackBatchGroups(
+  rounds: readonly FileChangeRound[],
+  batches: readonly AckBatch[] | undefined,
+  ackedRound = 0
+): AckBatchGroup[] {
+  const normalized: AckBatch[] = []
+  let prev = 0
+  for (const item of batches ?? []) {
+    if (!item || !Number.isFinite(item.toRound)) continue
+    const to = Math.max(0, Math.floor(item.toRound))
+    if (to <= prev) continue
+    normalized.push({ toRound: to, at: Number.isFinite(item.at) ? item.at : 0 })
+    prev = to
+  }
+  if (ackedRound > prev) normalized.push({ toRound: Math.floor(ackedRound), at: 0 })
+  const groups: AckBatchGroup[] = []
+  let from = 1
+  normalized.forEach((batch, position) => {
+    const covered = rounds.filter((item) => item.round >= from && item.round <= batch.toRound)
+    const changes = mergeRoundChanges(covered)
+    groups.push({
+      index: position + 1,
+      fromRound: from,
+      toRound: batch.toRound,
+      at: batch.at,
+      rounds: covered,
+      changes,
+      counts: fileChangeCounts(changes)
+    })
+    from = batch.toRound + 1
+  })
+  return groups
 }

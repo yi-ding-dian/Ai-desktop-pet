@@ -116,6 +116,7 @@ import {
   type TasksListener
 } from './core/session'
 import type {
+  AgentAckChangesPayload,
   AgentApprovalRequest,
   AgentAttachment,
   AgentAttention,
@@ -700,6 +701,33 @@ export class AgentService {
         console.warn('[agent] 模式说明注入失败：', (err as Error).message)
       }
     }
+    if (session.state.id === this.activeId) this.push(true)
+    this.pushTasks()
+    this.scheduleSave()
+    return { ok: true }
+  }
+
+  /**
+   * 标记文件改动已处理到第 N 轮（2026-12-29）：已处理轮次从「当前改动」统计里隐藏，
+   * 步骤/diff 数据保留可回溯。只前进不后退（传更小的值直接视为已完成）。
+   */
+  acknowledgeChanges(payload: AgentAckChangesPayload): { ok: boolean; error?: string } {
+    this.ensureLoaded()
+    const session = payload?.id ? this.sessions.get(payload.id) : this.activeSession()
+    if (!session) return { ok: false, error: '任务不存在' }
+    // 用户可见轮次：首轮 1 + 每条 round 追问步骤各算一轮
+    const maxRound = 1 + session.state.steps.filter((step) => step.kind === 'round').length
+    const requested = Math.floor(Number(payload?.round))
+    if (!Number.isFinite(requested) || requested < 0) return { ok: false, error: '轮次无效' }
+    const next = Math.min(requested, maxRound)
+    if ((session.state.ackedRound ?? 0) >= next) return { ok: true }
+    session.state.ackedRound = next
+    // 批次记录（2026-12-29）：每次点击保留一条，供按「已处理批次」回看
+    const batches = Array.isArray(session.state.ackedBatches)
+      ? [...session.state.ackedBatches]
+      : []
+    batches.push({ toRound: next, at: Date.now() })
+    session.state.ackedBatches = batches
     if (session.state.id === this.activeId) this.push(true)
     this.pushTasks()
     this.scheduleSave()
@@ -1742,7 +1770,11 @@ export class AgentService {
             attachmentPaths: session.attachmentPaths,
             ...(session.attachments.length > 0 ? { attachments: session.attachments } : {}),
             summary: session.state.summary,
-            error: session.state.error
+            error: session.state.error,
+            ...(session.state.ackedRound ? { ackedRound: session.state.ackedRound } : {}),
+            ...(session.state.ackedBatches && session.state.ackedBatches.length > 0
+              ? { ackedBatches: session.state.ackedBatches.map((item) => ({ ...item })) }
+              : {})
           })
         )
       }

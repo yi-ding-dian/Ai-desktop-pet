@@ -8,7 +8,9 @@
 import assert from 'node:assert/strict'
 import type { AgentStep } from '../../../../electron/ipc/channels'
 import {
+  ackBatchGroups,
   buildChangeTree,
+  collectFileChangeRounds,
   collectFileChanges,
   fileChangeCounts,
   fileChangeLabel,
@@ -16,9 +18,14 @@ import {
   formatFileSize,
   formatMtime,
   joinRel,
+  lastPendingChangedRound,
   listChangedFiles,
   matchesChangeFilter,
+  mergeRoundChanges,
   normalizeChangePath,
+  pendingChanges,
+  roundText,
+  summarizeRoundInput,
   toAbsPath
 } from './file-changes'
 import { buildCrumbs, itemsFromChanges, itemsFromEntries, parentRel } from './file-item'
@@ -206,6 +213,187 @@ function main(): void {
     assert.equal(formatMtime(new Date(2026, 0, 5, 8, 7).getTime(), now), '1/5 08:07')
     assert.equal(formatMtime(new Date(2025, 0, 5, 8, 7).getTime(), now), '2025/1/5 08:07')
     assert.equal(formatMtime(0, now), '—')
+  })
+
+  check('collectFileChangeRounds：首轮=task、round 步骤切轮、轮内改动与步骤归属', () => {
+    const roundSteps: AgentStep[] = [
+      step({
+        id: 's1',
+        startedAt: 10,
+        fileChange: { path: 'src/a.ts', change: 'modified' },
+        diff: { path: 'src/a.ts', lines: [], added: 2, deleted: 1 }
+      }),
+      {
+        id: 'round-1',
+        kind: 'round',
+        title: '第二轮：再改一下 b.ts',
+        status: 'done',
+        startedAt: 50,
+        endedAt: 50
+      },
+      step({
+        id: 's2',
+        startedAt: 60,
+        fileChange: { path: 'src/b.ts', change: 'created' },
+        diff: { path: 'src/b.ts', lines: [], added: 5, deleted: 0 }
+      }),
+      step({
+        id: 's3',
+        startedAt: 61,
+        fileChange: { path: 'src/b.ts', change: 'modified' },
+        diff: { path: 'src/b.ts', lines: [], added: 1, deleted: 0 }
+      }),
+      {
+        id: 'round-2',
+        kind: 'round',
+        title: '第三轮：只问问题',
+        status: 'done',
+        startedAt: 90,
+        endedAt: 90
+      },
+      step({ id: 's4', kind: 'text', title: '回答', startedAt: 95 })
+    ]
+    const rounds = collectFileChangeRounds({
+      task: '第一轮：改 a.ts',
+      steps: roundSteps,
+      startedAt: 1
+    })
+    assert.equal(rounds.length, 3)
+    assert.equal(rounds[0].round, 1)
+    assert.equal(rounds[0].input, '第一轮：改 a.ts')
+    assert.equal(rounds[0].startedAt, 1)
+    assert.deepEqual(rounds[0].counts, { total: 1, created: 0, modified: 1, deleted: 0 })
+    assert.equal(rounds[0].added, 2)
+    assert.equal(rounds[0].deleted, 1)
+    assert.equal(rounds[0].changes.get('src/a.ts')?.steps[0].round, 1)
+    assert.equal(rounds[1].round, 2)
+    assert.equal(rounds[1].input, '第二轮：再改一下 b.ts')
+    assert.equal(rounds[1].startedAt, 50)
+    assert.deepEqual(rounds[1].counts, { total: 1, created: 1, modified: 0, deleted: 0 })
+    const bSteps = rounds[1].changes.get('src/b.ts')?.steps ?? []
+    assert.equal(bSteps.length, 2)
+    assert.equal(bSteps[0].round, 2)
+    assert.equal(bSteps[1].round, 2)
+    assert.equal(rounds[2].round, 3)
+    assert.equal(rounds[2].counts.total, 0)
+  })
+
+  check('collectFileChangeRounds：旧任务没有 round 步骤只算第 1 轮；空状态返回空', () => {
+    const rounds = collectFileChangeRounds({ task: '旧任务', steps, startedAt: 7 })
+    assert.equal(rounds.length, 1)
+    assert.equal(rounds[0].round, 1)
+    assert.equal(rounds[0].input, '旧任务')
+    assert.equal(rounds[0].counts.total, 2)
+    assert.deepEqual(collectFileChangeRounds(null), [])
+  })
+
+  check('summarizeRoundInput / roundText：折叠空白、16 字截断按码点不截半', () => {
+    assert.equal(summarizeRoundInput('  你好\n  世界  '), '你好 世界')
+    const long = '一二三四五六七八九十一二三四五六七'
+    assert.equal(summarizeRoundInput(long), '一二三四五六七八九十一二三四五六…')
+    const emoji = '😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀'
+    const summary = summarizeRoundInput(emoji)
+    assert.equal(Array.from(summary).length, 17)
+    assert.equal(Array.from(summary).pop(), '…')
+    assert.equal(roundText({ round: 2, input: '把 .pro 拖进来' }), '第 2 轮 · 把 .pro 拖进来')
+    assert.equal(roundText({ round: 1, input: '   ' }), '第 1 轮')
+  })
+
+  check('pendingChanges / lastPendingChangedRound / mergeRoundChanges：已处理轮次隐藏可回溯', () => {
+    const roundSteps: AgentStep[] = [
+      step({
+        id: 's1',
+        fileChange: { path: 'src/a.ts', change: 'modified' },
+        diff: { path: 'src/a.ts', lines: [], added: 2, deleted: 1 }
+      }),
+      {
+        id: 'round-1',
+        kind: 'round',
+        title: '第二轮',
+        status: 'done',
+        startedAt: 50,
+        endedAt: 50
+      },
+      step({
+        id: 's2',
+        fileChange: { path: 'src/b.ts', change: 'created' },
+        diff: { path: 'src/b.ts', lines: [], added: 5, deleted: 0 }
+      })
+    ]
+    const rounds = collectFileChangeRounds({ task: '第一轮', steps: roundSteps, startedAt: 1 })
+    // 未处理：两轮都算
+    const all = pendingChanges(rounds, 0)
+    assert.deepEqual([...all.keys()].sort(), ['src/a.ts', 'src/b.ts'])
+    assert.equal(lastPendingChangedRound(rounds, 0)?.round, 2)
+    // 第 1 轮已处理：只剩第 2 轮改动，最后有改动轮次仍是第 2 轮
+    const afterFirst = pendingChanges(rounds, 1)
+    assert.deepEqual([...afterFirst.keys()], ['src/b.ts'])
+    assert.equal(fileChangeCounts(afterFirst).total, 1)
+    assert.equal(lastPendingChangedRound(rounds, 1)?.round, 2)
+    // 第 2 轮也处理：未处理为空，可回溯全部轮次合并
+    assert.equal(pendingChanges(rounds, 2).size, 0)
+    assert.equal(lastPendingChangedRound(rounds, 2), null)
+    const merged = mergeRoundChanges(rounds)
+    assert.deepEqual([...merged.keys()].sort(), ['src/a.ts', 'src/b.ts'])
+    assert.equal(merged.get('src/b.ts')?.steps[0].round, 2)
+  })
+
+  check('ackBatchGroups：按点击批次分组（第 1 轮 / 第 2–4 轮 / 第 5–6 轮）', () => {
+    // 6 轮，每轮改一个文件
+    const steps: AgentStep[] = []
+    for (let round = 1; round <= 6; round += 1) {
+      if (round > 1) {
+        steps.push({
+          id: `round-${round - 1}`,
+          kind: 'round',
+          title: `第${round}轮输入`,
+          status: 'done',
+          startedAt: round * 10,
+          endedAt: round * 10
+        })
+      }
+      steps.push(
+        step({
+          id: `s${round}`,
+          startedAt: round * 10 + 1,
+          fileChange: { path: `f${round}.ts`, change: 'modified' },
+          diff: { path: `f${round}.ts`, lines: [], added: round, deleted: 0 }
+        })
+      )
+    }
+    const rounds = collectFileChangeRounds({ task: '第1轮输入', steps, startedAt: 5 })
+    assert.equal(rounds.length, 6)
+    const batches = [
+      { toRound: 1, at: 100 },
+      { toRound: 4, at: 200 },
+      { toRound: 6, at: 300 }
+    ]
+    const groups = ackBatchGroups(rounds, batches, 6)
+    assert.equal(groups.length, 3)
+    assert.deepEqual(
+      groups.map((g) => [g.index, g.fromRound, g.toRound, g.at, g.rounds.length, g.counts.total]),
+      [
+        [1, 1, 1, 100, 1, 1],
+        [2, 2, 4, 200, 3, 3],
+        [3, 5, 6, 300, 2, 2]
+      ]
+    )
+    assert.deepEqual([...groups[1].changes.keys()].sort(), ['f2.ts', 'f3.ts', 'f4.ts'])
+    // 旧数据：只有 ackedRound 没有批次 → 一个批次兜底
+    const legacy = ackBatchGroups(rounds, undefined, 4)
+    assert.equal(legacy.length, 1)
+    assert.equal(legacy[0].fromRound, 1)
+    assert.equal(legacy[0].toRound, 4)
+    assert.equal(legacy[0].at, 0)
+    assert.equal(legacy[0].counts.total, 4)
+    // 批次记录落后于 ackedRound → 补一段
+    const partial = ackBatchGroups(rounds, [{ toRound: 1, at: 100 }], 3)
+    assert.equal(partial.length, 2)
+    assert.equal(partial[1].fromRound, 2)
+    assert.equal(partial[1].toRound, 3)
+    assert.equal(partial[1].at, 0)
+    // 没有已处理 → 空
+    assert.deepEqual(ackBatchGroups(rounds, [], 0), [])
   })
 
   console.log('file-changes.test 全部通过')

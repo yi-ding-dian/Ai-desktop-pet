@@ -1,6 +1,7 @@
 /** preload 通过 contextBridge 暴露给渲染进程的白名单 API（window.pet）。 */
 import type { MoveResult, Point, Rect, WindowGeometry } from '../../window'
 import type {
+  AgentAckChangesPayload,
   AgentApprovePayload,
   AgentExecutePlanPayload,
   AgentFollowUpPayload,
@@ -394,6 +395,8 @@ export interface PetBridgeApi {
     answerQuestion(payload: AgentQuestionAnswerPayload): Promise<{ ok: boolean; error?: string }>
     /** 切换执行模式 */
     setMode(payload: AgentSetModePayload): Promise<{ ok: boolean; error?: string }>
+    /** 标记文件改动已处理到第 N 轮（已处理轮次从当前改动统计隐藏，仍可回溯；2026-12-29） */
+    ackChanges(payload: AgentAckChangesPayload): Promise<{ ok: boolean; error?: string }>
     /** 计划任务「按此执行」 */
     executePlan(payload: AgentExecutePlanPayload): Promise<{ ok: boolean; error?: string }>
     /** 订阅「切到某个任务」（通知点击）；返回取消订阅函数 */
