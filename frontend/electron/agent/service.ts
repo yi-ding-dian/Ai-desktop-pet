@@ -41,7 +41,11 @@ import { createTools, describeToolCall, type ApprovalDescription } from './tools
 import { decideToolCall, MUTATION_TOOL_NAMES } from './core/policy'
 import { MAX_PARALLEL_TASKS, findRunnableIndex, type QueueItem } from './core/queue'
 import { resolveWorkspace } from './workspace/workspace'
-import { lastAssistantFailure } from './model/model-failure'
+import {
+  dropLastFailureMessage,
+  isRetryableModelFailure,
+  lastAssistantFailure
+} from './model/model-failure'
 import { loadSessions, saveSessions, type PersistedSession, type PersistedState } from './conversation/store'
 import {
   deleteTranscript,
@@ -131,6 +135,10 @@ import type {
   AgentTraceRecord,
   ExecutionMode
 } from './types'
+
+/** 模型请求临时失败时的整轮自动重试间隔（2026-12-29）：前三次 3 分钟，第 4 次 5 分钟，第 5 次 10 分钟 */
+const TURN_RETRY_DELAYS_MS = [180_000, 180_000, 180_000, 300_000, 600_000]
+const TURN_MAX_RETRIES = TURN_RETRY_DELAYS_MS.length
 
 export class AgentService {
   private sessions = new Map<string, Session>()
@@ -1248,6 +1256,26 @@ export class AgentService {
     if (session.state.id === this.activeId) this.push(true)
   }
 
+  /**
+   * 重试前等待：期间暂停任务总超时计时（重试等待不算执行时长，结束后重新计时）；
+   * 用户取消或任务被删除时返回 false。
+   */
+  private async waitBeforeRetry(session: Session, delayMs: number): Promise<boolean> {
+    this.clearTaskTimer(session)
+    const deadline = Date.now() + delayMs
+    for (;;) {
+      if ((session.state.status as AgentState['status']) === 'cancelled') return false
+      if (!this.sessions.has(session.state.id)) return false
+      const left = deadline - Date.now()
+      if (left <= 0) break
+      await new Promise((resolve) => setTimeout(resolve, Math.min(left, 250)))
+    }
+    session.taskTimer = setTimeout(() => {
+      this.cancel(session.state.id, 'timeout')
+    }, TASK_TIMEOUT_MS)
+    return true
+  }
+
   /** 跑一轮对话：首轮与继续追问共用（定时器、完成/失败收尾、槽位释放） */
   private async executeTurn(
     session: Session,
@@ -1286,9 +1314,36 @@ export class AgentService {
       if ((session.state.status as AgentState['status']) === 'cancelled') return
       // pi-agent 把 API/鉴权错误放在最后一条 assistant 消息的 stopReason=error 上正常返回，
       // 不抛异常；不检查会把失败误标成「已完成」，界面也不会提示（2026-10-26 DeepSeek 401）。
-      const failure = readTurnFailure(agent)
+      // 临时性失败（超时/网络/429/5xx）自动整轮重试（2026-12-29）：去掉末尾失败消息后
+      // agent.continue() 用同一份历史重发，前缀不变、缓存继续命中。
+      let failure = readTurnFailure(agent)
+      let retried = 0
+      while (failure && isRetryableModelFailure(failure) && retried < TURN_MAX_RETRIES) {
+        const delay = TURN_RETRY_DELAYS_MS[retried]
+        if (!dropLastFailureMessage(agent.state.messages)) break
+        retried += 1
+        this.pushNoticeStep(
+          session,
+          `模型请求失败，${Math.max(1, Math.round(delay / 1000))} 秒后自动重试（${retried}/${TURN_MAX_RETRIES}）`,
+          sanitizeError(failure)
+        )
+        this.audit('model-retry', {
+          id: session.state.id,
+          attempt: retried,
+          error: sanitizeError(failure)
+        })
+        if (!(await this.waitBeforeRetry(session, delay))) return
+        try {
+          await agent.continue()
+        } catch (err) {
+          failure = (err as Error)?.message ?? String(err)
+          break
+        }
+        if ((session.state.status as AgentState['status']) === 'cancelled') return
+        failure = readTurnFailure(agent)
+      }
       if (failure) {
-        this.failTurn(session, failure)
+        this.failTurn(session, retried > 0 ? `${failure}（已自动重试 ${retried} 次）` : failure)
         return
       }
       session.state.summary = this.translator.extractSummary(agent)

@@ -23,3 +23,30 @@ export function lastAssistantFailure(messages: readonly unknown[]): string | nul
   }
   return null
 }
+
+/**
+ * 可重试判定（2026-12-29）：只有临时性故障才整轮重发——
+ * 超时/网络/流中断/429/5xx 重试；鉴权、请求非法、上下文超长、取消直接失败。
+ */
+const NON_RETRYABLE_FAILURE_RE =
+  /\b(400|401|403|404|422)\b|unauthori[sz]ed|forbidden|invalid[_ ]?api|api[_ ]?key|authentication|permission denied|content[_ ]?policy|safety|invalid[_ ]?request|context[_ ]?(length|window)|maximum context|too many tokens|abort/i
+const RETRYABLE_FAILURE_RE =
+  /timed? ?out|timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ENOTFOUND|EAI_AGAIN|socket hang up|UND_ERR|fetch failed|network|stream (disconnected|closed|terminated)|connection (error|reset|closed|lost)|other side closed|server[_ ]?error|internal server|bad gateway|service unavailable|gateway timeout|overloaded|rate limit|too many requests|\b(408|409|429|500|502|503|504)\b/i
+
+export function isRetryableModelFailure(message: string): boolean {
+  const text = (message ?? '').trim()
+  if (!text) return false
+  if (NON_RETRYABLE_FAILURE_RE.test(text)) return false
+  return RETRYABLE_FAILURE_RE.test(text)
+}
+
+/**
+ * 移除末尾的失败 assistant 消息（stopReason=error）：agent.continue() 要求最后一条
+ * 不是 assistant，pop 后从原历史重发，前缀不变、缓存继续命中。
+ */
+export function dropLastFailureMessage(messages: unknown[]): boolean {
+  const last = messages[messages.length - 1] as ModelMessage | null
+  if (last?.role !== 'assistant' || last.stopReason !== 'error') return false
+  messages.pop()
+  return true
+}

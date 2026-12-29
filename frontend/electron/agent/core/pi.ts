@@ -12,6 +12,7 @@ import {
 } from '@earendil-works/pi-agent-core'
 import { createModels, type Message } from '@earendil-works/pi-ai'
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek'
+import { Agent as UndiciAgent, fetch as undiciFetch } from 'undici'
 import { buildAgentSystemPrompt } from './prompt'
 import { COMPACT_INSTRUCTION, COMPACT_SYSTEM_PROMPT } from './compact'
 import type { ExecutionMode } from '../types'
@@ -19,6 +20,54 @@ import type { ExecutionMode } from '../types'
 /** 任务模式支持的思考强度（与 DeepSeek 模型的 thinkingLevelMap 对齐） */
 export type TaskThinkingLevel = 'low' | 'high' | 'max'
 const THINKING_LEVELS: TaskThinkingLevel[] = ['low', 'high', 'max']
+
+/** 模型请求传输层超时与重试（对齐 Claude Code / Codex 的分层做法：2026-12-29） */
+/** 单次请求总超时（与 OpenAI SDK 默认 10 分钟一致） */
+const MODEL_TIMEOUT_MS = 600_000
+/** 等待响应头上限：正常几秒内返回；网关/上游卡死时早超时早重试，不再干等 5 分钟 */
+const MODEL_HEADERS_TIMEOUT_MS = 180_000
+/** 流式读取空档超时：只要持续有 chunk 就不会触发 */
+const MODEL_BODY_TIMEOUT_MS = 300_000
+/** pi-ai 传输层重试次数（超时/连接错误/429/5xx，指数退避） */
+const MODEL_MAX_RETRIES = 3
+
+type ModelFetch = typeof globalThis.fetch
+
+/** 自定义 undici fetch：把 headersTimeout/bodyTimeout 调到与 SDK 超时匹配（在浏览器环境返回 undefined） */
+function buildModelFetch(): ModelFetch | undefined {
+  if (typeof process === 'undefined' || !process.versions?.node) return undefined
+  const dispatcher = new UndiciAgent({
+    headersTimeout: MODEL_HEADERS_TIMEOUT_MS,
+    bodyTimeout: MODEL_BODY_TIMEOUT_MS,
+    connectTimeout: 30_000
+  })
+  return ((input: Parameters<ModelFetch>[0], init?: Parameters<ModelFetch>[1]) =>
+    undiciFetch(input as never, { ...(init as Record<string, unknown>), dispatcher } as never)) as ModelFetch
+}
+
+/** 连接池单例：整个进程复用一个 dispatcher，避免每次请求新建连接池 */
+let cachedModelFetch: ModelFetch | undefined
+let modelFetchReady = false
+function getModelFetch(): ModelFetch | undefined {
+  if (!modelFetchReady) {
+    cachedModelFetch = buildModelFetch()
+    modelFetchReady = true
+  }
+  return cachedModelFetch
+}
+
+/** 模型请求统一附加参数：自定义 fetch + 超时 + 传输层重试 */
+function modelRequestOptions(): {
+  fetch: ModelFetch | undefined
+  timeoutMs: number
+  maxRetries: number
+} {
+  return {
+    fetch: getModelFetch(),
+    timeoutMs: MODEL_TIMEOUT_MS,
+    maxRetries: MODEL_MAX_RETRIES
+  }
+}
 
 /** 配置值归一化：未知值回退 high */
 export function normalizeThinkingLevel(value: unknown): TaskThinkingLevel {
@@ -113,7 +162,11 @@ export function buildAgent(options: AgentBuildOptions): BuiltAgent {
     // 只读工具同批并发；写/改/删/命令/问/MCP 工具标了 sequential，同批含它们时 pi-agent 自动串行（2026-12-28）
     toolExecution: 'parallel',
     streamFn: (ctxModel, context, streamOptions) =>
-      models.streamSimple(ctxModel, context, { ...(streamOptions ?? {}), apiKey: options.apiKey }),
+      models.streamSimple(ctxModel, context, {
+        ...(streamOptions ?? {}),
+        ...modelRequestOptions(),
+        apiKey: options.apiKey
+      }),
     // 请求前不改写历史（2026-12-25 成本优化）：microcompact 每轮清旧工具结果会不断改写
     // 消息前缀，导致 DeepSeek 前缀缓存失效（复测 turn 9 total 45k→19.5k、cacheRead 40.8k→4.3k，
     // 之后 30+ 轮 input 12-28k 未缓存）。现在历史只追加，让缓存稳定命中；上下文占用到 80% 时
@@ -181,7 +234,7 @@ export async function completePrompt(options: CompletePromptOptions): Promise<Co
       systemPrompt: options.systemPrompt,
       messages: [{ role: 'user', content: options.userText, timestamp: Date.now() } as Message]
     },
-    { apiKey: options.apiKey, signal: options.signal }
+    { apiKey: options.apiKey, signal: options.signal, ...modelRequestOptions() }
   )
   if (message.stopReason === 'error' || message.stopReason === 'aborted') {
     throw new Error(message.errorMessage || '模型调用失败')
@@ -236,7 +289,7 @@ export async function summarizeConversation(options: SummarizeOptions): Promise<
         { role: 'user', content: COMPACT_INSTRUCTION, timestamp: Date.now() }
       ]
     },
-    { apiKey: options.apiKey, signal: options.signal }
+    { apiKey: options.apiKey, signal: options.signal, ...modelRequestOptions() }
   )
   if (message.stopReason === 'error' || message.stopReason === 'aborted') {
     throw new Error(message.errorMessage || '摘要生成失败')
