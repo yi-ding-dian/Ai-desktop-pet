@@ -129,6 +129,8 @@ export interface AgentStep {
   attachments?: AgentAttachment[]
   /** kind='round' 且是运行中插话、模型尚未处理时：已进队列等待（可撤回；2026-12-30） */
   pendingSteer?: boolean
+  /** 过程精简模式下常显（不折叠；压缩切段提示用；2026-12-30） */
+  pinned?: boolean
   /** 次要信息（参数摘要 / 结果首行 / 错误原因） */
   detail?: string
   /** 文件修改步骤的 diff 摘要（edit_file / write_file；2026-12-25） */
@@ -295,11 +297,17 @@ export interface AgentState {
   context?: { used: number; window: number }
   /** 正在压缩上下文（2026-12-25；手动/自动压缩期间为 true，UI 禁用按钮） */
   compacting?: boolean
+  /** 本次压缩开始时间（ms；仅 compacting 期间有值，前端据此刻计时长；2026-12-30） */
+  compactStartedAt?: number
   /**
-   * 最近一次压缩前最后一轮的轮次号（用户可见轮次 1 起；缺省/0 = 还没压缩过；2026-12-30）。
-   * ≤ 该值的轮次标为「压缩前轮次」；压缩后新轮次像新一段对话。
+   * 当前压缩段号（1 起；每次压缩 +1；缺省 1；2026-12-30）。
+   * 同一任务按压缩切段：段 1 第 1 轮=首轮任务；段≥2 无首轮任务，第 1 个追问=第 1 轮。
    */
-  compactBoundaryRound?: number
+  segmentIndex?: number
+  /** 当前段开始时间（2026-12-30；段 1 = startedAt） */
+  segmentStartedAt?: number
+  /** 已归档的旧段摘要（按段号升序，不含当前段；2026-12-30） */
+  segments?: AgentTaskSegmentSummary[]
   /** 最近一次压缩实际保留在摘要之后的旧段原文轮数（再次压缩时跳过这些轮次；2026-12-30） */
   compactKeptTurns?: number
   /** 当前任务还能不能继续追问（应用重启/被释放后为 false） */
@@ -420,4 +428,44 @@ export interface AgentFollowUpPayload {
 export interface AgentApprovePayload {
   id: string
   allow: boolean
+}
+
+/** 任务内压缩分段摘要（2026-12-30）：每次压缩把当前段归档为旧段，新段重新从第 1 轮计数 */
+export interface AgentTaskSegmentSummary {
+  /** 段号（1 起；旧段列表里不含当前段） */
+  index: number
+  startedAt: number
+  endedAt: number
+  /** 该段自己的用量（含该段末尾压缩摘要的调用；不含其他段） */
+  usage: AgentUsage
+  /** 该段用户轮数（第 1 段含首轮任务；后续段 = 追问数） */
+  roundCount: number
+  /** 该段结束时保留到下一段正文的轮数 */
+  keptTurns?: number
+  compactedAt?: number
+  /** 该段末尾压缩的方式（缺省 structured） */
+  mode?: 'structured' | 'brief'
+}
+
+/** 旧段完整快照（按需读取；消息流/历史回看用；2026-12-30） */
+export interface AgentTaskSegment extends AgentTaskSegmentSummary {
+  steps: AgentStep[]
+  todos: AgentTodoItem[]
+  ackedRound?: number
+  ackedBatches?: AgentAckBatch[]
+  /** 该段结束时的模型总结（压缩切段前的 summary；2026-12-30） */
+  summary?: string
+}
+
+/** 读取任务压缩段快照（2026-12-30；旧段只读回看） */
+export interface AgentGetSegmentPayload {
+  /** 任务 id；缺省 = 当前任务 */
+  id?: string
+  index: number
+}
+
+export interface AgentGetSegmentResult {
+  ok: boolean
+  error?: string
+  segment?: AgentTaskSegment
 }

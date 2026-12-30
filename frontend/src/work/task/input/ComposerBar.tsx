@@ -1,5 +1,5 @@
 /** 任务进行中的输入条：附件、历史、追问、发送/中止。 */
-import { useEffect, useRef, type DragEvent as ReactDragEvent, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactElement } from 'react'
 import type { AgentStep } from '../../../../electron/ipc/channels'
 import { Textarea } from '../../../shared/ui/components/Textarea'
 import { clipboardFileList, insertTextAtCursor, quotePath } from '../../../modules/chat/file-support'
@@ -71,6 +71,12 @@ export interface ComposerBarProps {
   taskId: string
   /** 本任务已发送的消息（最旧在前、最新在后） */
   history: ComposerHistoryItem[]
+  /** 当前压缩段号（2026-12-30；历史弹层段切换用） */
+  segmentIndex?: number
+  /** 压缩段选项（含当前段；>1 项时历史弹层显示段切换；2026-12-30） */
+  segmentOptions?: Array<{ index: number; label: string; current?: boolean }>
+  /** 按需读取旧段已发送轮次（切换历史弹层段用；2026-12-30） */
+  loadSegmentHistory?: (index: number) => Promise<ComposerHistoryItem[]>
   /** 点击历史条目的时间：定位到消息流里的原文 */
   onLocateHistory: (item: ComposerHistoryItem) => void
   onValueChange: (value: string) => void
@@ -105,6 +111,9 @@ export default function ComposerBar({
   compacting = false,
   taskId,
   history,
+  segmentIndex = 1,
+  segmentOptions,
+  loadSegmentHistory,
   onLocateHistory,
   onValueChange,
   onDrop,
@@ -120,14 +129,58 @@ export default function ComposerBar({
 }: ComposerBarProps): ReactElement {
   const inputDisabled = !resumable || status === 'waiting' || status === 'queued' || compacting
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  // 历史弹层段切换（2026-12-30）：默认当前段轮次；可切旧段按需读取
+  const [historySegment, setHistorySegment] = useState<number | null>(null)
+  const [segmentHistories, setSegmentHistories] = useState<Record<number, ComposerHistoryItem[]>>({})
+  const [segmentHistoryLoading, setSegmentHistoryLoading] = useState(false)
+  useEffect(() => {
+    setHistorySegment(null)
+    setSegmentHistories({})
+  }, [taskId])
+  useEffect(() => {
+    if (historySegment === null || historySegment === segmentIndex) return
+    if (segmentHistories[historySegment] || !loadSegmentHistory) return
+    let alive = true
+    setSegmentHistoryLoading(true)
+    void loadSegmentHistory(historySegment)
+      .then((items) => {
+        if (!alive) return
+        setSegmentHistories((prev) => ({ ...prev, [historySegment]: items }))
+      })
+      .catch(() => {
+        if (alive) setSegmentHistories((prev) => ({ ...prev, [historySegment]: [] }))
+      })
+      .finally(() => {
+        if (alive) setSegmentHistoryLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [historySegment, segmentIndex, segmentHistories, loadSegmentHistory])
+  const selectedHistorySegment = historySegment ?? segmentIndex
+  const effectiveHistory =
+    selectedHistorySegment === segmentIndex
+      ? history
+      : (segmentHistories[selectedHistorySegment] ?? [])
+  const segmentSwitch =
+    segmentOptions && segmentOptions.length > 1
+      ? {
+          options: segmentOptions,
+          selected: selectedHistorySegment,
+          onSelect: (index: number) => setHistorySegment(index === segmentIndex ? null : index),
+          loading: segmentHistoryLoading
+        }
+      : undefined
   const historyControls = useComposerHistory({
     value,
     onValueChange,
-    history,
+    history: effectiveHistory,
     scopeKey: taskId,
+    listKey: `${taskId}:${selectedHistorySegment}`,
     onLocate: onLocateHistory,
     textareaRef,
-    fillDisabled: inputDisabled
+    fillDisabled: inputDisabled,
+    segmentSwitch
   })
 
   const refocusInput = (tag: string): void => {

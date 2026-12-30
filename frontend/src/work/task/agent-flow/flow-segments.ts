@@ -3,7 +3,7 @@
  *
  * 规则（精简模式，detail=false）：
  *  - 只有过程类步骤（thinking/tool/notice）可折叠；text（助手回复）、round（用户消息）、
- *    stats（本轮统计）、error/todo 等关键步骤永远单独显示；
+ *    stats（本轮统计）、error/todo 等关键步骤永远单独显示；pinned（如压缩切段提示）常显不折叠；
  *  - 运行中（active）：只展开当前这一轮（最后一个 turn）；更早的 turn 折叠；
  *    没有 turn 的历史过程步骤折叠；正在运行的步骤（status=running）永不折叠；
  *  - 非运行中（完成/失败/中止）：所有过程步骤折叠（用户可手动展开或被“过程：完整”覆盖）；
@@ -34,6 +34,14 @@ export function isFoldableStep(
   activeTurn: number | null
 ): boolean {
   if (!FOLDABLE_STEP_KINDS.has(step.kind)) return false
+  // 常显步骤（如压缩切段提示 pinned）：精简模式下不折叠（2026-12-30）；
+  // 兼容已落盘的旧压缩提示（没有 pinned 字段，按标题识别）
+  if (step.pinned) return false
+  if (step.kind === 'notice') {
+    const title = step.title ?? ''
+    // 兼容已落盘的旧/新压缩提示（无 pinned 字段或旧标题「上文已压缩，进入第 N 段」）
+    if (title.startsWith('上下文已压缩') || title.startsWith('上文已压缩')) return false
+  }
   // 带文件修改 diff 的编辑/写入步骤始终单独显示：让用户直接看到改了什么（对齐 Claude Code 的 Update diff）
   if (step.diff) return false
   if (step.status === 'running') return false

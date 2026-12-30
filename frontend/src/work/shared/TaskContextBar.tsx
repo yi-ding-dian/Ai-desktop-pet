@@ -31,7 +31,7 @@ export interface TaskContextBarProps {
   status?: AgentState['status']
   counts?: FileChangeCounts
   /** 当前展示轮次（2026-12-29）：标签自动拼「第 N 轮 · 摘要」，悬浮显示完整输入 */
-  roundInfo?: { round: number; input: string; startedAt: number; beforeCompact?: boolean } | null
+  roundInfo?: { round: number; input: string; startedAt: number } | null
   /** 自定义轮次标签文字（如「全部轮次」；缺省用 roundText(roundInfo)） */
   roundLabel?: string
   /** 全部轮次的累计改动文件数（传了显示「· 累计 M」） */
@@ -123,7 +123,6 @@ export default function TaskContextBar({
             round={roundInfo.round}
             input={roundInfo.input}
             startedAt={roundInfo.startedAt}
-            beforeCompact={roundInfo.beforeCompact}
           >
             {roundLabel ?? roundText(roundInfo)}
           </RoundInputTip>
@@ -189,6 +188,16 @@ export default function TaskContextBar({
             已处理 ✓
           </button>
         )
+      ) : acked && !onAck ? (
+        // 只读回看（如压缩前对话）：保留已处理 ✓ 状态展示，不提供标记/取消操作（2026-12-30）
+        <button
+          type="button"
+          className="work-ctx-action work-ctx-ack"
+          disabled
+          title="改动已全部标记处理"
+        >
+          已处理 ✓
+        </button>
       ) : onAck ? (
         ackEntries && ackEntries.length > 0 ? (
           // 悬浮显示本次标记涉及的轮次用户输入（2026-12-30）；已处理且可取消时按钮可点击

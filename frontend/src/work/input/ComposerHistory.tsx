@@ -21,10 +21,19 @@ import {
 import { formatClockTime } from '../shared/time'
 import type { ComposerHistoryItem } from './chat-history'
 
+/** 压缩分段切换（2026-12-30）：历史弹层头部可切当前段/旧段轮次 */
+export interface ComposerHistorySegmentSwitch {
+  options: Array<{ index: number; label: string; current?: boolean }>
+  selected: number
+  onSelect: (index: number) => void
+  loading?: boolean
+}
+
 export interface ComposerHistoryControls {
   open: boolean
   openIndex: number
   history: ComposerHistoryItem[]
+  segmentSwitch?: ComposerHistorySegmentSwitch
   buttonRef: MutableRefObject<HTMLButtonElement | null>
   popoverRef: MutableRefObject<HTMLDivElement | null>
   listRef: MutableRefObject<HTMLDivElement | null>
@@ -45,12 +54,15 @@ interface UseComposerHistoryOptions {
   value: string
   onValueChange: (value: string) => void
   history: ComposerHistoryItem[]
-  /** 切换会话/任务时重置 */
+  /** 切换会话/任务时重置（关闭弹层） */
   scopeKey: string
+  /** 同一任务内切换历史列表来源（压缩段切换）时重置光标/选中行但不关闭弹层（2026-12-30） */
+  listKey?: string
   onLocate: (item: ComposerHistoryItem) => void
   textareaRef: MutableRefObject<HTMLTextAreaElement | null>
   /** 输入框不可用时只回写 value，不抢焦点 */
   fillDisabled?: boolean
+  segmentSwitch?: ComposerHistorySegmentSwitch
 }
 
 export function useComposerHistory({
@@ -58,9 +70,11 @@ export function useComposerHistory({
   onValueChange,
   history,
   scopeKey,
+  listKey,
   onLocate,
   textareaRef,
-  fillDisabled = false
+  fillDisabled = false,
+  segmentSwitch
 }: UseComposerHistoryOptions): ComposerHistoryControls {
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const popoverRef = useRef<HTMLDivElement | null>(null)
@@ -78,6 +92,24 @@ export function useComposerHistory({
     setOpen(false)
     setOpenIndex(-1)
   }, [scopeKey])
+
+  // 压缩段切换：重置光标/选中行但不关闭弹层（2026-12-30）
+  useEffect(() => {
+    if (listKey === undefined) return
+    historyCursorRef.current = null
+    historyDraftRef.current = ''
+    setOpenIndex(history.length > 0 ? history.length - 1 : -1)
+    // 只在列表来源切换时重置
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listKey])
+
+  // 旧段历史异步加载完成：弹层开着且没选中时自动选中最后一条
+  useEffect(() => {
+    if (!open) return
+    if (history.length > 0 && (openIndex < 0 || openIndex >= history.length)) {
+      setOpenIndex(history.length - 1)
+    }
+  }, [open, history, openIndex])
 
   // 弹层打开/选中变化：选中行滚到可视区并聚焦
   useLayoutEffect(() => {
@@ -135,10 +167,11 @@ export function useComposerHistory({
   )
 
   const openHistory = useCallback((): void => {
-    if (history.length === 0) return
+    // 当前段没有已发送消息但存在旧段时也允许打开（弹层里可切到旧段查看；2026-12-30）
+    if (history.length === 0 && !(segmentSwitch && segmentSwitch.options.length > 1)) return
     setOpenIndex(history.length - 1)
     setOpen(true)
-  }, [history.length])
+  }, [history.length, segmentSwitch])
 
   const toggle = useCallback((): void => {
     if (open) close()
@@ -260,6 +293,7 @@ export function useComposerHistory({
     open,
     openIndex,
     history,
+    ...(segmentSwitch ? { segmentSwitch } : {}),
     buttonRef,
     popoverRef,
     listRef,
@@ -300,7 +334,10 @@ export function ComposerHistoryButton({
       aria-label="已发送的消息"
       aria-haspopup="listbox"
       aria-expanded={controls.open}
-      disabled={controls.history.length === 0}
+      disabled={
+        controls.history.length === 0 &&
+        !(controls.segmentSwitch && controls.segmentSwitch.options.length > 1)
+      }
       onMouseDown={(event) => event.preventDefault()}
       onClick={controls.toggle}
     >
@@ -332,7 +369,38 @@ export function ComposerHistoryPopover({
         </span>
         <span className="composer-history-hint">Enter 填入 · Alt+Enter 定位</span>
       </div>
-      <div className="composer-history-list pui-scroll" ref={controls.listRef}>
+      {controls.segmentSwitch && controls.segmentSwitch.options.length > 1 ? (
+        <div className="composer-history-segments" role="tablist" aria-label="对话记录">
+          {controls.segmentSwitch.options.map((opt) => {
+            const active = controls.segmentSwitch?.selected === opt.index
+            return (
+              <button
+                key={opt.index}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`composer-history-segment${active ? ' active' : ''}`}
+                onClick={() => controls.segmentSwitch?.onSelect(opt.index)}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
+          {controls.segmentSwitch.loading ? (
+            <span className="composer-history-segment-note">读取中…</span>
+          ) : null}
+        </div>
+      ) : null}
+      <div
+        className="composer-history-list pui-scroll"
+        ref={controls.listRef}
+        key={`seg-${controls.segmentSwitch?.selected ?? 0}`}
+      >
+        {controls.history.length === 0 ? (
+          <div className="composer-history-empty">
+            {controls.segmentSwitch?.loading ? '读取中…' : '暂无已发送消息'}
+          </div>
+        ) : null}
         {controls.history.map((item, index) => (
           <div
             key={item.id}
@@ -362,9 +430,7 @@ export function ComposerHistoryPopover({
               {item.at === null ? '--:--' : formatClockTime(item.at)}
             </button>
             {typeof item.round === 'number' ? (
-              <span className="composer-history-round">
-                {item.beforeCompact ? '压缩前 · ' : ''}第 {item.round} 轮
-              </span>
+              <span className="composer-history-round">第 {item.round} 轮</span>
             ) : null}
             <span className="composer-history-text">{item.text}</span>
           </div>

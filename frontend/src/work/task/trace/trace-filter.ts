@@ -138,6 +138,7 @@ export function traceRecordMatchesType(record: AgentTraceRecord, key: TraceTypeK
         record.type === 'question_answer' ||
         record.type === 'todo' ||
         record.type === 'compact' ||
+        record.type === 'continuation' ||
         record.type === 'round_end'
       )
     case 'error':
@@ -237,6 +238,9 @@ export function traceRecordSearchText(record: AgentTraceRecord): string {
       break
     case 'compact':
       push(record.summary)
+      break
+    case 'continuation':
+      push('接续自压缩前对话')
       break
     case 'round_end':
       push(record.error)

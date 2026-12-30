@@ -103,9 +103,12 @@ export default function WorkApp(): ReactElement {
   /** 文件标签左栏点「新任务」：递增通知任务面板切到新任务草稿页（2026-12-27） */
   const [newTaskTick, setNewTaskTick] = useState(0)
   /** 任务/文件联动（2026-12-27）：从文件页「在任务中查看」跳到任务页并定位指定步骤 */
-  const [taskStepFocus, setTaskStepFocus] = useState<{ stepId: string; tick: number } | null>(
-    null
-  )
+  const [taskStepFocus, setTaskStepFocus] = useState<{
+    stepId?: string
+    /** 压缩前对话段号（切到旧对话只读视图定位；2026-12-30） */
+    segment?: number
+    tick: number
+  } | null>(null)
   const taskStepTickRef = useRef(0)
   /** 任务/文件联动（2026-12-27）：从任务页「查看文件」跳到文件页并定位该文件/本轮次改动 */
   const [fileFocus, setFileFocus] = useState<{
@@ -114,6 +117,8 @@ export default function WorkApp(): ReactElement {
     pending?: boolean
     /** 从任务页「查看文件 →」带过来的标记：改动已全部处理，展示全部轮次累计改动（2026-12-30） */
     all?: boolean
+    /** 压缩前对话段号（文件页切到旧对话只读查看；2026-12-30） */
+    segment?: number
     workspace: string
     tick: number
   } | null>(null)
@@ -404,15 +409,19 @@ export default function WorkApp(): ReactElement {
 
   /** 切回任务标签（可选：定位到指定步骤）——任务/文件联动；2026-12-27 */
   const openTaskTab = useCallback(
-    (stepId?: string): void => {
+    (stepId?: string, segment?: number): void => {
       browserActivate(null)
       setFilesOpen(false)
       setTaskOpen(true)
       setTabsMenuOpen(false)
       setFileFocus(null)
-      if (stepId) {
+      if (stepId || typeof segment === 'number') {
         taskStepTickRef.current += 1
-        setTaskStepFocus({ stepId, tick: taskStepTickRef.current })
+        setTaskStepFocus({
+          ...(stepId ? { stepId } : {}),
+          ...(typeof segment === 'number' ? { segment } : {}),
+          tick: taskStepTickRef.current
+        })
       } else {
         setTaskStepFocus(null)
       }
@@ -422,7 +431,13 @@ export default function WorkApp(): ReactElement {
 
   /** 切到文件标签（可选：定位到某个改动文件 / 展示本轮次或全部改动）——任务/文件联动；2026-12-27/30 */
   const openFilesTab = useCallback(
-    (target?: { path?: string; pending?: boolean; all?: boolean; workspace?: string }): void => {
+    (target?: {
+      path?: string
+      pending?: boolean
+      all?: boolean
+      segment?: number
+      workspace?: string
+    }): void => {
       browserActivate(null)
       setTaskOpen(false)
       setFilesOpen(true)
@@ -434,6 +449,7 @@ export default function WorkApp(): ReactElement {
           ...(target.path ? { rel: target.path } : {}),
           ...(target.pending ? { pending: true } : {}),
           ...(target.all ? { all: true } : {}),
+          ...(typeof target.segment === 'number' ? { segment: target.segment } : {}),
           workspace: target.workspace,
           tick: fileFocusTickRef.current
         })
@@ -697,7 +713,13 @@ export default function WorkApp(): ReactElement {
             hidden={filesOpen}
             newTaskTick={newTaskTick}
             onShowFiles={(target) => openFilesTab(target)}
-            onOpenFile={(path, ws) => openFilesTab({ path, workspace: ws })}
+            onOpenFile={(path, ws, segment) =>
+              openFilesTab({
+                path,
+                workspace: ws,
+                ...(typeof segment === 'number' ? { segment } : {})
+              })
+            }
             focusStep={taskStepFocus}
             workspaceRequest={workspaceRequest}
           />
@@ -719,8 +741,8 @@ export default function WorkApp(): ReactElement {
             onFocusFileHandled={(tick) =>
               setFileFocus((current) => (current && current.tick === tick ? null : current))
             }
-            onShowTask={() => openTaskTab()}
-            onShowTaskAtStep={(stepId) => openTaskTab(stepId)}
+            onShowTask={(segment) => openTaskTab(undefined, segment)}
+            onShowTaskAtStep={(stepId, segment) => openTaskTab(stepId, segment)}
             onUseWorkspace={openWorkspaceAsTask}
             onNewTaskWithWorkspace={openNewTaskWithWorkspace}
           />

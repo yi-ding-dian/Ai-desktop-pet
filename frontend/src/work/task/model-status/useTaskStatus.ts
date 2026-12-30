@@ -178,7 +178,12 @@ export function useTaskStatus(state: AgentState | null): TaskStatusControls {
 
   const activeModel = state?.model || llmStatus?.model || ''
   const modelTitle = state?.model ? '当前任务使用的模型' : '当前配置的模型'
-  const taskCost = state?.usage.cost ?? 0
+  // 任务总消耗：当前段 + 已归档旧段（跨段累计；各段用量/费用独立；2026-12-30）
+  const oldSegmentsCost = (state?.segments ?? []).reduce(
+    (sum, seg) => sum + (typeof seg.usage?.cost === 'number' ? seg.usage.cost : 0),
+    0
+  )
+  const taskCost = (state?.usage.cost ?? 0) + oldSegmentsCost
   const balanceTotal = llmStatus?.total ?? null
   const balanceText = !llmStatus
     ? '余额 …'

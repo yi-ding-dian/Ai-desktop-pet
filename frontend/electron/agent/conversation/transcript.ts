@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -69,12 +70,38 @@ export function hasTranscript(id: string, dir: string): boolean {
   return Boolean(id) && existsSync(transcriptFile(id, dir))
 }
 
+/** 是否为某个任务的旧段归档文件（`<id>.seg<段号>.json`；2026-12-30） */
+function isSegmentTranscriptName(id: string, name: string): boolean {
+  return Boolean(id) && name.startsWith(`${id}.seg`) && name.endsWith('.json')
+}
+
 export function deleteTranscript(id: string, dir: string): void {
   try {
     rmSync(transcriptFile(id, dir), { force: true })
     rmSync(assetsDir(id, dir), { recursive: true, force: true })
+    // 旧段（压缩前）归档的上下文一并删除（2026-12-30）
+    for (const name of readdirSync(dir)) {
+      if (isSegmentTranscriptName(id, name)) rmSync(join(dir, name), { force: true })
+    }
   } catch (err) {
     console.warn('[agent] 删除对话记录失败：', (err as Error).message)
+  }
+}
+
+/**
+ * 把当前 transcript（压缩前全量上下文）归档为旧段文件 `<id>.seg<段号>.json`（2026-12-30）。
+ * 仅留档（旧段只读回看用 steps；assets 内容寻址共享当前任务的资产目录）。
+ */
+export function archiveTranscript(id: string, segmentIndex: number, dir: string): boolean {
+  const from = transcriptFile(id, dir)
+  if (!existsSync(from)) return false
+  try {
+    mkdirSync(dir, { recursive: true })
+    copyFileSync(from, join(dir, `${id}.seg${segmentIndex}.json`))
+    return true
+  } catch (err) {
+    console.warn('[agent] 旧段对话记录归档失败：', (err as Error).message)
+    return false
   }
 }
 
@@ -94,7 +121,11 @@ export function pruneTranscripts(knownIds: readonly string[], dir: string): void
         continue
       }
       if (!name.endsWith('.json')) continue
-      if (known.has(basename(name, '.json'))) continue
+      const base = basename(name, '.json')
+      // 旧段归档文件名 <id>.segN.json 按所属任务判断（2026-12-30）
+      const segMatch = /^(.*)\.seg\d+$/.exec(base)
+      const ownerId = segMatch ? segMatch[1] : base
+      if (known.has(ownerId)) continue
       rmSync(join(dir, name), { force: true })
     }
   } catch (err) {

@@ -22,6 +22,7 @@ import type {
   AgentState,
   AgentStep,
   AgentTaskDraftPayload,
+  AgentTaskSegment,
   AgentTraceRecord,
   ExecutionMode,
   PickedFile
@@ -36,9 +37,11 @@ import LinkPreviewCard from '../conversation/LinkPreviewCard'
 import { useLinkHover } from '../conversation/useLinkHover'
 import AgentFlow from './agent-flow/AgentFlow'
 import TaskPlanCard from './components/TaskPlanCard'
+import CompactProgressCard from './components/CompactProgressCard'
 import ComposerBar from './input/ComposerBar'
 import HoverCard from './agent-flow/HoverCard'
 import { buildTaskHistory, TASK_START_ID } from './input/input-history'
+import type { ComposerHistoryItem } from '../input/chat-history'
 import NewTaskPanel from './new-task/NewTaskPanel'
 import TaskSidebar from './list/TaskSidebar'
 import { baseNameOfPath, normalizeWorkspacePath } from '../shared/workspace-path'
@@ -80,6 +83,13 @@ const STATUS_TEXT: Record<AgentState['status'], string> = {
   cancelled: '已中止'
 }
 
+/** 压缩前对话的时间标签（HH:mm；2026-12-30 界面不说「第 N 段」） */
+function formatSegmentClock(ms?: number): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return ''
+  const date = new Date(ms)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
 /** 任务耗时展示：mm:ss（2026-12-26，计划悬浮卡右上角） */
 function formatTaskElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000))
@@ -106,12 +116,17 @@ export interface TaskPanelProps {
   hidden?: boolean
   /** 文件标签点「新任务」：递增后切回新任务草稿页（2026-12-27） */
   newTaskTick?: number
-  /** 任务/文件联动：上下文条「查看文件 →」切到文件标签并查看本轮次改动（2026-12-27/30） */
-  onShowFiles?: (target?: { pending?: boolean; all?: boolean; workspace?: string }) => void
-  /** 任务/文件联动：diff 卡片「查看文件 →」切到文件标签并定位到该文件（2026-12-27） */
-  onOpenFile?: (path: string, workspace: string) => void
-  /** 任务/文件联动：从文件页「在任务中查看」跳过来，定位到指定步骤（2026-12-27） */
-  focusStep?: { stepId: string; tick: number } | null
+  /** 任务/文件联动：上下文条「查看文件 →」切到文件标签并查看本轮次改动（2026-12-27/30；旧对话带 segment） */
+  onShowFiles?: (target?: {
+    pending?: boolean
+    all?: boolean
+    workspace?: string
+    segment?: number
+  }) => void
+  /** 任务/文件联动：diff 卡片「查看文件 →」切到文件标签并定位到该文件（2026-12-27；旧对话带 segment） */
+  onOpenFile?: (path: string, workspace: string, segment?: number) => void
+  /** 任务/文件联动：从文件页「在任务中查看」跳过来，定位到指定步骤/切到旧对话只读（2026-12-27/30） */
+  focusStep?: { stepId?: string; segment?: number; tick: number } | null
   /** 拖文件到任务侧栏（2026-12-28）：请求按该目录选已有任务或新建草稿并填入工作区 */
   workspaceRequest?: {
     path: string
@@ -290,9 +305,10 @@ export default function TaskPanel({
     taskId: string
     turn: number
     records: AgentTraceRecord[]
+    segment: number
   } | null>(null)
   const openTrace = useCallback(
-    async (turn: number): Promise<void> => {
+    async (turn: number, segment?: number): Promise<void> => {
       const id = state?.id
       if (!id) return
       let records: AgentTraceRecord[] = []
@@ -301,9 +317,15 @@ export default function TaskPanel({
       } catch {
         records = []
       }
-      setTraceView({ taskId: id, turn, records })
+      // 初始定位到被点击回复所在段（当前段或正在查看的旧段；2026-12-30）
+      setTraceView({
+        taskId: id,
+        turn,
+        records,
+        segment: segment ?? state?.segmentIndex ?? 1
+      })
     },
-    [state?.id]
+    [state?.id, state?.segmentIndex]
   )
   /** 已处理过的草稿 id（防止重渲染/重复事件把同一份文件启动两次） */
   const handledDraftRef = useRef<string | null>(null)
@@ -363,7 +385,8 @@ export default function TaskPanel({
       (state.status === 'running' ||
         state.status === 'waiting' ||
         state.status === 'preparing' ||
-        state.status === 'queued')
+        state.status === 'queued' ||
+        state.compacting === true)
   )
   useEffect(() => {
     if (!ticking) return
@@ -381,8 +404,186 @@ export default function TaskPanel({
   /** 右键菜单关闭（任务列表的删除/重命名/批量删除已随左栏抽到 TaskSidebar） */
   const closeTaskMenu = useCallback((): void => setMenu(null), [])
 
-  /** 本任务已发送消息（轮次口径；压缩面板悬浮 n 轮预览与输入框历史共用；2026-12-30 前移） */
-  const history = useMemo(() => buildTaskHistory(state), [state])
+  /**
+   * 压缩分段（2026-12-30）：同一任务按压缩切段。
+   * 当前段数据在 state（可继续/再压缩）；旧段只读回看（按需 getSegment 拉快照）。
+   */
+  const currentSegmentIndex = state?.segmentIndex ?? 1
+  const oldSegments = state?.segments ?? []
+  const [viewingSegment, setViewingSegment] = useState<number | null>(null)
+  const [segmentCache, setSegmentCache] = useState<Record<number, AgentTaskSegment>>({})
+  const [segmentLoading, setSegmentLoading] = useState(false)
+  const [segmentError, setSegmentError] = useState<string | null>(null)
+  const pendingLocateRef = useRef<ComposerHistoryItem | null>(null)
+  const viewing = viewingSegment !== null
+
+  /** 展示用状态：看当前段用 state；看旧段用旧段快照组合（只读） */
+  const viewState = useMemo<AgentState | null>(() => {
+    if (!state) return null
+    if (viewingSegment === null) {
+      // 段≥2：没有首轮任务（消息流/轮次不把原任务当首轮；首轮时间用段开始时间）
+      if ((state.segmentIndex ?? 1) <= 1) return state
+      return {
+        ...state,
+        task: '',
+        attachments: undefined,
+        startedAt: state.segmentStartedAt ?? state.startedAt
+      }
+    }
+    const seg = segmentCache[viewingSegment]
+    if (!seg) return null
+    return {
+      ...state,
+      status: 'done',
+      resumable: false,
+      steps: seg.steps,
+      todos: seg.todos,
+      usage: seg.usage,
+      segmentIndex: seg.index,
+      startedAt: seg.startedAt,
+      task: seg.index === 1 ? state.task : '',
+      attachments: seg.index === 1 ? state.attachments : undefined,
+      ackedRound: seg.ackedRound,
+      ackedBatches: seg.ackedBatches,
+      summary: seg.summary,
+      error: undefined,
+      approval: undefined,
+      question: undefined,
+      sources: undefined
+    }
+  }, [state, viewingSegment, segmentCache])
+
+  /** 切换查看段：当前段直接回当前视图；旧段按需拉一次快照并缓存（2026-12-30） */
+  const openSegment = useCallback(
+    async (index: number, locate?: ComposerHistoryItem): Promise<void> => {
+      const id = state?.id
+      if (!id) return
+      if (locate) pendingLocateRef.current = locate
+      setSegmentError(null)
+      if (index === currentSegmentIndex) {
+        setViewingSegment(null)
+        return
+      }
+      const cached = segmentCache[index]
+      if (cached) {
+        setViewingSegment(index)
+        return
+      }
+      const api = agentBridge()
+      if (!api?.getSegment) return
+      setSegmentLoading(true)
+      try {
+        const result = await api.getSegment({ id, index })
+        if (result.ok && result.segment) {
+          const seg = result.segment
+          setSegmentCache((prev) => ({ ...prev, [index]: seg }))
+          setViewingSegment(index)
+        } else {
+          setSegmentError(result.error ?? '读取压缩段失败')
+        }
+      } catch {
+        setSegmentError('读取压缩段失败')
+      } finally {
+        setSegmentLoading(false)
+      }
+    },
+    [currentSegmentIndex, segmentCache, state?.id]
+  )
+
+  /** 历史弹层切到旧段时按需取该段已发送轮次（2026-12-30） */
+  const loadSegmentHistory = useCallback(
+    async (index: number): Promise<ComposerHistoryItem[]> => {
+      const id = state?.id
+      if (!id || !state) return []
+      let seg = segmentCache[index]
+      if (!seg) {
+        const result = await agentBridge()?.getSegment?.({ id, index })
+        if (!result?.ok || !result.segment) return []
+        seg = result.segment
+        const loaded = seg
+        setSegmentCache((prev) => ({ ...prev, [index]: loaded }))
+      }
+      const items = buildTaskHistory({
+        ...state,
+        status: 'done',
+        resumable: false,
+        steps: seg.steps,
+        todos: seg.todos,
+        usage: seg.usage,
+        segmentIndex: seg.index,
+        startedAt: seg.startedAt,
+        task: seg.index === 1 ? state.task : '',
+        attachments: seg.index === 1 ? state.attachments : undefined,
+        ackedRound: seg.ackedRound,
+        ackedBatches: seg.ackedBatches
+      })
+      return items.map((item) => ({ ...item, segment: seg.index }))
+    },
+    [segmentCache, state]
+  )
+
+  /** 历史定位：当前段直接定位；旧段先切到该段只读视图再定位（2026-12-30） */
+  const handleLocateHistory = useCallback(
+    (item: ComposerHistoryItem): void => {
+      if (typeof item.segment === 'number' && item.segment !== currentSegmentIndex) {
+        void openSegment(item.segment, item)
+        return
+      }
+      locateHistoryItem(item)
+    },
+    [currentSegmentIndex, locateHistoryItem, openSegment]
+  )
+
+  // 压缩开始：滚到消息流底部，确保「压缩中」卡片（含计时）可见（2026-12-30）
+  useEffect(() => {
+    if (!state?.compacting) return
+    jumpToBottom()
+    // 卡片挂载/布局/过渡动画后再补滚两次，避免只露出半张卡
+    const raf = window.requestAnimationFrame(() => jumpToBottom())
+    const timer = window.setTimeout(() => jumpToBottom(), 160)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.clearTimeout(timer)
+    }
+  }, [state?.compacting, jumpToBottom])
+
+  // 旧段历史定位：等旧段快照渲染后再定位
+  useEffect(() => {
+    const pending = pendingLocateRef.current
+    if (!pending || viewingSegment === null) return
+    if (!segmentCache[viewingSegment]) return
+    pendingLocateRef.current = null
+    const timer = window.setTimeout(() => {
+      locateHistoryItem(pending)
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [viewingSegment, segmentCache, locateHistoryItem])
+
+  // 压缩切出新段后回到当前段视图
+  useEffect(() => {
+    setViewingSegment(null)
+  }, [state?.segmentIndex])
+
+  const segmentOptions = useMemo(
+    () =>
+      [
+        ...oldSegments.map((seg) => {
+          const time = formatSegmentClock(seg.compactedAt ?? seg.endedAt ?? seg.startedAt)
+          const rounds =
+            typeof seg.roundCount === 'number' && seg.roundCount > 0 ? `（${seg.roundCount} 轮）` : ''
+          return {
+            index: seg.index,
+            label: `${time ? `压缩前 · ${time}` : '压缩前对话'}${rounds}`,
+            current: false
+          }
+        }),
+        { index: currentSegmentIndex, label: '当前对话', current: true }
+      ].sort((a, b) => a.index - b.index),
+    [oldSegments, currentSegmentIndex]
+  )
+
+  /** 本任务已发送消息（当前查看段/当前段轮次；压缩面板悬浮 n 轮预览与输入框历史共用） */
+  const history = useMemo(() => buildTaskHistory(viewState), [viewState])
 
   /**
    * 上下文占用（2026-12-27）：优先用主进程实时 state.context（每次模型调用后更新）；
@@ -420,13 +621,12 @@ export default function TaskPanel({
         anchor,
         used: usage?.used,
         windowTokens: usage?.window,
-        // 悬浮轮数按钮显示最近 n 轮用户询问（只算上次压缩之后的新轮次；2026-12-30）
+        // 悬浮轮数按钮显示最近 n 轮用户询问（当前段轮次；2026-12-30）
         turns: history.map((item) => ({
           round: item.round,
           text: item.text,
           at: item.at
         })),
-        boundaryRound: state?.compactBoundaryRound
       })
       if (!choice) return
       setError(null)
@@ -437,7 +637,7 @@ export default function TaskPanel({
         setError('压缩失败')
       }
     },
-    [contextUsage, history, state?.compactBoundaryRound, state?.id]
+    [contextUsage, history, state?.id]
   )
 
   /** 上下文太短提示（按钮禁用 + 悬浮说明；2026-12-30） */
@@ -454,6 +654,10 @@ export default function TaskPanel({
     clearAttachments()
     setFileNotice(null)
     setTraceView(null)
+    setViewingSegment(null)
+    setSegmentCache({})
+    setSegmentError(null)
+    pendingLocateRef.current = null
   }, [state?.id, clearAttachments, resetHighlight])
 
   /** 取消最近一次「标记本轮次已处理」（已处理按钮点击；抵消 ack，回到未处理态；2026-12-30） */
@@ -489,11 +693,25 @@ export default function TaskPanel({
     jumpToBottom()
   }, [jumpToBottom])
 
-  // 文件页「在任务中查看」：定位并高亮指定步骤；步骤被旧过程折叠时强制展开完整过程再重试（2026-12-27）
+  // 文件页「在任务中查看」：定位并高亮指定步骤；步骤被旧过程折叠时强制展开完整过程再重试（2026-12-27）；
+  // 带 segment（旧对话）时先切到压缩前对话只读视图再定位（2026-12-30）
   const [focusFullTick, setFocusFullTick] = useState(0)
+  /** 文件页联动切旧对话只做一次（用户随后手动切段不再被拉回；2026-12-30） */
+  const focusSegmentAppliedRef = useRef('')
   useEffect(() => {
     if (!focusStep) return
+    const targetSegment = typeof focusStep.segment === 'number' ? focusStep.segment : null
+    if (targetSegment !== null && targetSegment !== currentSegmentIndex) {
+      if (viewingSegment !== targetSegment) {
+        const key = `${focusStep.tick}:${targetSegment}`
+        if (focusSegmentAppliedRef.current === key) return
+        focusSegmentAppliedRef.current = key
+        void openSegment(targetSegment)
+        return
+      }
+    }
     const stepId = focusStep.stepId
+    if (!stepId) return
     let cancelled = false
     let attempts = 0
     let timer = 0
@@ -517,12 +735,13 @@ export default function TaskPanel({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [focusStep, locateStep])
+  }, [focusStep, locateStep, currentSegmentIndex, viewingSegment, openSegment])
 
   /** 按用户轮次分组的改动 + 未处理计数（上下文条/横幅用；与标签上「文件 N」角标同口径；2026-12-29） */
   const roundData = useMemo(() => {
-    const rounds = collectFileChangeRounds(state)
-    const acked = state?.ackedRound ?? 0
+    // 查看旧对话（压缩前对话）时按旧段快照的步骤算改动（只读；2026-12-30）
+    const rounds = collectFileChangeRounds(viewState)
+    const acked = viewState?.ackedRound ?? 0
     return {
       rounds,
       acked,
@@ -530,7 +749,7 @@ export default function TaskPanel({
       totalCount: fileChangeCounts(mergeRoundChanges(rounds)).total,
       current: lastPendingChangedRound(rounds, acked)
     }
-  }, [state])
+  }, [viewState])
   const taskCounts = roundData.pendingCounts
   /** 未处理改动里不在当前任务工作区的个数（横幅计数后缀「含 N 个工作区外」；2026-12-30） */
   const pendingOutsideCount = useMemo(() => {
@@ -551,8 +770,7 @@ export default function TaskPanel({
           round: item.round,
           input: item.input,
           startedAt: item.startedAt,
-          note: `改动 ${item.counts.total} 个文件`,
-          beforeCompact: item.beforeCompact
+          note: `改动 ${item.counts.total} 个文件`
         })),
     [roundData]
   )
@@ -565,7 +783,7 @@ export default function TaskPanel({
   }, [state?.activeMs, state?.activeSince, state?.status, now])
   /** 计划卡关闭状态（按任务 id 记录；顶部「计划 N/M」按钮可重新打开；2026-12-28） */
   const [closedPlanIds, setClosedPlanIds] = useState<Set<string>>(() => new Set())
-  const planTotal = state?.todos?.length ?? 0
+  const planTotal = viewing ? 0 : (state?.todos?.length ?? 0)
   const planDone = (state?.todos ?? []).filter((item) => item.status === 'done').length
   const planHidden = Boolean(state?.id && closedPlanIds.has(state.id))
   const closePlan = useCallback((): void => {
@@ -1098,7 +1316,7 @@ export default function TaskPanel({
   /** 已全部处理时横幅显示的计数：最后一次「标记本轮次已处理」批次的改动（与处理前数字一致） */
   const handledSummary = useMemo(() => {
     if (!handledAllChanges) return null
-    const groups = ackBatchGroups(roundData.rounds, state?.ackedBatches, roundData.acked)
+    const groups = ackBatchGroups(roundData.rounds, viewState?.ackedBatches, roundData.acked)
     const last = groups[groups.length - 1]
     const changes = last ? last.changes : pendingChanges(roundData.rounds, 0)
     const counts = last ? last.counts : fileChangeCounts(changes)
@@ -1107,7 +1325,7 @@ export default function TaskPanel({
       if (isOutsideWorkspace(entry.path, state?.workspace ?? '')) outside += 1
     }
     return { counts, outside }
-  }, [handledAllChanges, roundData, state?.ackedBatches, state?.workspace])
+  }, [handledAllChanges, roundData, viewState?.ackedBatches, state?.workspace])
   /** 任务页顶部横幅显示条件（2026-12-30）：有未处理改动，或改动已全部处理完（显示已处理 ✓） */
   const showContextBanner = Boolean(
     state &&
@@ -1116,7 +1334,7 @@ export default function TaskPanel({
       (taskCounts.total > 0 || handledAllChanges) &&
       !(dismissedBanner && dismissedBanner.taskId === state.id && dismissedBanner.sig === changeSignature)
   )
-  const flow = (state?.steps ?? [])
+  const flow = (viewState?.steps ?? [])
     .filter((step) => step.kind !== 'todo')
     // 取消/中断留下的空思考占位不展示（新收尾已删；这里兜底旧落盘数据；运行中的占位保留）
     .filter(
@@ -1288,6 +1506,7 @@ export default function TaskPanel({
                 balanceStale={status.balanceStale}
                 compacting={state?.compacting === true}
                 canCompact={
+                  !viewing &&
                   Boolean(state?.id) &&
                   state?.resumable === true &&
                   state?.status !== 'running' &&
@@ -1307,7 +1526,64 @@ export default function TaskPanel({
               />
             </header>
 
-            {showContextBanner && state ? (
+            {oldSegments.length > 0 ? (
+              <div className="task-segment-bar" role="tablist" aria-label="对话记录">
+                <span className="task-segment-bar-label">对话记录</span>
+                {segmentOptions.map((opt) => {
+                  const active =
+                    viewingSegment === opt.index || (viewingSegment === null && opt.current)
+                  return (
+                    <button
+                      key={opt.index}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`task-segment-tab${active ? ' active' : ''}`}
+                      title={
+                        opt.current
+                          ? '当前对话：可继续对话、继续压缩'
+                          : '查看压缩前对话（只读回看）'
+                      }
+                      onClick={() => void openSegment(opt.index)}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+                {segmentLoading ? <span className="task-segment-note">读取中…</span> : null}
+                {segmentError ? (
+                  <span className="task-segment-note task-segment-error">{segmentError}</span>
+                ) : null}
+              </div>
+            ) : null}
+
+            {viewing && state && viewState && roundData.totalCount > 0 ? (
+              <TaskContextBar
+                variant="task"
+                taskActive
+                title={state.task}
+                status="done"
+                counts={handledAllChanges ? (handledSummary?.counts ?? taskCounts) : taskCounts}
+                changeLabel="压缩前改动"
+                totalCount={roundData.totalCount}
+                outsideCount={handledAllChanges ? (handledSummary?.outside ?? 0) : pendingOutsideCount}
+                handled={handledAllChanges}
+                onShowFiles={() => {
+                  if (!state.workspace) {
+                    onShowFiles?.(undefined)
+                    return
+                  }
+                  // 旧对话只读：看该对话全部轮次累计改动（文件页切到压缩前对话；2026-12-30）
+                  onShowFiles?.({
+                    all: true,
+                    segment: viewingSegment ?? undefined,
+                    workspace: state.workspace
+                  })
+                }}
+              />
+            ) : null}
+
+            {showContextBanner && state && !viewing ? (
               <TaskContextBar
                 variant="task"
                 taskActive
@@ -1362,24 +1638,25 @@ export default function TaskPanel({
               onClick={handleFlowClick}
             >
               <AgentFlow
-                task={state?.task}
+                key={`seg-${viewingSegment ?? `cur-${currentSegmentIndex}`}`}
+                task={viewState?.task}
                 workspace={state?.workspace}
-                attachments={state?.attachments}
+                attachments={viewState?.attachments}
                 flow={flow}
-                todos={state?.todos ?? []}
+                todos={viewState?.todos ?? []}
                 now={now}
                 expanded={expanded}
                 copiedId={copiedId}
-                summary={state?.summary}
-                startedAt={state?.startedAt}
-                endedAt={state?.endedAt}
-                error={state?.error}
-                approval={approval}
-                remaining={remaining}
-                question={state?.question}
-                status={state?.status}
-                mode={state?.mode}
-                canExecutePlan={Boolean(state?.resumable)}
+                summary={viewState?.summary}
+                startedAt={viewState?.startedAt}
+                endedAt={viewState?.endedAt}
+                error={viewState?.error}
+                approval={viewState?.approval}
+                remaining={viewing ? 0 : remaining}
+                question={viewState?.question}
+                status={viewState?.status}
+                mode={viewState?.mode}
+                canExecutePlan={!viewing && Boolean(state?.resumable)}
                 showCost={status.llmStatus?.showCost === true}
                 flashId={flashId}
                 onAnswer={(id, answer) => void answerQuestion(id, answer)}
@@ -1388,21 +1665,41 @@ export default function TaskPanel({
                 onLinkClick={onLinkClick}
                 onToggle={toggleExpanded}
                 onCopy={handleCopyStep}
-                onTrace={(turn) => void openTrace(turn)}
+                onTrace={(turn) => void openTrace(turn, viewingSegment ?? currentSegmentIndex)}
                 onCommandMenu={(command, x, y) =>
                   setMenu({ kind: 'command', text: command, x, y })
                 }
                 onApprove={approve}
                 onOpenFile={
                   onOpenFile
-                    ? (path) => onOpenFile(path, state?.workspace ?? '')
+                    ? (path) =>
+                        onOpenFile(path, state?.workspace ?? '', viewingSegment ?? undefined)
                     : undefined
                 }
-                onRetractFollowUp={(step) => void handleRetractFollowUp(step)}
+                onRetractFollowUp={
+                  viewing ? undefined : (step) => void handleRetractFollowUp(step)
+                }
                 focusFullTick={focusFullTick}
               />
+              {state?.compacting === true ? (
+                <CompactProgressCard startedAt={state.compactStartedAt} now={now} />
+              ) : null}
             </div>
 
+            {viewing ? (
+              <div className="task-segment-readonly">
+                <span className="task-segment-readonly-label">
+                  正在查看压缩前对话（只读回看）
+                </span>
+                <button
+                  type="button"
+                  className="task-segment-back"
+                  onClick={() => void openSegment(currentSegmentIndex)}
+                >
+                  回到当前对话
+                </button>
+              </div>
+            ) : (
             <ComposerBar
               value={reply}
               busy={busy}
@@ -1418,7 +1715,10 @@ export default function TaskPanel({
               compacting={state?.compacting === true}
               taskId={state?.id ?? ''}
               history={history}
-              onLocateHistory={locateHistoryItem}
+              segmentIndex={currentSegmentIndex}
+              segmentOptions={segmentOptions}
+              loadSegmentHistory={loadSegmentHistory}
+              onLocateHistory={handleLocateHistory}
               onValueChange={setReply}
               onDrop={handleDropFiles}
               onRemoveAttachment={removeAttachment}
@@ -1433,10 +1733,11 @@ export default function TaskPanel({
               onSend={send}
               onStop={stopTask}
             />
+            )}
           </>
         )}
 
-        {!showHero && planTotal > 0 && !planHidden ? (
+        {!showHero && !viewing && planTotal > 0 && !planHidden ? (
           <TaskPlanCard
             items={state?.todos ?? []}
             active={busy}
@@ -1465,10 +1766,13 @@ export default function TaskPanel({
 
       {traceView ? (
         <TraceDrawer
-          key={`${traceView.taskId}-${traceView.turn}`}
+          key={`${traceView.taskId}-${traceView.turn}-${traceView.segment}`}
           taskId={traceView.taskId}
           records={traceView.records}
           targetTurn={traceView.turn}
+          segments={oldSegments}
+          currentSegment={currentSegmentIndex}
+          initialSegment={traceView.segment}
           onClose={() => setTraceView(null)}
         />
       ) : null}

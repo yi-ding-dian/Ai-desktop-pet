@@ -62,10 +62,11 @@ check('初始任务 + round 步骤，最旧在前最新在后', () => {
   )
 })
 
-check('压缩前轮次：round ≤ compactBoundaryRound 标 beforeCompact', () => {
+check('压缩分段：段≥2（segmentIndex>1）没有首轮任务，第 1 个追问=第 1 轮', () => {
   const history = buildTaskHistory(
     state({
-      compactBoundaryRound: 2,
+      task: '原任务',
+      segmentIndex: 2,
       steps: [
         step({ id: 'round-1', kind: 'round', title: '第一条追问', startedAt: 2000 }),
         step({ id: 'round-2', kind: 'round', title: '第二条追问', startedAt: 3000 })
@@ -73,11 +74,10 @@ check('压缩前轮次：round ≤ compactBoundaryRound 标 beforeCompact', () =
     })
   )
   assert.deepEqual(
-    history.map((item) => [item.round, Boolean(item.beforeCompact)]),
+    history.map((item) => [item.round, item.text]),
     [
-      [1, true],
-      [2, true],
-      [3, false]
+      [1, '第一条追问'],
+      [2, '第二条追问']
     ]
   )
 })

@@ -4,6 +4,8 @@ import type {
   AgentAckChangesPayload,
   AgentApprovePayload,
   AgentCompactPayload,
+  AgentGetSegmentPayload,
+  AgentGetSegmentResult,
   AgentExecutePlanPayload,
   AgentFollowUpPayload,
   AgentLlmStatus,
@@ -468,8 +470,10 @@ export interface PetBridgeApi {
     getSandbox(): Promise<{ enabled: boolean; available: boolean }>
     /** 命令沙箱开关（设置窗保存时调用；主进程持久化并即时生效） */
     setSandbox(enabled: boolean): Promise<{ ok: boolean }>
-    /** 压缩任务上下文（手动；2026-12-30 可带方式与保留轮数：结构化/简要摘要/仅清理工具结果） */
+    /** 压缩任务上下文（手动；2026-12-30 可带方式与保留轮数：结构化/简要摘要） */
     compact(payload: AgentCompactPayload): Promise<{ ok: boolean; error?: string }>
+    /** 读取压缩段快照（2026-12-30；旧段只读回看，当前段也可取） */
+    getSegment(payload: AgentGetSegmentPayload): Promise<AgentGetSegmentResult>
     /** MCP 配置（userData/mcp.json；2026-12-26） */
     getMcpConfig(): Promise<McpConfig>
     /** 保存 MCP 配置（保存后旧连接断开，下次任务/状态检测按新配置重连） */

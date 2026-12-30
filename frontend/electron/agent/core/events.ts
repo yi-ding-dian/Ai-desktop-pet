@@ -9,6 +9,7 @@ import {
   MAX_STEPS,
   MAX_STEP_DETAIL,
   clipText,
+  uiRoundOf,
   type Session
 } from './session'
 import type {
@@ -56,7 +57,7 @@ export class AgentEventTranslator {
         this.handlers.trace(session.state.id, {
           type: 'turn_start',
           at: Date.now(),
-          round: session.round + 1,
+          round: uiRoundOf(session),
           turn: session.turn
         })
         session.state.usage.calls += 1
@@ -133,7 +134,7 @@ export class AgentEventTranslator {
           this.handlers.trace(session.state.id, {
             type: 'llm_response',
             at: Date.now(),
-            round: session.round + 1,
+            round: uiRoundOf(session),
             turn: session.turn,
             durationMs,
             input,
@@ -225,7 +226,7 @@ export class AgentEventTranslator {
         this.handlers.trace(session.state.id, {
           type: 'tool_call',
           at: Date.now(),
-          round: session.round + 1,
+          round: uiRoundOf(session),
           turn: session.turn,
           toolCallId: event.toolCallId,
           name: event.toolName,
@@ -294,7 +295,7 @@ export class AgentEventTranslator {
         this.handlers.trace(session.state.id, {
           type: 'tool_result',
           at: Date.now(),
-          round: session.round + 1,
+          round: uiRoundOf(session),
           turn: session.turn,
           toolCallId: event.toolCallId,
           name: event.toolName,
@@ -486,7 +487,7 @@ export class AgentEventTranslator {
     this.handlers.trace(session.state.id, {
       type: 'todo',
       at: Date.now(),
-      round: session.round + 1,
+      round: uiRoundOf(session),
       items: todos.map((item) => ({ text: item.text, status: item.status }))
     })
     this.handlers.touch(session)

@@ -301,30 +301,31 @@ function main(): void {
     assert.deepEqual(collectFileChangeRounds(null), [])
   })
 
-  check('压缩前轮次：round ≤ compactBoundaryRound 标 beforeCompact，roundText 带前缀', () => {
+  check('压缩分段：段≥2（segmentIndex>1）没有首轮任务，第 1 个追问=第 1 轮', () => {
     const rounds = collectFileChangeRounds({
-      task: '第一轮',
-      compactBoundaryRound: 2,
+      task: '原任务',
+      segmentIndex: 2,
       startedAt: 1,
       steps: [
-        { id: 'round-1', kind: 'round', title: '第二轮', status: 'done', startedAt: 20 },
-        { id: 'round-2', kind: 'round', title: '第三轮', status: 'done', startedAt: 30 }
+        { id: 'notice-1', kind: 'notice', title: '上文已压缩', status: 'done', startedAt: 5 },
+        { id: 'round-1', kind: 'round', title: '第一条追问', status: 'done', startedAt: 20 },
+        step({
+          id: 's1',
+          startedAt: 30,
+          fileChange: { path: 'a.ts', change: 'modified' },
+          diff: { path: 'a.ts', lines: [], added: 2, deleted: 0 }
+        })
       ]
     })
     assert.deepEqual(
-      rounds.map((item) => [item.round, item.beforeCompact]),
-      [
-        [1, true],
-        [2, true],
-        [3, false]
-      ]
+      rounds.map((item) => [item.round, item.input]),
+      [[1, '第一条追问']]
     )
-    assert.equal(roundText(rounds[0]), '压缩前 · 第 1 轮 · 第一轮')
-    assert.equal(roundText(rounds[2]), '第 3 轮 · 第三轮')
-    // 未压缩：都不带前缀
-    const noBoundary = collectFileChangeRounds({ task: '单轮', startedAt: 1 })
-    assert.equal(noBoundary[0].beforeCompact, false)
-    assert.equal(roundText(noBoundary[0]), '第 1 轮 · 单轮')
+    assert.equal(rounds[0].counts.total, 1)
+    // 段 1 仍按首轮任务=第 1 轮
+    const first = collectFileChangeRounds({ task: '单轮', startedAt: 1 })
+    assert.equal(first[0].round, 1)
+    assert.equal(roundText(first[0]), '第 1 轮 · 单轮')
   })
 
   check('summarizeRoundInput / roundText：折叠空白、16 字截断按码点不截半', () => {

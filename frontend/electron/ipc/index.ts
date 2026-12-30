@@ -896,6 +896,9 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       keepTurns: typeof p.keepTurns === 'number' ? p.keepTurns : undefined
     })
   })
+  ipcMain.handle(IPC_AGENT.GET_SEGMENT, (_event, payload) =>
+    agentService.getSegment(payload)
+  )
   ipcMain.on(IPC_AGENT.APPROVE, (_event, payload: { id: string; allow: boolean }) => {
     agentService.respondApproval(payload.id, payload.allow)
   })

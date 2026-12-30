@@ -6,6 +6,7 @@ import type {
   AgentQuestionRequest,
   AgentState,
   AgentStep,
+  AgentTaskSegment,
   AgentUsage,
   ExecutionMode
 } from '../types'
@@ -115,6 +116,8 @@ export interface Session {
   interactionChain: Promise<unknown>
   /** 运行中插话（steer）里尚未被模型处理的消息：round 步骤 id → 记录（撤回/清理用；2026-12-30） */
   pendingSteers: Map<string, PendingSteer>
+  /** 已归档的旧段完整快照（按段号升序；压缩切段时存入；重启时从 agent-segments 加载；2026-12-30） */
+  segments: AgentTaskSegment[]
   taskTimer: NodeJS.Timeout | null
   running: boolean
   /** 后台完成、用户尚未查看（点开/回到任务页即清除；不落盘） */
@@ -146,6 +149,20 @@ export function emptyState(): AgentState {
     resumable: false,
     sources: []
   }
+}
+
+/**
+ * 用户可见轮次的起点（2026-12-30）：
+ *  - 第 1 段：第 1 轮 = 首轮任务原话（占 1），之后每个追问 +1 → 起点 1；
+ *  - 段≥2（压缩切出的新段）：没有首轮任务，第 1 个追问就是第 1 轮 → 起点 0。
+ */
+export function roundBaseOf(state: Pick<AgentState, 'segmentIndex'>): number {
+  return (state.segmentIndex ?? 1) > 1 ? 0 : 1
+}
+
+/** 当前用户可见轮次号（trace/记录用）：segments.round + 起点 */
+export function uiRoundOf(session: Pick<Session, 'round' | 'state'>): number {
+  return session.round + roundBaseOf(session.state)
 }
 
 /** 从旧记录的文件路径推断附件元数据（只需展示文件名/是否图片；ref 丢失） */
@@ -218,6 +235,9 @@ export function createSession(
       mode,
       startedAt: now,
       activeMs: 0,
+      segmentIndex: 1,
+      segmentStartedAt: now,
+      segments: [],
       steps: [],
       todos: [],
       usage: zeroUsage(),
@@ -248,6 +268,7 @@ export function createSession(
     pendingQuestion: null,
     interactionChain: Promise.resolve(),
     pendingSteers: new Map(),
+    segments: [],
     taskTimer: null,
     running: false,
     hasUpdate: false,
@@ -289,8 +310,10 @@ export function restoreSession(record: {
   ackedRound?: number
   /** 每次「标记本轮已处理」的批次记录（2026-12-29；旧记录没有） */
   ackedBatches?: Array<{ toRound: number; at: number }>
-  /** 最近一次压缩前最后一轮的界面轮次号（2026-12-30；旧记录没有） */
-  compactBoundaryRound?: number
+  /** 当前压缩段号（2026-12-30；旧记录没有 = 1） */
+  segmentIndex?: number
+  /** 当前段开始时间（2026-12-30；旧记录没有） */
+  segmentStartedAt?: number
   /** 最近一次压缩实际保留在摘要之后的旧段原文轮数（2026-12-30；旧记录没有） */
   compactKeptTurns?: number
 }): Session {
@@ -363,8 +386,11 @@ export function restoreSession(record: {
               }))
           }
         : {}),
-      ...(typeof record.compactBoundaryRound === 'number' && record.compactBoundaryRound > 0
-        ? { compactBoundaryRound: record.compactBoundaryRound }
+      ...(typeof record.segmentIndex === 'number' && record.segmentIndex > 1
+        ? { segmentIndex: Math.floor(record.segmentIndex) }
+        : {}),
+      ...(typeof record.segmentStartedAt === 'number' && record.segmentStartedAt > 0
+        ? { segmentStartedAt: record.segmentStartedAt }
         : {}),
       ...(typeof record.compactKeptTurns === 'number'
         ? { compactKeptTurns: record.compactKeptTurns }
@@ -399,6 +425,7 @@ export function restoreSession(record: {
     pendingQuestion: null,
     interactionChain: Promise.resolve(),
     pendingSteers: new Map(),
+    segments: [],
     taskTimer: null,
     running: false,
     hasUpdate: false,

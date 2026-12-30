@@ -52,6 +52,7 @@ import {
 } from './model/model-failure'
 import { loadSessions, saveSessions, type PersistedSession, type PersistedState } from './conversation/store'
 import {
+  archiveTranscript,
   deleteTranscript,
   hasTranscript,
   loadTranscript,
@@ -59,6 +60,12 @@ import {
   saveTranscript,
   transcriptDir
 } from './conversation/transcript'
+import {
+  deleteSegments,
+  loadSegments,
+  pruneSegments,
+  saveSegments
+} from './conversation/segments'
 import { buildPrompt, normalizeAttachments } from './conversation/attachments'
 import {
   buildMemoryIndexBlock,
@@ -119,6 +126,8 @@ import {
   normalizeMode,
   restoreSession,
   sanitizeError,
+  uiRoundOf,
+  zeroUsage,
   type Session,
   type StateListener,
   type TasksListener
@@ -131,6 +140,8 @@ import type {
   AgentCompactMode,
   AgentCompactPayload,
   AgentExecutePlanPayload,
+  AgentGetSegmentPayload,
+  AgentGetSegmentResult,
   AgentFollowUpPayload,
   AgentLearningState,
   AgentQuestionAnswerPayload,
@@ -140,6 +151,9 @@ import type {
   AgentUnackChangesPayload,
   AgentStartPayload,
   AgentState,
+  AgentStep,
+  AgentTaskSegment,
+  AgentTaskSegmentSummary,
   AgentTaskSummary,
   AgentTraceRecord,
   ExecutionMode
@@ -357,6 +371,7 @@ export class AgentService {
     session.agent = null
     this.sessions.delete(id)
     deleteTranscript(id, this.transcriptRoot())
+    deleteSegments(id, this.segmentsRoot())
     deleteTrace(this.traceRoot(), id)
     this.sessionSkills.clear(id)
     this.reminderBridge.clear(id)
@@ -494,6 +509,9 @@ export class AgentService {
       prompt.text +=
         '\n\n（系统提示：用户已明确说「开始」，已自动切换到自动模式；请直接按前面的讨论开始执行，不要再问是否开始。）'
     }
+    // 自动压缩（2026-12-30 前移）：压缩切段后再准备本轮 → 本轮即新段第 1 轮；
+    // 运行中插话（steer）不开始新轮，不触发压缩
+    if (!session.running) await this.maybeAutoCompactBeforeTurn(session)
     const autoSkills = this.sessionSkills.collectAutoForSession(
       session.state.id,
       session.state.workspace,
@@ -508,7 +526,7 @@ export class AgentService {
     this.recordTrace(sessionId, {
       type: 'follow_up',
       at: Date.now(),
-      round: session.round + 1,
+      round: uiRoundOf(session),
       text: trimmed,
       attachments: attachments.length > 0 ? attachments.map((item) => basename(item.path)) : undefined,
       steer: session.running
@@ -585,11 +603,13 @@ export class AgentService {
     if (!switched.ok) return switched
     // 用户已经点过「按此执行」/明确说开始，这一次动手不再重复弹首次确认
     session.firstWriteConfirmed = true
+    // 自动压缩（2026-12-30 前移）：压缩切段后再准备本轮
+    await this.maybeAutoCompactBeforeTurn(session)
     session.round += 1
     this.recordTrace(session.state.id, {
       type: 'follow_up',
       at: Date.now(),
-      round: session.round + 1,
+      round: uiRoundOf(session),
       text:
         source === 'start-intent'
           ? '（用户说「开始」→ 自动切换到自动模式并按计划执行）'
@@ -678,7 +698,7 @@ export class AgentService {
       this.recordTrace(session.state.id, {
         type: 'question_answer',
         at: Date.now(),
-        round: session.round + 1,
+        round: uiRoundOf(session),
         id: pending.id,
         answer: answer || null
       })
@@ -1043,7 +1063,7 @@ export class AgentService {
           this.recordTrace(session.state.id, {
             type: 'tool_decision',
             at: Date.now(),
-            round: session.round + 1,
+            round: uiRoundOf(session),
             turn: session.turn,
             toolCallId: toolCall.id,
             name: toolCall.name,
@@ -1141,7 +1161,12 @@ export class AgentService {
       this.installAgent(session, built)
       // 轨迹轮次与已有文件对齐（重启后 round 重新计时会与旧记录撞号）
       if (hasTrace(this.traceRoot(), session.state.id)) {
-        const maxRound = maxRoundOf(loadTrace(this.traceRoot(), session.state.id))
+        // 只按当前压缩段的轨迹对齐轮次（分段后旧段轮次不参与；2026-12-30）
+        const curSegment = session.state.segmentIndex ?? 1
+        const segRecords = loadTrace(this.traceRoot(), session.state.id).filter(
+          (record) => (record.segment ?? 1) === curSegment
+        )
+        const maxRound = maxRoundOf(segRecords)
         if (maxRound - 1 > session.round) session.round = maxRound - 1
       }
       this.audit('resume', {
@@ -1242,10 +1267,26 @@ export class AgentService {
   }
 
   /**
-   * 整段压缩（2026-12-25）：调用一次模型生成摘要 → 替换为「摘要 + 最近若干轮原文」。
-   * 手动（compactTask）与自动（executeTurn 开头阈值检查）共用；摘要调用计入总用量/费用。
-   * 2026-12-30：手动可选方式（结构化/简要摘要）与保留轮数；压缩分界记 compactBoundaryRound
-   * （压缩前轮次），再次压缩只保留上次压缩之后的新轮次原文（旧段全部进摘要）。
+   * 新一轮准备前的自动压缩检查（2026-12-30 前移）：在写本轮 round 步骤/轨迹/入队之前执行。
+   * 压缩成功会切到新段，本轮自然成为新段第 1 轮（旧段步骤/轨迹不沾本轮）；失败不阻断本轮。
+   */
+  private async maybeAutoCompactBeforeTurn(session: Session): Promise<void> {
+    const ctx = session.state.context
+    if (!session.autoCompact || session.compacting || !shouldAutoCompact(ctx?.used, ctx?.window)) return
+    console.log(
+      `[agent] 自动压缩上下文：${ctx?.used ?? 0}/${ctx?.window ?? 0}（task=${session.state.id}，段 ${session.state.segmentIndex ?? 1}）`
+    )
+    const compacted = await this.compactSession(session, 'auto')
+    if (!compacted.ok) console.warn('[agent] 自动压缩失败（继续本轮）：', compacted.error)
+  }
+
+  /**
+   * 整段压缩（2026-12-25）：调用一次模型生成摘要 → 同一任务切段（2026-12-30）。
+   *
+   * 压缩前当前段快照归档为旧段（独立存储：段快照 / 轨迹按段标注 / 旧段 transcript / 该段用量），
+   * 新段从第 1 轮重新计数（上下文 = 摘要 + 保留的最近若干轮原文）。
+   * 手动（compactTask）与自动（新一轮准备前 maybeAutoCompactBeforeTurn）共用；
+   * 摘要调用费用计入被压缩的旧段；各段用量/费用独立，任务总费用跨段累计。
    */
   private async compactSession(
     session: Session,
@@ -1272,6 +1313,7 @@ export class AgentService {
     }
     session.compacting = true
     session.state.compacting = true
+    session.state.compactStartedAt = Date.now()
     this.push(true)
     this.audit('compact-start', { id: session.state.id, reason, mode, beforeUsed, beforeWindow })
     try {
@@ -1292,11 +1334,10 @@ export class AgentService {
       })
       const built = buildCompactedMessages(messages, result.summary, {
         maxRecentTurns: keepTurns,
-        // 再次压缩：只保留上次压缩之后的新轮次原文（上次保留的旧段原文轮次跳过、进摘要；2026-12-30）
+        // 再次压缩：只保留上次压缩之后（本段）的新轮次原文；旧段继承的原文轮次跳过、进摘要
         skipAfterSummaryTurns: session.state.compactKeptTurns ?? 0
       })
-      agent.state.messages = built.messages
-      // 摘要调用计入任务总用量/费用（不计入本轮统计）
+      // 摘要调用用量/费用：计入被压缩的旧段（2026-12-30）
       const usage = result.usage
       const cost = session.price
         ? estimateCost(
@@ -1305,28 +1346,50 @@ export class AgentService {
             Date.now()
           ).total
         : 0
-      session.state.usage = {
+      const now = Date.now()
+      const oldIndex = session.state.segmentIndex ?? 1
+      const newIndex = oldIndex + 1
+      // 1) 压缩前上下文先落盘为当前 transcript，再归档为旧段文件（<id>.seg{旧段号}.json）
+      this.persistTranscript(session, agent)
+      archiveTranscript(session.state.id, oldIndex, this.transcriptRoot())
+      // 2) 旧段完整快照（含摘要调用费用；计划卡/已处理/该段用量留在旧段）
+      const todosCleared = (session.state.todos ?? []).length > 0
+      const oldUsage = {
         calls: session.state.usage.calls + 1,
         input: session.state.usage.input + usage.input,
         output: session.state.usage.output + usage.output,
         cacheRead: session.state.usage.cacheRead + usage.cacheRead,
         cost: session.state.usage.cost + cost
       }
-      // 压缩后的上下文占用先按字符粗估（下一次 API 调用会用准确 usage 覆盖）
-      const afterUsed = estimateMessagesTokens(built.messages)
-      session.state.context = { used: afterUsed, window: beforeWindow ?? 0 }
-      // 落盘压缩后的上下文：重启恢复与压缩保持一致
-      this.persistTranscript(session, agent)
+      const segment: AgentTaskSegment = {
+        index: oldIndex,
+        startedAt: session.state.segmentStartedAt ?? session.state.startedAt ?? session.createdAt,
+        endedAt: now,
+        usage: oldUsage,
+        roundCount: Math.max(0, uiRoundOf(session)),
+        keptTurns: built.keptTurns,
+        compactedAt: now,
+        mode,
+        steps: [...session.state.steps],
+        todos: [...(session.state.todos ?? [])],
+        ...(session.state.summary ? { summary: session.state.summary } : {}),
+        ...(session.state.ackedRound ? { ackedRound: session.state.ackedRound } : {}),
+        ...(session.state.ackedBatches && session.state.ackedBatches.length > 0
+          ? { ackedBatches: session.state.ackedBatches.map((item) => ({ ...item })) }
+          : {})
+      }
+      session.segments = [...session.segments, segment]
+      saveSegments(session.state.id, this.segmentsRoot(), session.segments)
+      // 3) 旧段轨迹末尾：压缩完成（segment 由 appendTraceRecord 自动注入当前=旧段）
       this.recordTrace(session.state.id, {
         type: 'compact',
-        at: Date.now(),
-        // 自动压缩发生在下一轮开始前（归下一轮）；手动压缩归当前轮（便于按轮查看）
-        round: reason === 'auto' ? session.round + 1 : Math.max(1, session.round),
+        at: now,
+        round: Math.max(1, uiRoundOf(session)),
         reason,
         mode,
         beforeUsed,
         beforeWindow,
-        afterUsed,
+        afterUsed: estimateMessagesTokens(built.messages),
         keptRecent: built.keptRecent,
         keptTurns: built.keptTurns,
         dropped: built.dropped,
@@ -1335,24 +1398,34 @@ export class AgentService {
         input: usage.input,
         output: usage.output,
         cacheRead: usage.cacheRead,
-        cost: session.price ? cost : undefined
+        cost: session.price ? cost : undefined,
+        nextSegment: newIndex
       })
-      // 压缩分界（2026-12-30）：记下压缩前最后一轮的界面轮次号 + 实际保留的旧段原文轮数。
-      // 界面轮次 = 1（首轮任务）+ 每个 kind='round' 追问步骤各一轮（与 input-history / 文件改动同口径）。
-      // 自动压缩发生在下一轮开始前（新轮 round 步骤已追加、user 消息尚未入上下文），所以减 1。
-      const uiRounds = 1 + session.state.steps.filter((step) => step.kind === 'round').length
-      const boundaryRound = reason === 'auto' ? Math.max(0, uiRounds - 1) : uiRounds
-      if (boundaryRound > 0) session.state.compactBoundaryRound = boundaryRound
+      // 4) 切换当前段到新段：当前段数据清零（各段用量/文件改动/已处理/计划卡/轮次独立）
+      const afterUsed = estimateMessagesTokens(built.messages)
+      agent.state.messages = built.messages
+      session.state.segmentIndex = newIndex
+      session.state.segmentStartedAt = now
+      session.round = 0
+      session.state.usage = zeroUsage()
+      session.state.todos = []
+      session.state.ackedRound = undefined
+      session.state.ackedBatches = undefined
       session.state.compactKeptTurns = built.keptTurns
-      // 压缩后计划（todos）与摘要后的上下文不再对应：清空，计划卡随之消失；后续需要时模型会重新列出（2026-12-30）
-      const todosCleared = (session.state.todos ?? []).length > 0
-      if (todosCleared) session.state.todos = []
+      session.state.context = { used: afterUsed, window: beforeWindow ?? 0 }
+      // 新段状态干净（可继续）：旧的错误/总结/待确认清掉；状态回 done
+      session.state.status = 'done'
+      session.state.endedAt = now
+      session.state.summary = undefined
+      session.state.error = undefined
+      session.state.approval = undefined
+      session.state.question = undefined
       const modeLabel = mode === 'brief' ? '简要摘要' : '结构化摘要'
       const detail =
-        `${modeLabel}；` +
+        `${modeLabel}；较早对话已归档` +
         (built.keptTurns > 0
-          ? `较早已摘要，保留最近 ${built.keptTurns} 轮原文（${built.keptRecent} 条消息）`
-          : '较早已摘要（未保留原文）') +
+          ? `，保留最近 ${built.keptTurns} 轮原文（${built.keptRecent} 条消息）`
+          : '（未保留原文）') +
         `${
           beforeUsed > 0
             ? `（上下文 ${formatCompactTokens(beforeUsed)} → 约 ${formatCompactTokens(afterUsed)}）`
@@ -1360,17 +1433,36 @@ export class AgentService {
         }` +
         `${session.price ? `；摘要费用 ≈¥${cost.toFixed(4)}` : ''}` +
         `${todosCleared ? '；原计划已清空' : ''}` +
-        `${boundaryRound > 0 ? `；前 ${boundaryRound} 轮标为「压缩前」` : ''}` +
         '；下一轮首次请求会全量重算缓存'
-      this.pushNoticeStep(
-        session,
-        reason === 'auto' ? '上下文已达阈值，已自动压缩' : '上下文已压缩',
-        detail
-      )
+      session.state.steps = [
+        {
+          id: `notice-${now}`,
+          kind: 'notice',
+          // 常显：过程精简模式下不被折叠（用户要求压缩完成后直接看到；2026-12-30）
+          pinned: true,
+          title: '上下文已压缩，已开始新一轮对话',
+          detail,
+          status: 'done',
+          startedAt: now,
+          endedAt: now
+        }
+      ]
+      // 5) 新段轨迹首条：接续来源（供轨迹抽屉/导出按段展示）
+      this.recordTrace(session.state.id, {
+        type: 'continuation',
+        at: now,
+        round: 0,
+        fromSegment: oldIndex,
+        keptTurns: built.keptTurns,
+        keptRecent: built.keptRecent
+      })
+      // 6) 落盘新段上下文（当前 transcript = 摘要 + 保留原文；旧段文件已归档）
+      this.persistTranscript(session, agent)
       this.audit('compact', {
         id: session.state.id,
         reason,
         mode,
+        segment: newIndex,
         beforeUsed,
         afterUsed,
         keptRecent: built.keptRecent,
@@ -1386,8 +1478,43 @@ export class AgentService {
     } finally {
       session.compacting = false
       session.state.compacting = false
+      session.state.compactStartedAt = undefined
       if (session.state.id === this.activeId) this.push(true)
     }
+  }
+
+  /**
+   * 读取压缩段快照（2026-12-30）：旧段只读回看（任务页段切换 / 历史按段查看）；
+   * index = 当前段时返回当前段快照。
+   */
+  getSegment(payload: AgentGetSegmentPayload): AgentGetSegmentResult {
+    this.ensureLoaded()
+    const id = typeof payload?.id === 'string' && payload.id ? payload.id : (this.activeId ?? '')
+    const session = this.sessions.get(id)
+    if (!session) return { ok: false, error: '任务不存在' }
+    const index = Math.floor(Number(payload?.index))
+    if (!Number.isFinite(index) || index < 1) return { ok: false, error: '段号无效' }
+    if (index === (session.state.segmentIndex ?? 1)) {
+      return {
+        ok: true,
+        segment: {
+          index,
+          startedAt: session.state.segmentStartedAt ?? session.state.startedAt ?? session.createdAt,
+          endedAt: Date.now(),
+          usage: { ...session.state.usage },
+          roundCount: Math.max(0, uiRoundOf(session)),
+          steps: [...session.state.steps],
+          todos: [...(session.state.todos ?? [])],
+          ...(session.state.ackedRound ? { ackedRound: session.state.ackedRound } : {}),
+          ...(session.state.ackedBatches && session.state.ackedBatches.length > 0
+            ? { ackedBatches: session.state.ackedBatches.map((item) => ({ ...item })) }
+            : {})
+        }
+      }
+    }
+    const segment = session.segments.find((item) => item.index === index)
+    if (!segment) return { ok: false, error: '这条历史对话记录不存在' }
+    return { ok: true, segment }
   }
 
   /** 往消息流推一条系统提示步骤（上下文压缩等，2026-12-25） */
@@ -1447,16 +1574,6 @@ export class AgentService {
       this.cancel(session.state.id, 'timeout')
     }, TASK_TIMEOUT_MS)
     try {
-      // 自动压缩（2026-12-25）：上一轮结束时的上下文占用达到阈值（默认 95%）时，
-      // 在本轮开始前先整段压缩（摘要 + 最近一轮原文）；失败不阻断本轮
-      const ctx = session.state.context
-      if (session.autoCompact && !session.compacting && shouldAutoCompact(ctx?.used, ctx?.window)) {
-        console.log(
-          `[agent] 自动压缩上下文：${ctx?.used ?? 0}/${ctx?.window ?? 0}（task=${session.state.id}）`
-        )
-        const compacted = await this.compactSession(session, 'auto')
-        if (!compacted.ok) console.warn('[agent] 自动压缩失败（继续本轮）：', compacted.error)
-      }
       if ((session.state.status as AgentState['status']) === 'cancelled') return
       await agent.prompt(text, images && images.length > 0 ? images : undefined)
       // 中止可能发生在 await 期间：状态被 cancel() 改成 cancelled 时不覆盖
@@ -1724,7 +1841,7 @@ export class AgentService {
       this.recordTrace(session.state.id, {
         type: 'question',
         at: Date.now(),
-        round: session.round + 1,
+        round: uiRoundOf(session),
         id,
         question,
         options: [...options]
@@ -1825,6 +1942,11 @@ export class AgentService {
     return transcriptDir(app.getPath('userData'))
   }
 
+  /** 旧段（压缩前）快照根目录（userData/agent-segments；2026-12-30） */
+  private segmentsRoot(): string {
+    return join(app.getPath('userData'), 'agent-segments')
+  }
+
   /** 全量轨迹目录（userData/agent-traces；保留最近 50 个任务） */
   private traceRoot(): string {
     return traceDir(app.getPath('userData'))
@@ -1853,7 +1975,10 @@ export class AgentService {
   /** 只写轨迹（不再触发提醒检查；供提醒等内部记录避免递归） */
   private appendTraceRecord(taskId: string, record: AgentTraceRecord): void {
     try {
-      appendTrace(this.traceRoot(), taskId, record)
+      // 标注所属压缩段（1 起；2026-12-30）：轨迹抽屉/导出按段过滤
+      const session = this.sessions.get(taskId)
+      const segment = session?.state.segmentIndex ?? 1
+      appendTrace(this.traceRoot(), taskId, { ...record, segment })
     } catch (err) {
       console.warn('[agent] 轨迹写入失败：', (err as Error).message)
     }
@@ -1879,7 +2004,7 @@ export class AgentService {
     this.recordTrace(id, {
       type: 'round_end',
       at: Date.now(),
-      round: session.round + 1,
+      round: uiRoundOf(session),
       turn: session.turn,
       status: session.state.status,
       durationMs: Math.max(0, durationMs),
@@ -1934,12 +2059,15 @@ export class AgentService {
       const session = restoreSession(record)
       // transcript 在不在决定这个任务重启后能不能继续聊
       session.hasTranscript = hasTranscript(record.id, this.transcriptRoot())
+      // 旧段（压缩前）完整快照（任务页/历史/轨迹按段回看；2026-12-30）
+      session.segments = loadSegments(record.id, this.segmentsRoot())
       this.sessions.set(record.id, session)
     }
     // 被 MAX_SESSIONS 裁掉/删除失败留下的 transcript 一并清理。
     // 索引缺失/损坏时不清理：这时空列表不代表任务真的没了。
     if (persisted.healthy) {
       pruneTranscripts([...this.sessions.keys()], this.transcriptRoot())
+      pruneSegments([...this.sessions.keys()], this.segmentsRoot())
     }
     this.activeId =
       persisted.activeId && this.sessions.has(persisted.activeId)
@@ -1977,9 +2105,12 @@ export class AgentService {
             ...(session.state.ackedBatches && session.state.ackedBatches.length > 0
               ? { ackedBatches: session.state.ackedBatches.map((item) => ({ ...item })) }
               : {}),
-            // 压缩分界与上次保留的旧段原文轮数（2026-12-30）
-            ...(session.state.compactBoundaryRound && session.state.compactBoundaryRound > 0
-              ? { compactBoundaryRound: session.state.compactBoundaryRound }
+            // 压缩段与上次保留的旧段原文轮数（2026-12-30）
+            ...(session.state.segmentIndex && session.state.segmentIndex > 1
+              ? { segmentIndex: session.state.segmentIndex }
+              : {}),
+            ...(session.state.segmentStartedAt && session.state.segmentStartedAt > 0
+              ? { segmentStartedAt: session.state.segmentStartedAt }
               : {}),
             ...(typeof session.state.compactKeptTurns === 'number'
               ? { compactKeptTurns: session.state.compactKeptTurns }
@@ -2010,6 +2141,9 @@ export class AgentService {
     const state = session ? session.state : emptyState()
     return {
       ...state,
+      // 压缩分段（2026-12-30）：当前段号 + 已归档旧段摘要（不含当前段）
+      segmentIndex: state.segmentIndex ?? 1,
+      segments: session ? session.segments.map((seg) => toSegmentSummary(seg)) : [],
       // 当前执行段起点（仅执行中；前端用 activeMs + (now - activeSince) 实时显示；2026-12-28）
       ...(session && session.activeSince > 0 ? { activeSince: session.activeSince } : {}),
       // 有 Agent 可直接续；只有 transcript 也能在下次追问时懒重建
@@ -2063,6 +2197,20 @@ export class AgentService {
     if (!session.taskTimer) return
     clearTimeout(session.taskTimer)
     session.taskTimer = null
+  }
+}
+
+/** 旧段快照 → 摘要（推送前端/列表用；2026-12-30） */
+function toSegmentSummary(segment: AgentTaskSegment): AgentTaskSegmentSummary {
+  return {
+    index: segment.index,
+    startedAt: segment.startedAt,
+    endedAt: segment.endedAt,
+    usage: { ...segment.usage },
+    roundCount: segment.roundCount,
+    ...(typeof segment.keptTurns === 'number' ? { keptTurns: segment.keptTurns } : {}),
+    ...(typeof segment.compactedAt === 'number' ? { compactedAt: segment.compactedAt } : {}),
+    ...(segment.mode ? { mode: segment.mode } : {})
   }
 }
 

@@ -13,7 +13,7 @@ export function findRoundOfTurn(records: AgentTraceRecord[], turn: number): numb
     if (item.turn === turn && typeof item.round === 'number') return item.round
   }
   for (const record of records) {
-    if (typeof record.round === 'number') return record.round
+    if (typeof record.round === 'number' && record.round > 0) return record.round
   }
   return null
 }
@@ -261,9 +261,23 @@ export function traceToMarkdown(records: AgentTraceRecord[]): string {
   }
   lines.push('')
 
+  // 分段接续记录（round=0）在轮次之前单独输出（2026-12-30）
+  for (const record of records) {
+    if (record.type !== 'continuation') continue
+    lines.push(`## 接续自压缩前对话（${formatTraceClock(record.at)}）`)
+    lines.push('')
+    lines.push(
+      record.keptTurns
+        ? `上文已压缩归档，保留最近 ${record.keptTurns} 轮原文；新一轮对话从第 1 轮重新计数。`
+        : '上文已压缩归档，未保留原文；新一轮对话从第 1 轮重新计数。'
+    )
+    lines.push('')
+  }
   const rounds: number[] = []
   for (const record of records) {
-    if (typeof record.round === 'number' && !rounds.includes(record.round)) rounds.push(record.round)
+    if (typeof record.round === 'number' && record.round > 0 && !rounds.includes(record.round)) {
+      rounds.push(record.round)
+    }
   }
   for (const round of rounds.sort((a, b) => a - b)) {
     const list = filterTraceByRound(records, round)
@@ -401,10 +415,25 @@ export function traceToMarkdown(records: AgentTraceRecord[]): string {
           )
           lines.push('')
           break
+        case 'continuation': {
+          lines.push(
+            `### 接续自压缩前对话（${formatTraceClock(record.at)}）`
+          )
+          lines.push('')
+          lines.push(
+            record.keptTurns
+              ? `上文已压缩归档，保留最近 ${record.keptTurns} 轮原文；新一轮对话从第 1 轮重新计数。`
+              : '上文已压缩归档，未保留原文；新一轮对话从第 1 轮重新计数。'
+          )
+          lines.push('')
+          break
+        }
         case 'compact': {
           const reason = record.reason === 'auto' ? '自动' : '手动'
           lines.push(
-            `### 上下文压缩（${reason}${record.mode === 'brief' ? ' · 简要摘要' : ''} · ${formatTraceClock(
+            `### 上下文压缩（${reason}${record.mode === 'brief' ? ' · 简要摘要' : ''}${
+              record.nextSegment ? ' · 已开始新一轮对话' : ''
+            } · ${formatTraceClock(
               record.at
             )}${
               typeof record.durationMs === 'number'

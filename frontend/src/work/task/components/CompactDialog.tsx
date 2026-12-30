@@ -3,9 +3,9 @@
  *
  * 可选择压缩方式（结构化摘要 / 简要摘要）与保留最近原文轮数（0/1/2/3/5，默认 2）；
  * 鼠标悬浮轮数按钮显示最近 n 轮完整用户询问（复用 RoundInputTip 悬浮卡，在按钮正下方）；
- * 「压缩前轮次」只算上次压缩之后的新段轮次（再次压缩时更早的轮次全部进摘要）。
+ * 压缩是对当前对话生效：保留最近 n 轮原文从当前对话全部轮次里取；确认后较早对话归档为「压缩前对话」、当前对话从第 1 轮重新开始。
  * 确认后记住上次选择（localStorage）。
- * 命令式 `await showCompactDialog({ anchor, used, windowTokens, turns, boundaryRound })`
+ * 命令式 `await showCompactDialog({ anchor, used, windowTokens, turns })`
  * 返回选择或 null（取消）；外观复用 .pui-confirm 主题化浮层样式（modal.css 的 .pui-compact-* 补充）。
  */
 import {
@@ -107,7 +107,6 @@ interface CompactDialogProps {
   windowTokens?: number
   initial: CompactPrefs
   turns: CompactHistoryTurn[]
-  boundaryRound?: number
   onConfirm: (choice: CompactPrefs) => void
   onCancel: () => void
 }
@@ -118,7 +117,6 @@ function CompactDialog({
   windowTokens,
   initial,
   turns,
-  boundaryRound,
   onConfirm,
   onCancel
 }: CompactDialogProps): ReactElement | null {
@@ -194,11 +192,9 @@ function CompactDialog({
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [onCancel])
 
-  const boundary = typeof boundaryRound === 'number' && boundaryRound > 0 ? boundaryRound : 0
-  // 当前段轮次：最近一次压缩之后的新轮次（首次压缩 = 全部轮次；2026-12-30）
+  // 当前对话已有的用户轮次（压缩保留原文的候选；2026-12-30）
   const currentTurns = turns.filter(
-    (item): item is CompactHistoryTurn & { round: number } =>
-      typeof item.round === 'number' && item.round > boundary
+    (item): item is CompactHistoryTurn & { round: number } => typeof item.round === 'number'
   )
   const tooShortMin = minCompactContextTokens(windowTokens)
   const usageText =
@@ -272,12 +268,12 @@ function CompactDialog({
               n === 0
                 ? `全部 ${currentTurns.length} 轮都会进摘要（不保留原文）`
                 : currentTurns.length === 0
-                  ? '当前段暂无新轮次，压缩后不保留原文'
+                  ? '当前对话暂无轮次，压缩后不保留原文'
                   : undefined
             const extra =
               n > 0 && currentTurns.length > 0
                 ? currentTurns.length <= n
-                  ? `当前段共 ${currentTurns.length} 轮，全部保留原文`
+                  ? `当前对话共 ${currentTurns.length} 轮，全部保留原文`
                   : `更早的 ${currentTurns.length - n} 轮会进摘要`
                 : undefined
             return (
@@ -304,17 +300,13 @@ function CompactDialog({
             )
           })}
         </div>
-        <div className="pui-compact-hint">
-          {boundary > 0
-            ? `只从上次压缩之后的新轮次里保留原文（当前段 ${currentTurns.length} 轮）；更早的进摘要`
-            : '更早的轮次进摘要；不保留 = 全部进摘要'}
-        </div>
+        <div className="pui-compact-hint">更早的轮次进摘要；不保留 = 全部进摘要</div>
       </div>
 
       <div className="pui-compact-notes">
-        {`会调用一次模型生成摘要（产生一次调用费用）；摘要后清空计划卡；${
+        {`会调用一次模型生成摘要（产生一次调用费用，计入压缩前对话）；摘要后较早对话归档为「压缩前对话」（只读可回看、清空计划卡），当前对话从第 1 轮重新开始；${
           keepTurns > 0 ? `保留最近 ${keepTurns} 轮原文` : '不保留原文'
-        }；压缩后本轮之前的轮次标为「压缩前」。`}
+        }。`}
         <br />
         压缩后下一轮首次请求会全量重算缓存。
       </div>
@@ -340,10 +332,8 @@ export interface ShowCompactDialogOptions {
   anchor?: CompactDialogAnchor
   used?: number
   windowTokens?: number
-  /** 任务已发送轮次（buildTaskHistory 映射；悬浮 n 轮显示最近 n 轮用户询问） */
+  /** 当前对话已发送轮次（buildTaskHistory 映射；悬浮 n 轮显示最近 n 轮用户询问） */
   turns?: CompactHistoryTurn[]
-  /** 最近一次压缩前最后一轮的轮次号（悬浮候选只算之后的新轮次） */
-  boundaryRound?: number
 }
 
 let activeCancel: (() => void) | null = null
@@ -377,7 +367,6 @@ export function showCompactDialog(options: ShowCompactDialogOptions = {}): Promi
         windowTokens={options.windowTokens}
         initial={initial}
         turns={turns}
-        boundaryRound={options.boundaryRound}
         onConfirm={(choice) => {
           saveCompactPrefs(choice)
           finish(choice)

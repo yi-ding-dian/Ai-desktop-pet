@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentState,
+  AgentTaskSegmentSummary,
   WorkspaceDirEntry,
   WorkspaceDirListing
 } from '../../../../electron/ipc/channels'
@@ -47,6 +48,10 @@ export interface WorkspaceFilesState {
   ackedRound: number
   /** 每次「标记本轮已处理」的批次记录（按点击顺序；旧数据为空，按 ackedRound 兜底；2026-12-29） */
   ackedBatches: { toRound: number; at: number }[]
+  /** 当前压缩段号（2026-12-30；文件页按对话记录切换用） */
+  segmentIndex: number
+  /** 已归档旧段摘要（当前对话之前的对话记录；2026-12-30） */
+  segments: AgentTaskSegmentSummary[]
 }
 
 /** 订阅主进程当前任务状态（文件标签独立于任务面板挂载，自己订阅一份） */
@@ -199,6 +204,8 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
     changes,
     rounds,
     ackedRound,
-    ackedBatches
+    ackedBatches,
+    segmentIndex: taskActive && taskState ? (taskState.segmentIndex ?? 1) : 1,
+    segments: taskActive && taskState ? (taskState.segments ?? []) : []
   }
 }

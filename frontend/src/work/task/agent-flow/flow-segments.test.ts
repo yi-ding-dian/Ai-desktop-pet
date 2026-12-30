@@ -41,6 +41,30 @@ check('lastTurnOf：取最后一个带 turn 的步骤', () => {
   assert.equal(lastTurnOf([step({ id: 'x', kind: 'notice' })]), null)
 })
 
+check('常显步骤（pinned）：精简模式下也不折叠', () => {
+  const notice = step({ id: 'notice-pinned', kind: 'notice', pinned: true })
+  assert.equal(isFoldableStep(notice, false, null), false)
+  const segments = buildFlowSegments([notice, ...flow], { detail: false, active: false, activeTurn: null })
+  const first = segments[0]
+  assert.equal(first.type, 'step')
+  assert.equal(first.type === 'step' && first.step.id, 'notice-pinned')
+  // 兼容旧数据：旧压缩提示无 pinned，按标题「上下文已压缩 / 上文已压缩」也常显
+  assert.equal(
+    isFoldableStep(step({ id: 'notice-legacy', kind: 'notice', title: '上文已压缩，进入第 2 段' }), false, null),
+    false
+  )
+  assert.equal(
+    isFoldableStep(
+      step({ id: 'notice-new', kind: 'notice', title: '上下文已压缩，已开始新一轮对话' }),
+      false,
+      null
+    ),
+    false
+  )
+  // 未标 pinned 的普通 notice 仍可折叠
+  assert.equal(isFoldableStep(step({ id: 'notice-old', kind: 'notice' }), false, null), true)
+})
+
 check('isFoldableStep：关键步骤与运行中步骤不折叠', () => {
   assert.equal(isFoldableStep(flow[2], false, null), false) // text 永不折叠
   assert.equal(isFoldableStep(step({ id: 'r', kind: 'round' }), false, null), false)

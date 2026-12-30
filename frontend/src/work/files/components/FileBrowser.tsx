@@ -21,6 +21,7 @@ import {
   type ReactElement
 } from 'react'
 import type {
+  AgentTaskSegment,
   WorkspaceConflictMode,
   WorkspaceContentHit,
   WorkspaceLineMatch,
@@ -69,6 +70,7 @@ import RoundInputTip from '../../shared/RoundInputTip'
 import {
   ackBatchGroups,
   buildChangeTree,
+  collectFileChangeRounds,
   fileChangeCounts,
   isOutsideWorkspace,
   listChangedFiles,
@@ -162,6 +164,13 @@ function formatBatchTime(ms: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/** 压缩前对话时间标签（HH:mm；2026-12-30） */
+function formatSegmentClock(ms?: number): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return ''
+  const date = new Date(ms)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
 /** 批次轮次范围文字：单个轮次显示「第 1 轮」，多轮显示「第 2–4 轮」 */
 function batchRangeText(fromRound: number, toRound: number): string {
   return fromRound === toRound ? `第 ${fromRound} 轮` : `第 ${fromRound}–${toRound} 轮`
@@ -207,12 +216,19 @@ export default function FileBrowser({
 }: {
   /** 左栏点「新任务」：切回任务标签的新任务草稿页 */
   onNewTask?: () => void
-  /** 任务/文件联动：上下文条「在任务中查看 →」切回任务标签（2026-12-27） */
-  onShowTask?: () => void
-  /** 任务/文件联动：改动详情/预览「在任务中查看 →」切回任务标签并定位到该步骤（2026-12-27） */
-  onShowTaskAtStep?: (stepId: string) => void
-  /** 任务/文件联动：任务页「查看文件 →」跳过来的目标文件（workspace 匹配后应用，tick 去重；2026-12-27） */
-  focusFile?: { rel?: string; pending?: boolean; all?: boolean; workspace: string; tick: number } | null
+  /** 任务/文件联动：上下文条「在任务中查看 →」切回任务标签（2026-12-27；旧对话带 segment） */
+  onShowTask?: (segment?: number) => void
+  /** 任务/文件联动：改动详情/预览「在任务中查看 →」切回任务标签并定位到该步骤（2026-12-27；旧对话带 segment） */
+  onShowTaskAtStep?: (stepId: string, segment?: number) => void
+  /** 任务/文件联动：任务页「查看文件 →」跳过来的目标文件/旧对话（workspace 匹配后应用，tick 去重；2026-12-27/30） */
+  focusFile?: {
+    rel?: string
+    pending?: boolean
+    all?: boolean
+    segment?: number
+    workspace: string
+    tick: number
+  } | null
   /** 定位已应用：通知上层清掉 focusFile（避免后续手动进入文件页还带着旧定位请求；2026-12-27） */
   onFocusFileHandled?: (tick: number) => void
   /** 拖文件到左栏：用该目录切任务/新建任务草稿（files = 拖入的普通文件，作为草稿附件） */
@@ -235,9 +251,11 @@ export default function FileBrowser({
     listingError,
     truncated,
     refresh,
-    rounds,
-    ackedRound,
-    ackedBatches
+    rounds: baseRounds,
+    ackedRound: baseAckedRound,
+    ackedBatches: baseAckedBatches,
+    segmentIndex: currentSegmentIndex,
+    segments: segmentSummaries
   } = useWorkspaceFiles()
 
   const [view, setView] = useState<ViewMode>(loadView)
@@ -277,6 +295,87 @@ export default function FileBrowser({
   } | null>(null)
   const [dropActive, setDropActive] = useState(false)
   const dropDepthRef = useRef(0)
+
+  // ---- 压缩分段切换（2026-12-30）：文件页可按「对话记录」查看压缩前对话的改动（只读）----
+  const [segmentView, setSegmentView] = useState<number | null>(null)
+  const [segmentCache, setSegmentCache] = useState<Record<number, AgentTaskSegment>>({})
+  const [segmentLoading, setSegmentLoading] = useState(false)
+  const viewingSegment = segmentView !== null ? (segmentCache[segmentView] ?? null) : null
+  const loadSegment = useCallback(
+    async (index: number): Promise<AgentTaskSegment | null> => {
+      const cached = segmentCache[index]
+      if (cached) return cached
+      const result = await agentBridge()?.getSegment?.({ id: activeTaskId || undefined, index })
+      if (result?.ok && result.segment) {
+        const loaded = result.segment
+        setSegmentCache((prev) => ({ ...prev, [index]: loaded }))
+        return loaded
+      }
+      setNotice(result?.error ?? '读取压缩前对话失败')
+      return null
+    },
+    [activeTaskId, segmentCache]
+  )
+  const switchSegment = useCallback(
+    async (index: number): Promise<void> => {
+      if (index === currentSegmentIndex) {
+        setSegmentView(null)
+        setRoundSel('latest')
+        setOnlyChanges(true)
+        setFilters(new Set())
+        setSelected(null)
+        setRel('')
+        return
+      }
+      setSegmentLoading(true)
+      try {
+        const seg = await loadSegment(index)
+        if (!seg) return
+        setSegmentView(index)
+        // 旧对话只读：默认看该对话全部轮次累计改动（树模式）
+        setRoundSel('all')
+        setOnlyChanges(true)
+        setView('tree')
+        setFilters(new Set())
+        setSelected(null)
+        setRel('')
+      } finally {
+        setSegmentLoading(false)
+      }
+    },
+    [currentSegmentIndex, loadSegment, setRel]
+  )
+  const segmentTabs = useMemo(
+    () =>
+      [
+        ...segmentSummaries.map((seg) => {
+          const time = formatSegmentClock(seg.compactedAt ?? seg.endedAt ?? seg.startedAt)
+          const roundsText =
+            typeof seg.roundCount === 'number' && seg.roundCount > 0 ? `（${seg.roundCount} 轮）` : ''
+          return {
+            index: seg.index,
+            label: `${time ? `压缩前 · ${time}` : '压缩前对话'}${roundsText}`
+          }
+        }),
+        { index: currentSegmentIndex, label: '当前对话' }
+      ].sort((a, b) => a.index - b.index),
+    [segmentSummaries, currentSegmentIndex]
+  )
+  // 任务压缩切段后回到当前对话视图
+  useEffect(() => {
+    setSegmentView(null)
+  }, [activeTaskId, currentSegmentIndex])
+  const rounds = useMemo(() => {
+    if (!viewingSegment) return baseRounds
+    return collectFileChangeRounds({
+      task: viewingSegment.index === 1 ? taskTitle : '',
+      steps: viewingSegment.steps,
+      startedAt: viewingSegment.startedAt,
+      segmentIndex: viewingSegment.index
+    })
+  }, [baseRounds, viewingSegment, taskTitle])
+  const ackedRound = viewingSegment ? (viewingSegment.ackedRound ?? 0) : baseAckedRound
+  const ackedBatches = viewingSegment ? (viewingSegment.ackedBatches ?? []) : baseAckedBatches
 
   // ---- 按用户轮次过滤改动（2026-12-29）----
   const pendingChangedRounds = useMemo(
@@ -408,6 +507,8 @@ export default function FileBrowser({
     dropDepthRef.current = 0
     setRoundSel('latest')
     setRoundMenuOpen(false)
+    setSegmentView(null)
+    setSegmentCache({})
     setConflictAsk((current) => {
       current?.resolve(null)
       return null
@@ -421,6 +522,18 @@ export default function FileBrowser({
   useEffect(() => {
     const focus = focusFile
     if (!focus || !workspace || focus.workspace !== workspace) return
+    // 旧对话定位（压缩前对话）：先切到该对话快照，加载完后 effect 因 viewingSegment/rounds 变化重跑再应用定位
+    if (
+      typeof focus.segment === 'number' &&
+      focus.segment !== currentSegmentIndex &&
+      viewingSegment?.index !== focus.segment
+    ) {
+      const target = focus.segment
+      void loadSegment(target).then((seg) => {
+        if (seg) setSegmentView(target)
+      })
+      return
+    }
     const key = `${focus.tick}|${workspace}`
     if (focusAppliedRef.current === key) return
     focusAppliedRef.current = key
@@ -482,7 +595,16 @@ export default function FileBrowser({
     // 已删除的文件不在目录里：切到「删除」改动筛选（平铺列表）才能选中并显示详情
     setFilters(new Set<FileChangeStatus>(entry?.change === 'deleted' ? ['deleted'] : []))
     onFocusFileHandled?.(focus.tick)
-  }, [focusFile, workspace, rounds, setRel, onFocusFileHandled])
+  }, [
+    focusFile,
+    workspace,
+    rounds,
+    setRel,
+    onFocusFileHandled,
+    viewingSegment,
+    currentSegmentIndex,
+    loadSegment
+  ])
 
   // 选中任务默认视角（2026-12-27）：
   //  - 有改动 → 「仅看改动」+ 树（先看这个任务改了什么）；不写 localStorage，目录浏览的视图偏好保留；
@@ -551,17 +673,17 @@ export default function FileBrowser({
 
   const showTask = useCallback((): void => {
     void confirmLeavePreview().then((ok) => {
-      if (ok) onShowTask?.()
+      if (ok) onShowTask?.(viewingSegment?.index)
     })
-  }, [confirmLeavePreview, onShowTask])
+  }, [confirmLeavePreview, onShowTask, viewingSegment])
 
   const showTaskAtStep = useCallback(
     (stepId: string): void => {
       void confirmLeavePreview().then((ok) => {
-        if (ok) onShowTaskAtStep?.(stepId)
+        if (ok) onShowTaskAtStep?.(stepId, viewingSegment?.index)
       })
     },
-    [confirmLeavePreview, onShowTaskAtStep]
+    [confirmLeavePreview, onShowTaskAtStep, viewingSegment]
   )
 
   const chooseView = useCallback((next: ViewMode): void => {
@@ -1130,8 +1252,10 @@ export default function FileBrowser({
     status: taskStatus,
     counts,
     totalCount: allCounts.total,
+    ...(viewingSegment ? { changeLabel: '压缩前改动' } : {}),
+    // 压缩前对话只读：不提供标记/取消操作（保留已处理 ✓ 状态展示；2026-12-30）
     onAck:
-      taskActive && ackTargetRound > 0
+      taskActive && !viewingSegment && ackTargetRound > 0
         ? (): void => {
             if (activeTaskId) {
               void agentBridge()?.ackChanges?.({ id: activeTaskId, round: ackTargetRound })
@@ -1142,13 +1266,42 @@ export default function FileBrowser({
     outsideCount: changeOutsideCount,
     // 已处理态按钮可点击取消最近一次处理（2026-12-30）
     onUnack:
-      taskActive && ackDone && activeTaskId
+      taskActive && !viewingSegment && ackDone && activeTaskId
         ? (): void => {
             void agentBridge()?.unackChanges?.({ id: activeTaskId })
           }
         : undefined,
     onShowTask: showTask
   }
+  const segmentBar =
+    segmentSummaries.length > 0 ? (
+      <div className="task-segment-bar" role="tablist" aria-label="对话记录">
+        <span className="task-segment-bar-label">对话记录</span>
+        {segmentTabs.map((tab) => {
+          const active =
+            segmentView === tab.index ||
+            (segmentView === null && tab.index === currentSegmentIndex)
+          return (
+            <button
+              key={tab.index}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`task-segment-tab${active ? ' active' : ''}`}
+              title={
+                tab.index === currentSegmentIndex
+                  ? '当前对话：可继续对话、继续压缩'
+                  : '查看压缩前对话（只读回看）'
+              }
+              onClick={() => void switchSegment(tab.index)}
+            >
+              {tab.label}
+            </button>
+          )
+        })}
+        {segmentLoading ? <span className="task-segment-note">读取中…</span> : null}
+      </div>
+    ) : null
   const filtering = filters.size > 0
   /** 「仅看改动」生效：没选具体类型时平铺列出全部改动 */
   const showingChangesAll = onlyChanges && !filtering
@@ -1492,6 +1645,7 @@ export default function FileBrowser({
         <div className="task-main">
           <div className="work-files" ref={filesRef}>
             <TaskContextBar {...contextBarProps} />
+            {segmentBar}
             <FilePreview
               key={`${workspace}|${previewRel}`}
               workspace={workspace}
@@ -1527,6 +1681,7 @@ export default function FileBrowser({
             </div>
           ) : null}
           <TaskContextBar {...contextBarProps} />
+          {segmentBar}
           <header className="work-files-bar">
             <div className="work-files-tools">
               <div className="work-files-group" role="group" aria-label="目录导航">
@@ -1581,16 +1736,13 @@ export default function FileBrowser({
                           entries={selectedBatch.rounds.map((item) => ({
                             round: item.round,
                             input: item.input,
-                            startedAt: item.startedAt,
-                            beforeCompact: item.beforeCompact
+                            startedAt: item.startedAt
                           }))}
                         >
-                          {`已处理批次 ${selectedBatch.index} · ${
-                            selectedBatch.rounds.length > 0 &&
-                            selectedBatch.rounds.every((item) => item.beforeCompact)
-                              ? '压缩前 · '
-                              : ''
-                          }${batchRangeText(selectedBatch.fromRound, selectedBatch.toRound)}`}
+                          {`已处理批次 ${selectedBatch.index} · ${batchRangeText(
+                            selectedBatch.fromRound,
+                            selectedBatch.toRound
+                          )}`}
                         </RoundInputTip>
                       ) : selectedRound ? (
                         <RoundInputTip
@@ -1598,7 +1750,6 @@ export default function FileBrowser({
                           round={selectedRound.round}
                           input={selectedRound.input}
                           startedAt={selectedRound.startedAt}
-                          beforeCompact={selectedRound.beforeCompact}
                         >
                           {roundText(selectedRound)}
                         </RoundInputTip>
@@ -1666,16 +1817,13 @@ export default function FileBrowser({
                                     entries={group.rounds.map((item) => ({
                                       round: item.round,
                                       input: item.input,
-                                      startedAt: item.startedAt,
-                                      beforeCompact: item.beforeCompact
+                                      startedAt: item.startedAt
                                     }))}
                                   >
-                                    {`已处理 ${group.index} · ${
-                                      group.rounds.length > 0 &&
-                                      group.rounds.every((item) => item.beforeCompact)
-                                        ? '压缩前 · '
-                                        : ''
-                                    }${batchRangeText(group.fromRound, group.toRound)}`}
+                                    {`已处理 ${group.index} · ${batchRangeText(
+                                      group.fromRound,
+                                      group.toRound
+                                    )}`}
                                     {group.at > 0 ? ` · ${formatBatchTime(group.at)}` : ''}
                                   </RoundInputTip>
                                   <span className="work-files-round-item-meta">
@@ -1707,7 +1855,6 @@ export default function FileBrowser({
                                         prefer="right"
                                         input={item.input}
                                         startedAt={item.startedAt}
-                                        beforeCompact={item.beforeCompact}
                                       >
                                         {roundText(item)}
                                       </RoundInputTip>
@@ -1745,7 +1892,6 @@ export default function FileBrowser({
                                     prefer="right"
                                     input={item.input}
                                     startedAt={item.startedAt}
-                                    beforeCompact={item.beforeCompact}
                                   >
                                     {roundText(item)}
                                   </RoundInputTip>

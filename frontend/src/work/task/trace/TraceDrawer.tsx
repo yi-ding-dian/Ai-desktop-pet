@@ -4,6 +4,7 @@
  * 工具调用（完整参数/结果/耗时）、权限决策、提问与待办。支持复制与导出 JSONL / Markdown。
  */
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -47,6 +48,17 @@ export interface TraceDrawerProps {
   records: AgentTraceRecord[]
   /** 点击的那条助手回复所属的模型调用 turn（用来定位用户轮） */
   targetTurn: number
+  /** 压缩分段摘要（2026-12-30）：>1 段时可切换查看轨迹（当前对话 / 压缩前对话） */
+  segments?: Array<{
+    index: number
+    startedAt?: number
+    endedAt?: number
+    compactedAt?: number
+    roundCount?: number
+  }>
+  currentSegment?: number
+  /** 打开时默认选中的段（点击的回复所在段） */
+  initialSegment?: number
   onClose: () => void
 }
 
@@ -144,9 +156,44 @@ export default function TraceDrawer({
   taskId,
   records,
   targetTurn,
+  segments,
+  currentSegment,
+  initialSegment,
   onClose
 }: TraceDrawerProps): ReactElement {
-  const targetRound = useMemo(() => findRoundOfTurn(records, targetTurn), [records, targetTurn])
+  // 压缩分段（2026-12-30）：默认看所点轮次所在段（当前段或正在查看的旧段），可切到其他段
+  const [segmentSel, setSegmentSel] = useState<number>(() => initialSegment ?? currentSegment ?? 1)
+  const segmentChoices = useMemo(() => {
+    const set = new Set<number>()
+    for (const seg of segments ?? []) set.add(seg.index)
+    set.add(currentSegment ?? 1)
+    if (typeof initialSegment === 'number') set.add(initialSegment)
+    return [...set].sort((a, b) => a - b)
+  }, [segments, currentSegment, initialSegment])
+  /** 界面标签（不说「第 N 段」；2026-12-30）：当前对话 / 压缩前 · HH:mm（N 轮） */
+  const segmentLabelOf = useCallback(
+    (idx: number): string => {
+      if (idx === (currentSegment ?? 1)) return '当前对话'
+      const seg = (segments ?? []).find((item) => item.index === idx)
+      const at = seg?.compactedAt ?? seg?.endedAt ?? seg?.startedAt
+      const clock =
+        typeof at === 'number' && Number.isFinite(at) && at > 0
+          ? formatTraceClock(at).slice(0, 5)
+          : ''
+      const rounds =
+        typeof seg?.roundCount === 'number' && seg.roundCount > 0 ? `（${seg.roundCount} 轮）` : ''
+      return `${clock ? `压缩前 · ${clock}` : '压缩前对话'}${rounds}`
+    },
+    [segments, currentSegment]
+  )
+  const segmentRecords = useMemo(
+    () => records.filter((record) => (record.segment ?? 1) === segmentSel),
+    [records, segmentSel]
+  )
+  const targetRound = useMemo(
+    () => findRoundOfTurn(segmentRecords, targetTurn),
+    [segmentRecords, targetTurn]
+  )
   const [scope, setScope] = useState<'round' | 'task'>('round')
   const [copied, setCopied] = useState(false)
   const [notice, setNotice] = useState('')
@@ -180,9 +227,9 @@ export default function TraceDrawer({
   }, [onClose])
 
   const scopeRecords = useMemo<AgentTraceRecord[]>(() => {
-    if (scope === 'round' && targetRound !== null) return filterTraceByRound(records, targetRound)
-    return records
-  }, [records, scope, targetRound])
+    if (scope === 'round' && targetRound !== null) return filterTraceByRound(segmentRecords, targetRound)
+    return segmentRecords
+  }, [segmentRecords, scope, targetRound])
 
   const queryTokens = useMemo(() => traceQueryTokens(deferredQuery), [deferredQuery])
   const searching = queryTokens.length > 0
@@ -346,8 +393,10 @@ export default function TraceDrawer({
   const hitRate = hitRateOf(stats)
   const promptTokens = stats.input + stats.cacheRead
 
-  const title =
+  const baseTitle =
     scope === 'round' && targetRound !== null ? `第 ${targetRound} 轮轨迹` : '整个任务轨迹'
+  const title =
+    segmentChoices.length > 1 ? `${segmentLabelOf(segmentSel)} · ${baseTitle}` : baseTitle
 
   const handleCopy = (): void => {
     copyText(traceToJsonl(visible))
@@ -371,7 +420,9 @@ export default function TraceDrawer({
     }
     const content = format === 'jsonl' ? traceToJsonl(visible) : traceToMarkdown(visible)
     const suffix =
-      scope === 'round' && targetRound !== null ? `round-${targetRound}` : 'all'
+      (segmentChoices.length > 1 && segmentSel !== (currentSegment ?? 1)
+        ? `before-compact-${segmentSel}-`
+        : '') + (scope === 'round' && targetRound !== null ? `round-${targetRound}` : 'all')
     const suggestedName = `task-${taskId.slice(0, 8)}-${suffix}.${format === 'md' ? 'md' : 'jsonl'}`
     setNotice('')
     try {
@@ -631,6 +682,24 @@ export default function TraceDrawer({
             </div>
           )
           break
+        case 'continuation': {
+          nodes.push(
+            <div className="trace-item trace-continuation" key={key}>
+              <div className="trace-item-head">
+                <span className="trace-item-title">接续自压缩前对话</span>
+                <span className="trace-item-meta">{formatTraceClock(record.at)}</span>
+              </div>
+              <div className="trace-item-sub">
+                上文已压缩归档（
+                {record.keptTurns
+                  ? `保留最近 ${record.keptTurns} 轮原文`
+                  : '未保留原文'}
+                ）；新一轮对话从第 1 轮重新计数
+              </div>
+            </div>
+          )
+          break
+        }
         case 'compact': {
           const reason = record.reason === 'auto' ? '自动' : '手动'
           const summaryText = record.summary ?? ''
@@ -640,6 +709,7 @@ export default function TraceDrawer({
                 <span className="trace-item-title">
                   上下文压缩 · {reason}
                   {record.mode === 'brief' ? ' · 简要摘要' : ''}
+                  {record.nextSegment ? ' · 已开始新一轮对话' : ''}
                 </span>
                 <span className="trace-item-meta">
                   {formatTraceClock(record.at)}
@@ -756,6 +826,30 @@ export default function TraceDrawer({
               整个任务
             </button>
           </div>
+          {segmentChoices.length > 1 ? (
+            <div className="trace-segments" role="tablist" aria-label="对话记录">
+              {segmentChoices.map((idx) => {
+                const active = segmentSel === idx
+                const isCurrent = idx === (currentSegment ?? 1)
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`trace-segment-tab${active ? ' trace-segment-tab-on' : ''}`}
+                    title={isCurrent ? '当前对话轨迹' : '查看压缩前对话轨迹（只读归档）'}
+                    onClick={() => {
+                      setSegmentSel(idx)
+                      setScope('task')
+                    }}
+                  >
+                    {segmentLabelOf(idx)}
+                  </button>
+                )
+              })}
+            </div>
+          ) : null}
           <div className="trace-filters">
             <div className="trace-search-row">
               <input
@@ -807,7 +901,7 @@ export default function TraceDrawer({
         </header>
         <div className="trace-body pui-scroll">
           {scopeRecords.length === 0 ? (
-            <div className="trace-empty">该任务还没有完整轨迹记录（旧版本任务或尚未开始）。</div>
+            <div className="trace-empty">这里还没有完整轨迹记录（旧版本任务或尚未开始）。</div>
           ) : visible.length === 0 ? (
             <div className="trace-empty">
               没有匹配的轨迹记录。

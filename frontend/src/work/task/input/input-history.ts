@@ -8,7 +8,7 @@
  */
 import type { AgentState } from '../../../../electron/ipc/channels'
 import type { ComposerHistoryItem } from '../../input/chat-history'
-import { isBeforeCompactRound } from '../../shared/compact-round'
+import { roundBaseOf } from '../../shared/compact-round'
 
 /** 初始任务在消息流里的锚点 id（AgentFlow 的起始行） */
 export const TASK_START_ID = 'task-start'
@@ -29,23 +29,23 @@ export function buildTaskHistory(state: AgentState | null | undefined): TaskHist
       .filter(Boolean)
       .join('、')
   }
-  const boundary = state.compactBoundaryRound
+  // 轮次起点：段 1 第 1 轮=首轮任务；段≥2 无首轮任务，第 1 个追问=第 1 轮（2026-12-30）
+  const roundBase = roundBaseOf(state)
   // 第 1 轮 = 首轮任务原话（保留原样）；纯附件无文字时显示附件名（2026-12-30）
   const rawTask = state.task ?? ''
   const taskText = rawTask.trim() ? rawTask : attachmentNames(state.attachments)
-  if (taskText) {
+  if (roundBase === 1 && taskText) {
     items.push({
       id: TASK_START_ID,
       text: taskText,
       at: typeof state.startedAt === 'number' ? state.startedAt : null,
       kind: 'start',
-      round: 1,
-      ...(isBeforeCompactRound(1, boundary) ? { beforeCompact: true } : {})
+      round: 1
     })
   }
 
   // 轮次号按步骤原始顺序计（含被跳过的空轮次也占号，与文件页轮次口径一致）
-  let roundNo = 1
+  let roundNo = roundBase
   const rounds = state.steps
     .map((step, index) => {
       if (step.kind !== 'round') return null
@@ -60,8 +60,7 @@ export function buildTaskHistory(state: AgentState | null | undefined): TaskHist
           text,
           at: typeof step.startedAt === 'number' ? step.startedAt : null,
           kind: 'round' as const,
-          round: roundNo,
-          ...(isBeforeCompactRound(roundNo, boundary) ? { beforeCompact: true } : {})
+          round: roundNo
         }
       }
     })

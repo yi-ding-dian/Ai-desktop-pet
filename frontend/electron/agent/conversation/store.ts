@@ -57,8 +57,10 @@ export interface PersistedSession {
   ackedRound?: number
   /** 每次「标记本轮已处理」的批次记录（2026-12-29；旧记录没有） */
   ackedBatches?: AgentAckBatch[]
-  /** 最近一次压缩前最后一轮的界面轮次号（1 起；缺省/0 未压缩；2026-12-30） */
-  compactBoundaryRound?: number
+  /** 当前压缩段号（1 起；缺省 1；2026-12-30） */
+  segmentIndex?: number
+  /** 当前段开始时间（2026-12-30） */
+  segmentStartedAt?: number
   /** 最近一次压缩实际保留在摘要之后的旧段原文轮数（2026-12-30） */
   compactKeptTurns?: number
 }

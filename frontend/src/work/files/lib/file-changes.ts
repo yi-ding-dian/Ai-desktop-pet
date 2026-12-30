@@ -14,7 +14,7 @@ import type {
   AgentStep,
   AgentStepDiff
 } from '../../../../electron/ipc/channels'
-import { isBeforeCompactRound } from '../../shared/compact-round'
+import { roundBaseOf } from '../../shared/compact-round'
 
 /** 文件在本次任务里的最终变更状态（新建后又被改 → created；删了又写回 → 以最后一次为准） */
 export type FileChangeStatus = AgentFileChangeKind
@@ -281,8 +281,6 @@ export interface FileChangeRound {
   counts: FileChangeCounts
   added: number
   deleted: number
-  /** 属于最近一次压缩之前的轮次（2026-12-30；标签带「压缩前」前缀） */
-  beforeCompact: boolean
 }
 
 export interface FileChangeRoundState {
@@ -290,8 +288,8 @@ export interface FileChangeRoundState {
   steps?: readonly AgentStep[]
   /** 任务开始时间（首轮没有 round 步骤时的时间兜底） */
   startedAt?: number
-  /** 最近一次压缩前最后一轮的轮次号（2026-12-30；缺省 = 未压缩） */
-  compactBoundaryRound?: number
+  /** 当前压缩段号（2026-12-30；段≥2 无首轮任务，第 1 个追问=第 1 轮） */
+  segmentIndex?: number
 }
 
 /** 轮次标签摘要：折叠空白后取前 maxChars 个字符（按码点，避免 emoji 截半），超长加 … */
@@ -305,14 +303,13 @@ export function summarizeRoundInput(
   return `${chars.slice(0, maxChars).join('')}…`
 }
 
-/** 轮次标签文字：第 N 轮 · 输入摘要（输入为空时只显示 第 N 轮）；压缩前轮次加前缀（2026-12-30） */
+/** 轮次标签文字：第 N 轮 · 输入摘要（输入为空时只显示 第 N 轮） */
 export function roundText(
-  item: Pick<FileChangeRound, 'round' | 'input'> & { beforeCompact?: boolean },
+  item: Pick<FileChangeRound, 'round' | 'input'>,
   maxChars = ROUND_INPUT_SUMMARY_CHARS
 ): string {
-  const prefix = item.beforeCompact ? '压缩前 · ' : ''
   const summary = summarizeRoundInput(item.input, maxChars)
-  return summary ? `${prefix}第 ${item.round} 轮 · ${summary}` : `${prefix}第 ${item.round} 轮`
+  return summary ? `第 ${item.round} 轮 · ${summary}` : `第 ${item.round} 轮`
 }
 
 /**
@@ -332,10 +329,12 @@ export function collectFileChangeRounds(
     startedAt: number
     steps: AgentStep[]
   }[] = []
+  // 段 1 第 1 轮=首轮任务；段≥2 无首轮任务，第 1 个追问就是第 1 轮（2026-12-30）
+  const roundBase = roundBaseOf(state)
   let current = {
-    round: 1,
-    input: (state.task ?? '').trim(),
-    startedAt: state.startedAt ?? firstStart,
+    round: roundBase,
+    input: roundBase === 1 ? (state.task ?? '').trim() : '',
+    startedAt: roundBase === 1 ? (state.startedAt ?? firstStart) : firstStart,
     steps: [] as AgentStep[]
   }
   for (const step of steps) {
@@ -352,25 +351,27 @@ export function collectFileChangeRounds(
     current.steps.push(step)
   }
   buckets.push(current)
-  return buckets.map((bucket) => {
-    const changes = collectFromSteps(bucket.steps, bucket.round)
-    let added = 0
-    let deleted = 0
-    for (const entry of changes.values()) {
-      added += entry.added
-      deleted += entry.deleted
-    }
-    return {
-      round: bucket.round,
-      input: bucket.input,
-      startedAt: bucket.startedAt || firstStart,
-      changes,
-      counts: fileChangeCounts(changes),
-      added,
-      deleted,
-      beforeCompact: isBeforeCompactRound(bucket.round, state.compactBoundaryRound)
-    }
-  })
+  // 段≥2 初始桶轮次为 0（首轮追问之前的提示步骤）：不输出
+  return buckets
+    .filter((bucket) => bucket.round >= 1)
+    .map((bucket) => {
+      const changes = collectFromSteps(bucket.steps, bucket.round)
+      let added = 0
+      let deleted = 0
+      for (const entry of changes.values()) {
+        added += entry.added
+        deleted += entry.deleted
+      }
+      return {
+        round: bucket.round,
+        input: bucket.input,
+        startedAt: bucket.startedAt || firstStart,
+        changes,
+        counts: fileChangeCounts(changes),
+        added,
+        deleted
+      }
+    })
 }
 
 /** 合并多个轮次的改动（按轮顺序累加；状态按发生顺序流转；步骤引用保留各自 round） */

@@ -37,8 +37,6 @@ export interface RoundInputEntry {
   startedAt?: number
   /** 该轮附加说明（如「改动 3 个文件」；2026-12-30） */
   note?: string
-  /** 属于最近一次压缩之前的轮次（2026-12-30；标题带「压缩前」前缀） */
-  beforeCompact?: boolean
 }
 
 export interface RoundInputTipProps {
@@ -62,8 +60,6 @@ export interface RoundInputTipProps {
   prefer?: 'below' | 'right'
   /** 点击某个轮次条目（entries 模式；如定位到该轮用户提问；2026-12-30） */
   onEntryClick?: (entry: RoundInputEntry) => void
-  /** 单轮模式：该轮属于压缩前轮次（标题带「压缩前」前缀；2026-12-30） */
-  beforeCompact?: boolean
   /** entries 为空时的替代提示文本（如「全部进摘要」；2026-12-30） */
   hint?: string
   /** 浮层挂载宿主：work = .work-root（默认，绕开正文缩放）；body = document.body（2026-12-30） */
@@ -84,7 +80,6 @@ export default function RoundInputTip({
   extra,
   prefer = 'below',
   onEntryClick,
-  beforeCompact = false,
   hint,
   portalHost = 'work',
   openDelayMs = 0
@@ -173,7 +168,7 @@ export default function RoundInputTip({
       top: clamped.top,
       placement: placeAbove ? 'above' : 'below'
     })
-  }, [open, input, round, entries, title, prefer, hint, beforeCompact])
+  }, [open, input, round, entries, title, prefer, hint])
 
   const time = clockTime(startedAt)
   const host = portalHost === 'body' ? document.body : menuPortalHost()
@@ -213,7 +208,7 @@ export default function RoundInputTip({
                       }
                     >
                       <div className="work-round-tip-head">
-                        {entry.beforeCompact ? '压缩前 · ' : ''}第 {entry.round} 轮
+                        第 {entry.round} 轮
                         {entryTime ? (
                           <span className="work-round-tip-time"> · {entryTime}</span>
                         ) : null}
@@ -231,7 +226,7 @@ export default function RoundInputTip({
             ) : (
               <>
                 <div className="work-round-tip-head">
-                  {beforeCompact ? '压缩前 · ' : ''}第 {round ?? ''} 轮
+                  第 {round ?? ''} 轮
                   {time ? <span className="work-round-tip-time"> · {time}</span> : null}
                 </div>
                 <div className="work-round-tip-input">{input || '（没有文字输入）'}</div>

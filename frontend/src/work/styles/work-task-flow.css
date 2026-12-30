@@ -811,3 +811,93 @@ button.task-attach-item:hover {
   border-color: var(--ui-accent);
   color: var(--ui-accent-strong);
 }
+
+/* 压缩中卡片（2026-12-30）：消息流区域，动态 spinner + 流光条 + 已用时间 */
+.task-compact-progress {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  max-width: var(--task-flow-max, 1080px);
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 9px 12px 11px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 10px;
+  background: var(--ui-panel);
+  overflow: hidden;
+  animation: task-compact-progress-in 0.18s ease-out;
+}
+
+.task-compact-progress-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.task-compact-progress-main {
+  min-width: 0;
+}
+
+.task-compact-progress-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-fg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.task-compact-progress-time {
+  color: var(--ui-accent);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-compact-progress-sub {
+  margin-top: 2px;
+  color: var(--ui-fg-dim);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.task-compact-progress-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--ui-border-soft);
+  overflow: hidden;
+}
+
+.task-compact-progress-bar-fill {
+  display: block;
+  width: 30%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--ui-accent), transparent);
+  animation: task-compact-progress-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes task-compact-progress-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+
+@keyframes task-compact-progress-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

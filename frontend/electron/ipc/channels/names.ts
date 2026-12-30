@@ -421,6 +421,7 @@ export const IPC_AGENT = {
   SET_SANDBOX: 'agent:set-sandbox',
   /** 压缩任务上下文（invoke(id) → {ok, error?}；2026-12-25；手动整段压缩：摘要替换较早对话） */
   COMPACT: 'agent:compact',
+  GET_SEGMENT: 'agent:get-segment',
   /** MCP 配置读取（invoke → McpConfig；userData/mcp.json；2026-12-26） */
   MCP_GET_CONFIG: 'agent:mcp-get-config',
   /** MCP 配置保存（invoke(config) → {ok, config?, error?}；保存后断开旧连接，下次任务按新配置重连） */

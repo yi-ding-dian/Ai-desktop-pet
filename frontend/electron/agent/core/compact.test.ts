@@ -7,6 +7,9 @@
  * 摘要提示词选择、字符估算与展示。
  */
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import {
   buildCompactedMessages,
@@ -30,6 +33,18 @@ import {
   shouldAutoCompact,
   stripLeadingSystem
 } from './compact'
+import { roundBaseOf, uiRoundOf } from './session'
+import {
+  deleteSegments,
+  loadSegments,
+  pruneSegments,
+  saveSegments
+} from '../conversation/segments'
+import {
+  archiveTranscript,
+  pruneTranscripts,
+  saveTranscript
+} from '../conversation/transcript'
 
 const system = (text: string): AgentMessage =>
   ({ role: 'system', content: text, timestamp: 0 }) as unknown as AgentMessage
@@ -442,6 +457,64 @@ function main(): void {
     assert.equal(formatCompactTokens(1200), '1.2k')
     assert.equal(formatCompactTokens(980), '980')
     assert.equal(formatCompactTokens(0), '0')
+  })
+
+  check('压缩分段轮次：段 1 有首轮任务（起点 1），段≥2 第 1 个追问=第 1 轮（起点 0）', () => {
+    assert.equal(roundBaseOf({ segmentIndex: 1 }), 1)
+    assert.equal(roundBaseOf({}), 1)
+    assert.equal(roundBaseOf({ segmentIndex: 2 }), 0)
+    const seg1 = { round: 2, state: { segmentIndex: 1 } } as unknown as Parameters<typeof uiRoundOf>[0]
+    const seg2 = { round: 2, state: { segmentIndex: 2 } } as unknown as Parameters<typeof uiRoundOf>[0]
+    assert.equal(uiRoundOf(seg1), 3)
+    assert.equal(uiRoundOf(seg2), 2)
+  })
+
+  check('压缩段存储：保存/读取/清理与旧段 transcript 归档', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pet-seg-test-'))
+    try {
+      const seg = {
+        index: 1,
+        startedAt: 1,
+        endedAt: 2,
+        usage: { calls: 1, input: 10, output: 5, cacheRead: 0, cost: 0.01 },
+        roundCount: 3,
+        keptTurns: 2,
+        steps: [],
+        todos: []
+      }
+      saveSegments('t1', dir, [seg])
+      assert.equal(loadSegments('t1', dir).length, 1)
+      assert.equal(loadSegments('t1', dir)[0].roundCount, 3)
+      saveSegments('t2', dir, [])
+      pruneSegments(['t1'], dir)
+      assert.equal(existsSync(join(dir, 't1.json')), true)
+      assert.equal(existsSync(join(dir, 't2.json')), false)
+      deleteSegments('t1', dir)
+      assert.equal(loadSegments('t1', dir).length, 0)
+
+      // transcript 归档（压缩前上下文另存旧段文件；清理按所属任务保留/删除）
+      const tdir = join(dir, 'transcripts')
+      saveTranscript(
+        'task1',
+        [{ role: 'user', content: '旧上下文', timestamp: 1 } as unknown as AgentMessage],
+        '',
+        tdir
+      )
+      assert.equal(archiveTranscript('task1', 1, tdir), true)
+      assert.ok(existsSync(join(tdir, 'task1.seg1.json')))
+      saveTranscript(
+        'task1',
+        [{ role: 'user', content: '新段上下文', timestamp: 2 } as unknown as AgentMessage],
+        '',
+        tdir
+      )
+      pruneTranscripts(['task1'], tdir)
+      assert.ok(existsSync(join(tdir, 'task1.seg1.json')))
+      pruneTranscripts([], tdir)
+      assert.equal(readdirSync(tdir).some((name) => name.includes('task1')), false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   console.log('compact.test 全部通过')

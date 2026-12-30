@@ -721,13 +721,20 @@ export default function AgentFlow({
       )
     }
     if (step.kind === 'notice') {
+      // 旧数据文案兼容（2026-12-30）：已落盘的压缩提示不说「第 N 段」，渲染时转为「当前/较早对话」说法
+      const legacySegmentNotice = /^上文已压缩，进入第 \d+ 段$/.test(step.title ?? '')
+      const noticeTitle = legacySegmentNotice ? '上下文已压缩，已开始新一轮对话' : step.title
+      const noticeDetail =
+        legacySegmentNotice && step.detail
+          ? step.detail.replace(/第 \d+ 段已归档/, '较早对话已归档')
+          : step.detail
       return (
         <div className="task-notice" key={step.id}>
           <span className="task-notice-icon" aria-hidden="true">
             ✦
           </span>
-          <span className="task-notice-title">{step.title}</span>
-          {step.detail ? <span className="task-notice-detail">{step.detail}</span> : null}
+          <span className="task-notice-title">{noticeTitle}</span>
+          {noticeDetail ? <span className="task-notice-detail">{noticeDetail}</span> : null}
         </div>
       )
     }

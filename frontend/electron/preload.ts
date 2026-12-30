@@ -14,6 +14,8 @@ import {
   type AgentAckChangesPayload,
   type AgentApprovePayload,
   type AgentCompactPayload,
+  type AgentGetSegmentPayload,
+  type AgentGetSegmentResult,
   type AgentExecutePlanPayload,
   type AgentFollowUpPayload,
   type AgentLlmStatus,
@@ -747,6 +749,10 @@ const api: PetBridgeApi = {
 
     compact(payload: AgentCompactPayload): Promise<{ ok: boolean; error?: string }> {
       return ipcRenderer.invoke(IPC_AGENT.COMPACT, payload)
+    },
+
+    getSegment(payload: AgentGetSegmentPayload): Promise<AgentGetSegmentResult> {
+      return ipcRenderer.invoke(IPC_AGENT.GET_SEGMENT, payload)
     },
 
     /** MCP（2026-12-26）：读取/保存 mcp.json 与查询服务器状态（设置 → 任务页面用） */
