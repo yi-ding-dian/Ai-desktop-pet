@@ -404,7 +404,9 @@ export function traceToMarkdown(records: AgentTraceRecord[]): string {
         case 'compact': {
           const reason = record.reason === 'auto' ? '自动' : '手动'
           lines.push(
-            `### 上下文压缩（${reason} · ${formatTraceClock(record.at)}${
+            `### 上下文压缩（${reason}${record.mode === 'brief' ? ' · 简要摘要' : ''} · ${formatTraceClock(
+              record.at
+            )}${
               typeof record.durationMs === 'number'
                 ? ` · 耗时 ${formatTraceDuration(record.durationMs)}`
                 : ''
@@ -422,10 +424,12 @@ export function traceToMarkdown(records: AgentTraceRecord[]): string {
                 : '')
           )
           lines.push('')
-          lines.push('摘要：')
-          lines.push('')
-          lines.push(fence(record.summary, 'text'))
-          lines.push('')
+          if (record.summary) {
+            lines.push('摘要：')
+            lines.push('')
+            lines.push(fence(record.summary, 'text'))
+            lines.push('')
+          }
           break
         }
         case 'task_summary':

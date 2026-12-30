@@ -16,6 +16,8 @@ export interface ComposerHistoryItem {
   at: number | null
   /** 任务模式第几轮（1=首轮任务原话，之后每次追问依次 2、3…；对话模式没有） */
   round?: number
+  /** 属于最近一次压缩之前的轮次（2026-12-30；历史列表轮次标签带「压缩前」前缀） */
+  beforeCompact?: boolean
 }
 
 /** 当前会话的已发送用户消息；空文本忽略（只带附件的消息由后端补默认问题）。 */

@@ -2,6 +2,8 @@
 export type {
   AgentAckBatch,
   AgentAckChangesPayload,
+  AgentCompactMode,
+  AgentCompactPayload,
   AgentApprovalRequest,  AgentApprovePayload,
   AgentAttachment,
   AgentAttention,

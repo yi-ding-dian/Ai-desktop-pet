@@ -31,7 +31,7 @@ export interface TaskContextBarProps {
   status?: AgentState['status']
   counts?: FileChangeCounts
   /** 当前展示轮次（2026-12-29）：标签自动拼「第 N 轮 · 摘要」，悬浮显示完整输入 */
-  roundInfo?: { round: number; input: string; startedAt: number } | null
+  roundInfo?: { round: number; input: string; startedAt: number; beforeCompact?: boolean } | null
   /** 自定义轮次标签文字（如「全部轮次」；缺省用 roundText(roundInfo)） */
   roundLabel?: string
   /** 全部轮次的累计改动文件数（传了显示「· 累计 M」） */
@@ -123,6 +123,7 @@ export default function TaskContextBar({
             round={roundInfo.round}
             input={roundInfo.input}
             startedAt={roundInfo.startedAt}
+            beforeCompact={roundInfo.beforeCompact}
           >
             {roundLabel ?? roundText(roundInfo)}
           </RoundInputTip>

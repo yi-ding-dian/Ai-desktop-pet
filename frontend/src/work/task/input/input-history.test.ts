@@ -62,6 +62,26 @@ check('初始任务 + round 步骤，最旧在前最新在后', () => {
   )
 })
 
+check('压缩前轮次：round ≤ compactBoundaryRound 标 beforeCompact', () => {
+  const history = buildTaskHistory(
+    state({
+      compactBoundaryRound: 2,
+      steps: [
+        step({ id: 'round-1', kind: 'round', title: '第一条追问', startedAt: 2000 }),
+        step({ id: 'round-2', kind: 'round', title: '第二条追问', startedAt: 3000 })
+      ]
+    })
+  )
+  assert.deepEqual(
+    history.map((item) => [item.round, Boolean(item.beforeCompact)]),
+    [
+      [1, true],
+      [2, true],
+      [3, false]
+    ]
+  )
+})
+
 check('只收用户消息：thinking/text/tool/stats 全部忽略', () => {
   const history = buildTaskHistory(
     state({

@@ -886,9 +886,16 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       typeof title === 'string' ? title : ''
     )
   )
-  ipcMain.handle(IPC_AGENT.COMPACT, (_event, id: unknown) =>
-    agentService.compactTask(typeof id === 'string' ? id : '')
-  )
+  ipcMain.handle(IPC_AGENT.COMPACT, (_event, payload: unknown) => {
+    // 兼容旧调用（直接传 id 字符串）与新调用（{ id, mode, keepTurns }；2026-12-30）
+    if (typeof payload === 'string') return agentService.compactTask(payload)
+    const p = (payload ?? {}) as Record<string, unknown>
+    return agentService.compactTask({
+      id: typeof p.id === 'string' ? p.id : '',
+      mode: p.mode === 'brief' || p.mode === 'structured' ? p.mode : undefined,
+      keepTurns: typeof p.keepTurns === 'number' ? p.keepTurns : undefined
+    })
+  })
   ipcMain.on(IPC_AGENT.APPROVE, (_event, payload: { id: string; allow: boolean }) => {
     agentService.respondApproval(payload.id, payload.allow)
   })

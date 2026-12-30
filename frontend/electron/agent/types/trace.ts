@@ -146,6 +146,9 @@ export type AgentTraceRecord =
       /** 保留原文的轮数（按 user 消息切分；2026-12-25 加入，旧记录缺省按 1 轮理解） */
       keptTurns?: number
       dropped?: number
+      /** 压缩方式（2026-12-30）：结构化摘要 / 简要摘要；旧记录缺省 structured */
+      mode?: 'structured' | 'brief'
+      /** 摘要正文（2026-12-30） */
       summary: string
       durationMs?: number
       /** 摘要调用本身的用量（计入任务总用量/费用） */

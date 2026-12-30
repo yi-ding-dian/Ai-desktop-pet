@@ -289,6 +289,10 @@ export function restoreSession(record: {
   ackedRound?: number
   /** 每次「标记本轮已处理」的批次记录（2026-12-29；旧记录没有） */
   ackedBatches?: Array<{ toRound: number; at: number }>
+  /** 最近一次压缩前最后一轮的界面轮次号（2026-12-30；旧记录没有） */
+  compactBoundaryRound?: number
+  /** 最近一次压缩实际保留在摘要之后的旧段原文轮数（2026-12-30；旧记录没有） */
+  compactKeptTurns?: number
 }): Session {
   const mode = normalizeMode(record.mode)
   const interrupted =
@@ -358,6 +362,12 @@ export function restoreSession(record: {
                 at: typeof item.at === 'number' && Number.isFinite(item.at) ? item.at : 0
               }))
           }
+        : {}),
+      ...(typeof record.compactBoundaryRound === 'number' && record.compactBoundaryRound > 0
+        ? { compactBoundaryRound: record.compactBoundaryRound }
+        : {}),
+      ...(typeof record.compactKeptTurns === 'number'
+        ? { compactKeptTurns: record.compactKeptTurns }
         : {}),
       error: interrupted
         ? record.status === 'queued'

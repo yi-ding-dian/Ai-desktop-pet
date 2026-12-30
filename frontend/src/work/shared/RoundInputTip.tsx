@@ -37,6 +37,8 @@ export interface RoundInputEntry {
   startedAt?: number
   /** 该轮附加说明（如「改动 3 个文件」；2026-12-30） */
   note?: string
+  /** 属于最近一次压缩之前的轮次（2026-12-30；标题带「压缩前」前缀） */
+  beforeCompact?: boolean
 }
 
 export interface RoundInputTipProps {
@@ -60,6 +62,14 @@ export interface RoundInputTipProps {
   prefer?: 'below' | 'right'
   /** 点击某个轮次条目（entries 模式；如定位到该轮用户提问；2026-12-30） */
   onEntryClick?: (entry: RoundInputEntry) => void
+  /** 单轮模式：该轮属于压缩前轮次（标题带「压缩前」前缀；2026-12-30） */
+  beforeCompact?: boolean
+  /** entries 为空时的替代提示文本（如「全部进摘要」；2026-12-30） */
+  hint?: string
+  /** 浮层挂载宿主：work = .work-root（默认，绕开正文缩放）；body = document.body（2026-12-30） */
+  portalHost?: 'work' | 'body'
+  /** 鼠标移入后延迟多少毫秒才显示（默认 0 = 立即；防快速划过误弹；2026-12-30） */
+  openDelayMs?: number
 }
 
 export default function RoundInputTip({
@@ -73,13 +83,18 @@ export default function RoundInputTip({
   style,
   extra,
   prefer = 'below',
-  onEntryClick
+  onEntryClick,
+  beforeCompact = false,
+  hint,
+  portalHost = 'work',
+  openDelayMs = 0
 }: RoundInputTipProps): ReactElement {
   const anchorRef = useRef<HTMLSpanElement | null>(null)
   const tipRef = useRef<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ left: 0, top: 0, placement: 'below' as 'below' | 'above' })
   const closeTimerRef = useRef(0)
+  const openTimerRef = useRef(0)
 
   const clearCloseTimer = useCallback((): void => {
     if (closeTimerRef.current) {
@@ -88,17 +103,41 @@ export default function RoundInputTip({
     }
   }, [])
 
+  const clearOpenTimer = useCallback((): void => {
+    if (openTimerRef.current) {
+      window.clearTimeout(openTimerRef.current)
+      openTimerRef.current = 0
+    }
+  }, [])
+
   const show = useCallback((): void => {
     clearCloseTimer()
-    setOpen(true)
-  }, [clearCloseTimer])
+    if (openDelayMs <= 0) {
+      clearOpenTimer()
+      setOpen(true)
+      return
+    }
+    // 已显示或已在等待延迟：保持（鼠标移入浮层触发 show 时不重新计时）
+    if (open || openTimerRef.current) return
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = 0
+      setOpen(true)
+    }, openDelayMs)
+  }, [clearCloseTimer, clearOpenTimer, openDelayMs, open])
 
   const hideSoon = useCallback((): void => {
+    clearOpenTimer()
     clearCloseTimer()
     closeTimerRef.current = window.setTimeout(() => setOpen(false), 160)
-  }, [clearCloseTimer])
+  }, [clearCloseTimer, clearOpenTimer])
 
-  useEffect(() => clearCloseTimer, [clearCloseTimer])
+  useEffect(
+    () => () => {
+      clearCloseTimer()
+      clearOpenTimer()
+    },
+    [clearCloseTimer, clearOpenTimer]
+  )
 
   useLayoutEffect(() => {
     if (!open) return
@@ -134,10 +173,10 @@ export default function RoundInputTip({
       top: clamped.top,
       placement: placeAbove ? 'above' : 'below'
     })
-  }, [open, input, round, entries, title, prefer])
+  }, [open, input, round, entries, title, prefer, hint, beforeCompact])
 
   const time = clockTime(startedAt)
-  const host = menuPortalHost()
+  const host = portalHost === 'body' ? document.body : menuPortalHost()
   const tip = open
     ? createPortal(
         <div
@@ -155,40 +194,44 @@ export default function RoundInputTip({
           {/* 内容区整体可滚：最多露出约 5 轮高度，轮次再多就滚动查看（2026-12-30） */}
           <div className="work-round-tip-body pui-scroll">
             {title ? <div className="work-round-tip-title">{title}</div> : null}
-            {entries && entries.length > 0 ? (
-              entries.map((entry) => {
-                const entryTime = clockTime(entry.startedAt)
-                return (
-                  <div
-                    className={`work-round-tip-entry${onEntryClick ? ' is-clickable' : ''}`}
-                    key={entry.round}
-                    title={onEntryClick ? '点击定位到这一轮用户提问' : undefined}
-                    onClick={
-                      onEntryClick
-                        ? () => {
-                            // 点击只定位，不关闭浮层（2026-12-30 用户要求）
-                            onEntryClick(entry)
-                          }
-                        : undefined
-                    }
-                  >
-                    <div className="work-round-tip-head">
-                      第 {entry.round} 轮
-                      {entryTime ? (
-                        <span className="work-round-tip-time"> · {entryTime}</span>
-                      ) : null}
-                      {entry.note ? (
-                        <span className="work-round-tip-time"> · {entry.note}</span>
-                      ) : null}
+            {entries ? (
+              entries.length > 0 ? (
+                entries.map((entry) => {
+                  const entryTime = clockTime(entry.startedAt)
+                  return (
+                    <div
+                      className={`work-round-tip-entry${onEntryClick ? ' is-clickable' : ''}`}
+                      key={entry.round}
+                      title={onEntryClick ? '点击定位到这一轮用户提问' : undefined}
+                      onClick={
+                        onEntryClick
+                          ? () => {
+                              // 点击只定位，不关闭浮层（2026-12-30 用户要求）
+                              onEntryClick(entry)
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="work-round-tip-head">
+                        {entry.beforeCompact ? '压缩前 · ' : ''}第 {entry.round} 轮
+                        {entryTime ? (
+                          <span className="work-round-tip-time"> · {entryTime}</span>
+                        ) : null}
+                        {entry.note ? (
+                          <span className="work-round-tip-time"> · {entry.note}</span>
+                        ) : null}
+                      </div>
+                      <div className="work-round-tip-input">{entry.input || '（没有文字输入）'}</div>
                     </div>
-                    <div className="work-round-tip-input">{entry.input || '（没有文字输入）'}</div>
-                  </div>
-                )
-              })
+                  )
+                })
+              ) : hint ? (
+                <div className="work-round-tip-input">{hint}</div>
+              ) : null
             ) : (
               <>
                 <div className="work-round-tip-head">
-                  第 {round ?? ''} 轮
+                  {beforeCompact ? '压缩前 · ' : ''}第 {round ?? ''} 轮
                   {time ? <span className="work-round-tip-time"> · {time}</span> : null}
                 </div>
                 <div className="work-round-tip-input">{input || '（没有文字输入）'}</div>

@@ -3,6 +3,7 @@
  * 消费轨迹记录 → PathReminderTracker 状态机 → 追加 reminder 轨迹 + 注入尾部 user 提醒。
  */
 import { PathReminderTracker, type ReminderEvent, type ReminderRecord } from '../core/reminders'
+import { INJECTED_NOTICE_PREFIX } from '../core/compact'
 import type { Session } from '../core/session'
 import type { AgentTraceRecord } from '../types'
 
@@ -13,8 +14,8 @@ export interface ReminderBridgeDeps {
   now?: () => number
 }
 
-/** 系统提醒的文本前缀（以 user 消息注入，模型能区分不是用户说的） */
-const NOTICE_PREFIX = '（系统提醒）'
+/** 系统提醒的文本前缀（以 user 消息注入，模型能区分不是用户说的；与 compact 切轮口径共用） */
+const NOTICE_PREFIX = INJECTED_NOTICE_PREFIX
 
 /**
  * 向模型注入一条尾部提醒（不进步骤流）。

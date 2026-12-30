@@ -362,7 +362,9 @@ export function ComposerHistoryPopover({
               {item.at === null ? '--:--' : formatClockTime(item.at)}
             </button>
             {typeof item.round === 'number' ? (
-              <span className="composer-history-round">第 {item.round} 轮</span>
+              <span className="composer-history-round">
+                {item.beforeCompact ? '压缩前 · ' : ''}第 {item.round} 轮
+              </span>
             ) : null}
             <span className="composer-history-text">{item.text}</span>
           </div>

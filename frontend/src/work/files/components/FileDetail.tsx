@@ -97,8 +97,11 @@ export default function FileDetail({
                           round={roundItem.round}
                           input={roundItem.input}
                           startedAt={roundItem.startedAt}
+                          beforeCompact={roundItem.beforeCompact}
                         >
-                          第 {roundItem.round} 轮
+                          {roundItem.beforeCompact
+                            ? `压缩前 · 第 ${roundItem.round} 轮`
+                            : `第 ${roundItem.round} 轮`}
                         </RoundInputTip>
                       ) : null
                     })()

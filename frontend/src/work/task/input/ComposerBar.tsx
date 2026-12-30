@@ -65,6 +65,8 @@ export interface ComposerBarProps {
   error: string | null
   /** 递增时聚焦输入框（计划完成卡「继续追问」；2026-12-28） */
   focusTick?: number
+  /** 正在压缩上下文：禁用输入并显示提示（2026-12-30） */
+  compacting?: boolean
   /** 当前任务 id：切换任务时清空历史翻阅状态 */
   taskId: string
   /** 本任务已发送的消息（最旧在前、最新在后） */
@@ -100,6 +102,7 @@ export default function ComposerBar({
   notice,
   error,
   focusTick = 0,
+  compacting = false,
   taskId,
   history,
   onLocateHistory,
@@ -115,7 +118,7 @@ export default function ComposerBar({
   onSend,
   onStop
 }: ComposerBarProps): ReactElement {
-  const inputDisabled = !resumable || status === 'waiting' || status === 'queued'
+  const inputDisabled = !resumable || status === 'waiting' || status === 'queued' || compacting
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const historyControls = useComposerHistory({
     value,
@@ -240,17 +243,19 @@ export default function ComposerBar({
           textareaRef={textareaRef}
           disabled={inputDisabled}
           placeholder={
-            status === 'queued'
-              ? '任务在排队，开始后可以继续插话'
-              : !resumable
-                ? '这个任务的上下文已释放，点「新任务」重新开始'
-                : status === 'planned'
-                  ? '计划已生成：可继续追问调整，或点执行按钮开始'
-                  : status === 'waiting'
-                    ? '请先处理上方的确认/提问'
-                    : busy
-                      ? '任务进行中，可以插话…（Enter 发送）'
-                      : '接着说点什么…（Enter 发送，Shift+Enter 换行）'
+            compacting
+              ? '正在压缩上下文，请稍候…'
+              : status === 'queued'
+                ? '任务在排队，开始后可以继续插话'
+                : !resumable
+                  ? '这个任务的上下文已释放，点「新任务」重新开始'
+                  : status === 'planned'
+                    ? '计划已生成：可继续追问调整，或点执行按钮开始'
+                    : status === 'waiting'
+                      ? '请先处理上方的确认/提问'
+                      : busy
+                        ? '任务进行中，可以插话…（Enter 发送）'
+                        : '接着说点什么…（Enter 发送，Shift+Enter 换行）'
           }
           aria-label="任务输入"
           onValueChange={historyControls.onInputChange}
@@ -258,7 +263,7 @@ export default function ComposerBar({
             if (historyControls.handleInputKeyDown(event)) return
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
-              if (resumable && value.trim()) sendNow()
+              if (resumable && !compacting && value.trim()) sendNow()
             }
           }}
           onPaste={(event) => {
@@ -298,7 +303,7 @@ export default function ComposerBar({
               className="work-send"
               title="发送（Enter）"
               aria-label="发送"
-              disabled={!value.trim() || !resumable}
+              disabled={!value.trim() || !resumable || compacting}
               onClick={sendNow}
             >
               <SendIcon />

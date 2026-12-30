@@ -31,9 +31,13 @@ import { estimateCost, priceForModel } from './model/pricing'
 import {
   buildCompactedMessages,
   COMPACT_INPUT_KEEP_TOOL_RESULTS,
+  COMPACT_KEEP_RECENT_TURNS,
+  compactSystemPrompt,
+  compactTooShortReason,
   estimateMessagesTokens,
   formatCompactTokens,
   microcompactMessages,
+  normalizeCompactKeepTurns,
   shouldAutoCompact,
   stripLeadingSystem
 } from './core/compact'
@@ -124,6 +128,8 @@ import type {
   AgentApprovalRequest,
   AgentAttachment,
   AgentAttention,
+  AgentCompactMode,
+  AgentCompactPayload,
   AgentExecutePlanPayload,
   AgentFollowUpPayload,
   AgentLearningState,
@@ -295,12 +301,18 @@ export class AgentService {
   }
 
   /**
-   * 压缩任务上下文（2026-12-25，手动）：生成结构化摘要替换较早对话（摘要 + 最近一轮原文）。
+   * 压缩任务上下文（2026-12-25，手动）：生成摘要替换较早对话（摘要 + 最近若干轮原文）；
+   * 2026-12-30 支持选压缩方式（结构化/简要摘要/仅清理工具结果）与保留轮数。
    * 任务正在执行/等待确认时拒绝——等这一轮结束再压，避免压到半轮工具调用。
    */
-  async compactTask(id: string): Promise<{ ok: boolean; error?: string }> {
+  async compactTask(raw: AgentCompactPayload | string): Promise<{ ok: boolean; error?: string }> {
     this.ensureLoaded()
-    const session = this.sessions.get(id ?? '')
+    const payload: AgentCompactPayload =
+      typeof raw === 'string' ? { id: raw } : raw && typeof raw === 'object' ? raw : { id: '' }
+    const id = typeof payload.id === 'string' ? payload.id : ''
+    const mode: AgentCompactMode = payload.mode === 'brief' ? 'brief' : 'structured'
+    const keepTurns = normalizeCompactKeepTurns(payload.keepTurns)
+    const session = this.sessions.get(id)
     if (!session) return { ok: false, error: '任务不存在' }
     if (session.compacting) return { ok: false, error: '正在压缩中，请稍候' }
     if (
@@ -316,7 +328,7 @@ export class AgentService {
       const resumed = await this.attachAgent(session)
       if (!resumed.ok) return { ok: false, error: resumed.error }
     }
-    return this.compactSession(session, 'manual')
+    return this.compactSession(session, 'manual', { mode, keepTurns })
   }
 
   /**
@@ -425,6 +437,8 @@ export class AgentService {
     this.ensureLoaded()
     const session = this.activeSession()
     if (!session) return { ok: false, error: '还没有任务，先开始一个' }
+    // 压缩上下文期间禁止追问（含运行中插话；2026-12-30）
+    if (session.compacting) return { ok: false, error: '正在压缩上下文，请稍候' }
     if (!session.agent && !session.hasTranscript) {
       return { ok: false, error: '这个任务的上下文已释放（应用重启或超出保留数），点「新任务」重新开始' }
     }
@@ -831,6 +845,10 @@ export class AgentService {
     text: string,
     images?: ImageContent[]
   ): { ok: boolean; error?: string } {
+    // 压缩上下文期间禁止排队新的一轮（2026-12-30）
+    if (session.compacting) {
+      return { ok: false, error: '正在压缩上下文，请稍候' }
+    }
     if (this.queue.some((item) => item.sessionId === session.state.id)) {
       return { ok: false, error: '这个任务已经有一轮在排队' }
     }
@@ -1224,26 +1242,38 @@ export class AgentService {
   }
 
   /**
-   * 整段压缩（2026-12-25）：调用一次模型生成摘要 → 替换为「摘要 + 最近一轮原文」。
+   * 整段压缩（2026-12-25）：调用一次模型生成摘要 → 替换为「摘要 + 最近若干轮原文」。
    * 手动（compactTask）与自动（executeTurn 开头阈值检查）共用；摘要调用计入总用量/费用。
+   * 2026-12-30：手动可选方式（结构化/简要摘要）与保留轮数；压缩分界记 compactBoundaryRound
+   * （压缩前轮次），再次压缩只保留上次压缩之后的新轮次原文（旧段全部进摘要）。
    */
   private async compactSession(
     session: Session,
-    reason: 'manual' | 'auto'
+    reason: 'manual' | 'auto',
+    options: { mode?: AgentCompactMode; keepTurns?: number } = {}
   ): Promise<{ ok: boolean; error?: string }> {
     const agent = session.agent
     if (!agent) return { ok: false, error: '任务上下文不可用' }
     if (session.compacting) return { ok: false, error: '正在压缩中，请稍候' }
+    // 自动压缩固定结构化摘要 + 默认保留轮数
+    const mode: AgentCompactMode = reason === 'auto' ? 'structured' : options.mode ?? 'structured'
+    const keepTurns =
+      reason === 'auto' ? COMPACT_KEEP_RECENT_TURNS : normalizeCompactKeepTurns(options.keepTurns)
     const messages = agent.state.messages
     const rawBefore = session.state.context?.used
     // 压缩前占用：有真实 usage 用真实值；重启恢复/刚建 Agent 时 usage 为 0 → 用消息字符估算
     const beforeUsed =
       typeof rawBefore === 'number' && rawBefore > 0 ? rawBefore : estimateMessagesTokens(messages)
     const beforeWindow = session.state.context?.window
+    // 手动压缩阈值（2026-12-30）：上下文太短不给压（自动压缩由 95% 阈值触发，不检查）
+    if (reason === 'manual') {
+      const tooShort = compactTooShortReason(beforeUsed, beforeWindow)
+      if (tooShort) return { ok: false, error: tooShort }
+    }
     session.compacting = true
     session.state.compacting = true
     this.push(true)
-    this.audit('compact-start', { id: session.state.id, reason, beforeUsed, beforeWindow })
+    this.audit('compact-start', { id: session.state.id, reason, mode, beforeUsed, beforeWindow })
     try {
       const key = await fetchLlmKey()
       const modelId = session.state.model || key.model
@@ -1257,9 +1287,14 @@ export class AgentService {
         apiKey: key.key,
         baseUrl: key.baseUrl,
         model: modelId,
-        messages: prepared
+        messages: prepared,
+        systemPrompt: compactSystemPrompt(mode)
       })
-      const built = buildCompactedMessages(messages, result.summary)
+      const built = buildCompactedMessages(messages, result.summary, {
+        maxRecentTurns: keepTurns,
+        // 再次压缩：只保留上次压缩之后的新轮次原文（上次保留的旧段原文轮次跳过、进摘要；2026-12-30）
+        skipAfterSummaryTurns: session.state.compactKeptTurns ?? 0
+      })
       agent.state.messages = built.messages
       // 摘要调用计入任务总用量/费用（不计入本轮统计）
       const usage = result.usage
@@ -1288,6 +1323,7 @@ export class AgentService {
         // 自动压缩发生在下一轮开始前（归下一轮）；手动压缩归当前轮（便于按轮查看）
         round: reason === 'auto' ? session.round + 1 : Math.max(1, session.round),
         reason,
+        mode,
         beforeUsed,
         beforeWindow,
         afterUsed,
@@ -1301,7 +1337,19 @@ export class AgentService {
         cacheRead: usage.cacheRead,
         cost: session.price ? cost : undefined
       })
+      // 压缩分界（2026-12-30）：记下压缩前最后一轮的界面轮次号 + 实际保留的旧段原文轮数。
+      // 界面轮次 = 1（首轮任务）+ 每个 kind='round' 追问步骤各一轮（与 input-history / 文件改动同口径）。
+      // 自动压缩发生在下一轮开始前（新轮 round 步骤已追加、user 消息尚未入上下文），所以减 1。
+      const uiRounds = 1 + session.state.steps.filter((step) => step.kind === 'round').length
+      const boundaryRound = reason === 'auto' ? Math.max(0, uiRounds - 1) : uiRounds
+      if (boundaryRound > 0) session.state.compactBoundaryRound = boundaryRound
+      session.state.compactKeptTurns = built.keptTurns
+      // 压缩后计划（todos）与摘要后的上下文不再对应：清空，计划卡随之消失；后续需要时模型会重新列出（2026-12-30）
+      const todosCleared = (session.state.todos ?? []).length > 0
+      if (todosCleared) session.state.todos = []
+      const modeLabel = mode === 'brief' ? '简要摘要' : '结构化摘要'
       const detail =
+        `${modeLabel}；` +
         (built.keptTurns > 0
           ? `较早已摘要，保留最近 ${built.keptTurns} 轮原文（${built.keptRecent} 条消息）`
           : '较早已摘要（未保留原文）') +
@@ -1309,7 +1357,11 @@ export class AgentService {
           beforeUsed > 0
             ? `（上下文 ${formatCompactTokens(beforeUsed)} → 约 ${formatCompactTokens(afterUsed)}）`
             : `（上下文 约 ${formatCompactTokens(afterUsed)}）`
-        }`
+        }` +
+        `${session.price ? `；摘要费用 ≈¥${cost.toFixed(4)}` : ''}` +
+        `${todosCleared ? '；原计划已清空' : ''}` +
+        `${boundaryRound > 0 ? `；前 ${boundaryRound} 轮标为「压缩前」` : ''}` +
+        '；下一轮首次请求会全量重算缓存'
       this.pushNoticeStep(
         session,
         reason === 'auto' ? '上下文已达阈值，已自动压缩' : '上下文已压缩',
@@ -1318,16 +1370,18 @@ export class AgentService {
       this.audit('compact', {
         id: session.state.id,
         reason,
+        mode,
         beforeUsed,
         afterUsed,
         keptRecent: built.keptRecent,
+        keptTurns: built.keptTurns,
         dropped: built.dropped
       })
       this.scheduleSave()
       return { ok: true }
     } catch (err) {
       const message = sanitizeError((err as Error)?.message ?? String(err))
-      this.audit('compact-failed', { id: session.state.id, reason, error: message })
+      this.audit('compact-failed', { id: session.state.id, reason, mode, error: message })
       return { ok: false, error: message }
     } finally {
       session.compacting = false
@@ -1922,6 +1976,13 @@ export class AgentService {
             ...(session.state.ackedRound ? { ackedRound: session.state.ackedRound } : {}),
             ...(session.state.ackedBatches && session.state.ackedBatches.length > 0
               ? { ackedBatches: session.state.ackedBatches.map((item) => ({ ...item })) }
+              : {}),
+            // 压缩分界与上次保留的旧段原文轮数（2026-12-30）
+            ...(session.state.compactBoundaryRound && session.state.compactBoundaryRound > 0
+              ? { compactBoundaryRound: session.state.compactBoundaryRound }
+              : {}),
+            ...(typeof session.state.compactKeptTurns === 'number'
+              ? { compactKeptTurns: session.state.compactKeptTurns }
               : {})
           })
         )

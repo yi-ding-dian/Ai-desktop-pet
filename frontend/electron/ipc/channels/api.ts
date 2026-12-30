@@ -3,6 +3,7 @@ import type { MoveResult, Point, Rect, WindowGeometry } from '../../window'
 import type {
   AgentAckChangesPayload,
   AgentApprovePayload,
+  AgentCompactPayload,
   AgentExecutePlanPayload,
   AgentFollowUpPayload,
   AgentLlmStatus,
@@ -467,8 +468,8 @@ export interface PetBridgeApi {
     getSandbox(): Promise<{ enabled: boolean; available: boolean }>
     /** 命令沙箱开关（设置窗保存时调用；主进程持久化并即时生效） */
     setSandbox(enabled: boolean): Promise<{ ok: boolean }>
-    /** 压缩任务上下文（手动；生成摘要替换较早对话，摘要 + 最近一轮原文） */
-    compact(id: string): Promise<{ ok: boolean; error?: string }>
+    /** 压缩任务上下文（手动；2026-12-30 可带方式与保留轮数：结构化/简要摘要/仅清理工具结果） */
+    compact(payload: AgentCompactPayload): Promise<{ ok: boolean; error?: string }>
     /** MCP 配置（userData/mcp.json；2026-12-26） */
     getMcpConfig(): Promise<McpConfig>
     /** 保存 MCP 配置（保存后旧连接断开，下次任务/状态检测按新配置重连） */

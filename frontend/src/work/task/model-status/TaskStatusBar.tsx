@@ -39,6 +39,8 @@ export interface TaskStatusBarProps {
   compacting: boolean
   /** 当前任务能否手动压缩（非执行/等待中且上下文可用） */
   canCompact: boolean
+  /** 上下文太短不给压的提示文案（非空 = 禁用压缩按钮；2026-12-30） */
+  compactShortReason?: string | null
   /** 当前上下文占用（最近一次模型调用后的输入+缓存+输出）与模型窗口（2026-12-26 能量条） */
   contextUsed?: number
   contextWindow?: number
@@ -71,6 +73,7 @@ export default function TaskStatusBar({
   balanceStale,
   compacting,
   canCompact,
+  compactShortReason = null,
   contextUsed,
   contextWindow,
   onCompact,
@@ -372,12 +375,14 @@ export default function TaskStatusBar({
               className={`task-compact task-compact-gauge${level}${
                 compacting ? ' task-compact-busy' : ''
               }`}
-              disabled={!canCompact || compacting}
+              disabled={!canCompact || compacting || Boolean(compactShortReason)}
               title={
                 compacting
                   ? `正在压缩上下文…（${formatTokens(contextUsed)} / ${formatTokens(contextWindow)}，${pct}%）`
-                  : `上下文 ${formatTokens(contextUsed)} / ${formatTokens(contextWindow)}（${pct}%）` +
-                    ' · 点击手动压缩；占用达 95% 时下一轮开始前自动压缩'
+                  : compactShortReason
+                    ? `${compactShortReason} · 上下文 ${formatTokens(contextUsed)} / ${formatTokens(contextWindow)}（${pct}%）`
+                    : `上下文 ${formatTokens(contextUsed)} / ${formatTokens(contextWindow)}（${pct}%）` +
+                      ' · 点击手动压缩；占用达 95% 时下一轮开始前自动压缩'
               }
               aria-label={`压缩上下文，当前占用 ${pct}%`}
               onClick={(event) => onCompact(event.currentTarget)}
@@ -397,13 +402,15 @@ export default function TaskStatusBar({
         <button
           type="button"
           className="task-compact"
-          disabled={!canCompact || compacting}
+          disabled={!canCompact || compacting || Boolean(compactShortReason)}
           title={
             compacting
               ? '正在压缩上下文…'
-              : canCompact
-                ? '把较早对话生成摘要压缩（摘要 + 最近一轮原文），释放上下文空间'
-                : '任务执行或等待确认中，等这一轮结束后可压缩上下文'
+              : !canCompact
+                ? '任务执行或等待确认中，等这一轮结束后可压缩上下文'
+                : compactShortReason
+                  ? compactShortReason
+                  : '选择压缩方式与保留轮数（结构化/简要摘要/仅清理工具结果），释放上下文空间'
           }
           onClick={(event) => onCompact(event.currentTarget)}
         >

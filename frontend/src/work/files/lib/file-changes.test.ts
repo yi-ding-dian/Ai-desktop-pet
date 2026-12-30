@@ -301,6 +301,32 @@ function main(): void {
     assert.deepEqual(collectFileChangeRounds(null), [])
   })
 
+  check('压缩前轮次：round ≤ compactBoundaryRound 标 beforeCompact，roundText 带前缀', () => {
+    const rounds = collectFileChangeRounds({
+      task: '第一轮',
+      compactBoundaryRound: 2,
+      startedAt: 1,
+      steps: [
+        { id: 'round-1', kind: 'round', title: '第二轮', status: 'done', startedAt: 20 },
+        { id: 'round-2', kind: 'round', title: '第三轮', status: 'done', startedAt: 30 }
+      ]
+    })
+    assert.deepEqual(
+      rounds.map((item) => [item.round, item.beforeCompact]),
+      [
+        [1, true],
+        [2, true],
+        [3, false]
+      ]
+    )
+    assert.equal(roundText(rounds[0]), '压缩前 · 第 1 轮 · 第一轮')
+    assert.equal(roundText(rounds[2]), '第 3 轮 · 第三轮')
+    // 未压缩：都不带前缀
+    const noBoundary = collectFileChangeRounds({ task: '单轮', startedAt: 1 })
+    assert.equal(noBoundary[0].beforeCompact, false)
+    assert.equal(roundText(noBoundary[0]), '第 1 轮 · 单轮')
+  })
+
   check('summarizeRoundInput / roundText：折叠空白、16 字截断按码点不截半', () => {
     assert.equal(summarizeRoundInput('  你好\n  世界  '), '你好 世界')
     const long = '一二三四五六七八九十一二三四五六七'

@@ -1581,13 +1581,16 @@ export default function FileBrowser({
                           entries={selectedBatch.rounds.map((item) => ({
                             round: item.round,
                             input: item.input,
-                            startedAt: item.startedAt
+                            startedAt: item.startedAt,
+                            beforeCompact: item.beforeCompact
                           }))}
                         >
-                          {`已处理批次 ${selectedBatch.index} · ${batchRangeText(
-                            selectedBatch.fromRound,
-                            selectedBatch.toRound
-                          )}`}
+                          {`已处理批次 ${selectedBatch.index} · ${
+                            selectedBatch.rounds.length > 0 &&
+                            selectedBatch.rounds.every((item) => item.beforeCompact)
+                              ? '压缩前 · '
+                              : ''
+                          }${batchRangeText(selectedBatch.fromRound, selectedBatch.toRound)}`}
                         </RoundInputTip>
                       ) : selectedRound ? (
                         <RoundInputTip
@@ -1595,6 +1598,7 @@ export default function FileBrowser({
                           round={selectedRound.round}
                           input={selectedRound.input}
                           startedAt={selectedRound.startedAt}
+                          beforeCompact={selectedRound.beforeCompact}
                         >
                           {roundText(selectedRound)}
                         </RoundInputTip>
@@ -1662,13 +1666,16 @@ export default function FileBrowser({
                                     entries={group.rounds.map((item) => ({
                                       round: item.round,
                                       input: item.input,
-                                      startedAt: item.startedAt
+                                      startedAt: item.startedAt,
+                                      beforeCompact: item.beforeCompact
                                     }))}
                                   >
-                                    {`已处理 ${group.index} · ${batchRangeText(
-                                      group.fromRound,
-                                      group.toRound
-                                    )}`}
+                                    {`已处理 ${group.index} · ${
+                                      group.rounds.length > 0 &&
+                                      group.rounds.every((item) => item.beforeCompact)
+                                        ? '压缩前 · '
+                                        : ''
+                                    }${batchRangeText(group.fromRound, group.toRound)}`}
                                     {group.at > 0 ? ` · ${formatBatchTime(group.at)}` : ''}
                                   </RoundInputTip>
                                   <span className="work-files-round-item-meta">
@@ -1700,6 +1707,7 @@ export default function FileBrowser({
                                         prefer="right"
                                         input={item.input}
                                         startedAt={item.startedAt}
+                                        beforeCompact={item.beforeCompact}
                                       >
                                         {roundText(item)}
                                       </RoundInputTip>
@@ -1737,6 +1745,7 @@ export default function FileBrowser({
                                     prefer="right"
                                     input={item.input}
                                     startedAt={item.startedAt}
+                                    beforeCompact={item.beforeCompact}
                                   >
                                     {roundText(item)}
                                   </RoundInputTip>

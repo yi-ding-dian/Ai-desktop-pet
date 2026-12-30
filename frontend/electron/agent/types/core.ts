@@ -202,6 +202,23 @@ export interface AgentUnackChangesPayload {
   id?: string
 }
 
+/**
+ * 手动压缩方式（2026-12-30）：
+ *  - structured：结构化摘要（默认，9 小节详细摘要）
+ *  - brief：简要摘要（4 项精简摘要）
+ */
+export type AgentCompactMode = 'structured' | 'brief'
+
+/** 手动压缩上下文（2026-12-30 从 id 扩成可带方式与保留轮数） */
+export interface AgentCompactPayload {
+  /** 任务 id */
+  id: string
+  /** 压缩方式；缺省 structured */
+  mode?: AgentCompactMode
+  /** 保留最近原文轮数（0/1/2/3/5，默认 2）；仅摘要方式有效 */
+  keepTurns?: number
+}
+
 export interface AgentRetractFollowUpResult {
   ok: boolean
   error?: string
@@ -278,6 +295,13 @@ export interface AgentState {
   context?: { used: number; window: number }
   /** 正在压缩上下文（2026-12-25；手动/自动压缩期间为 true，UI 禁用按钮） */
   compacting?: boolean
+  /**
+   * 最近一次压缩前最后一轮的轮次号（用户可见轮次 1 起；缺省/0 = 还没压缩过；2026-12-30）。
+   * ≤ 该值的轮次标为「压缩前轮次」；压缩后新轮次像新一段对话。
+   */
+  compactBoundaryRound?: number
+  /** 最近一次压缩实际保留在摘要之后的旧段原文轮数（再次压缩时跳过这些轮次；2026-12-30） */
+  compactKeptTurns?: number
   /** 当前任务还能不能继续追问（应用重启/被释放后为 false） */
   resumable: boolean
   /** 联网搜索/抓取收集到的来源（按 URL 去重；引用悬浮卡片用） */

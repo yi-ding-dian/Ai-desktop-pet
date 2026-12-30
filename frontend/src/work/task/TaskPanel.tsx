@@ -52,8 +52,8 @@ import { useTaskExecution } from './hooks/useTaskExecution'
 import { useTaskFlow } from './hooks/useTaskFlow'
 import { useTaskWorkspace } from './hooks/useTaskWorkspace'
 import TaskStatusBar from './model-status/TaskStatusBar'
-import { formatTokens } from '../shared/format-value'
-import { showConfirm } from '../../shared/ui'
+import { showCompactDialog } from './components/CompactDialog'
+import { compactTooShortReason } from './compact-prefs'
 import { useTaskStatus } from './model-status/useTaskStatus'
 import TaskContextMenu, { type TaskMenu } from './components/TaskContextMenu'
 import TraceDrawer from './trace/TraceDrawer'
@@ -381,6 +381,9 @@ export default function TaskPanel({
   /** 右键菜单关闭（任务列表的删除/重命名/批量删除已随左栏抽到 TaskSidebar） */
   const closeTaskMenu = useCallback((): void => setMenu(null), [])
 
+  /** 本任务已发送消息（轮次口径；压缩面板悬浮 n 轮预览与输入框历史共用；2026-12-30 前移） */
+  const history = useMemo(() => buildTaskHistory(state), [state])
+
   /**
    * 上下文占用（2026-12-27）：优先用主进程实时 state.context（每次模型调用后更新）；
    * 查看重启前的历史任务时 state.context 不落盘、也没有 Agent 可恢复，退到最后一条带统计的
@@ -399,38 +402,49 @@ export default function TaskPanel({
     return undefined
   }, [state?.context, state?.steps])
 
-  // 压缩上下文（2026-12-25，手动）：执行/等待确认中不可压（按钮已禁用，这里兜底提示）
+  // 压缩上下文（2026-12-25，手动）：执行/等待确认中不可压（按钮已禁用，这里兜底提示）；
+  // 2026-12-30 改成设置浮层：可选压缩方式（结构化/简要摘要/仅清理工具结果）与保留轮数
   const compactContext = useCallback(
     async (anchor: HTMLElement | null = null): Promise<void> => {
       const api = agentBridge()
       const id = state?.id
       if (!api?.compact || !id) return
-      // 2026-12-27：手动压缩会调用模型改写较早对话，先在按钮旁弹主题化确认浮层防误点
+      // 上下文太短（< max(20k, 窗口×5%)）不给压：按钮也禁用，这里兜底
       const usage = contextUsage
-      const usageText =
-        usage && usage.window > 0
-          ? `当前上下文占用：${formatTokens(usage.used)} / ${formatTokens(usage.window)}（${Math.round(
-              (usage.used / usage.window) * 100
-            )}%）`
-          : undefined
-      const ok = await showConfirm({
+      const tooShort = usage ? compactTooShortReason(usage.used, usage.window) : null
+      if (tooShort) {
+        setError(tooShort)
+        return
+      }
+      const choice = await showCompactDialog({
         anchor,
-        title: '压缩上下文',
-        message:
-          '会把较早的对话交给模型生成摘要替换（保留最近一轮原文），压缩期间需要等待模型返回。',
-        detail: usageText,
-        confirmText: '压缩'
+        used: usage?.used,
+        windowTokens: usage?.window,
+        // 悬浮轮数按钮显示最近 n 轮用户询问（只算上次压缩之后的新轮次；2026-12-30）
+        turns: history.map((item) => ({
+          round: item.round,
+          text: item.text,
+          at: item.at
+        })),
+        boundaryRound: state?.compactBoundaryRound
       })
-      if (!ok) return
+      if (!choice) return
       setError(null)
       try {
-        const result = await api.compact(id)
+        const result = await api.compact({ id, mode: choice.mode, keepTurns: choice.keepTurns })
         if (!result.ok) setError(result.error ?? '压缩失败')
       } catch {
         setError('压缩失败')
       }
     },
-    [contextUsage, state?.id]
+    [contextUsage, history, state?.compactBoundaryRound, state?.id]
+  )
+
+  /** 上下文太短提示（按钮禁用 + 悬浮说明；2026-12-30） */
+  const compactShortReason = useMemo(
+    () =>
+      contextUsage ? compactTooShortReason(contextUsage.used, contextUsage.window) : null,
+    [contextUsage]
   )
 
   // 切换任务：清掉上一条历史选中文本、附件、轨迹抽屉和定位高亮
@@ -537,7 +551,8 @@ export default function TaskPanel({
           round: item.round,
           input: item.input,
           startedAt: item.startedAt,
-          note: `改动 ${item.counts.total} 个文件`
+          note: `改动 ${item.counts.total} 个文件`,
+          beforeCompact: item.beforeCompact
         })),
     [roundData]
   )
@@ -1109,7 +1124,6 @@ export default function TaskPanel({
         !(step.kind === 'thinking' && step.status !== 'running' && (step.detail ?? '').trim() === '')
     )
     .slice(-200)
-  const history = useMemo(() => buildTaskHistory(state), [state])
   /** 当前正在跑的命令/工具（输入框上方常驻状态条用） */
   const runningStep = useMemo<AgentStep | null>(() => {
     const steps = state?.steps ?? []
@@ -1281,6 +1295,7 @@ export default function TaskPanel({
                   state?.status !== 'preparing' &&
                   state?.status !== 'queued'
                 }
+                compactShortReason={compactShortReason}
                 contextUsed={contextUsage?.used}
                 contextWindow={contextUsage?.window}
                 onCompact={(anchor) => void compactContext(anchor)}
@@ -1400,6 +1415,7 @@ export default function TaskPanel({
               notice={fileNotice}
               error={error}
               focusTick={composerFocusTick}
+              compacting={state?.compacting === true}
               taskId={state?.id ?? ''}
               history={history}
               onLocateHistory={locateHistoryItem}

@@ -8,6 +8,7 @@
  */
 import type { AgentState } from '../../../../electron/ipc/channels'
 import type { ComposerHistoryItem } from '../../input/chat-history'
+import { isBeforeCompactRound } from '../../shared/compact-round'
 
 /** 初始任务在消息流里的锚点 id（AgentFlow 的起始行） */
 export const TASK_START_ID = 'task-start'
@@ -28,6 +29,7 @@ export function buildTaskHistory(state: AgentState | null | undefined): TaskHist
       .filter(Boolean)
       .join('、')
   }
+  const boundary = state.compactBoundaryRound
   // 第 1 轮 = 首轮任务原话（保留原样）；纯附件无文字时显示附件名（2026-12-30）
   const rawTask = state.task ?? ''
   const taskText = rawTask.trim() ? rawTask : attachmentNames(state.attachments)
@@ -37,7 +39,8 @@ export function buildTaskHistory(state: AgentState | null | undefined): TaskHist
       text: taskText,
       at: typeof state.startedAt === 'number' ? state.startedAt : null,
       kind: 'start',
-      round: 1
+      round: 1,
+      ...(isBeforeCompactRound(1, boundary) ? { beforeCompact: true } : {})
     })
   }
 
@@ -57,7 +60,8 @@ export function buildTaskHistory(state: AgentState | null | undefined): TaskHist
           text,
           at: typeof step.startedAt === 'number' ? step.startedAt : null,
           kind: 'round' as const,
-          round: roundNo
+          round: roundNo,
+          ...(isBeforeCompactRound(roundNo, boundary) ? { beforeCompact: true } : {})
         }
       }
     })

@@ -633,10 +633,14 @@ export default function TraceDrawer({
           break
         case 'compact': {
           const reason = record.reason === 'auto' ? '自动' : '手动'
+          const summaryText = record.summary ?? ''
           nodes.push(
             <div className="trace-item trace-compact" key={key}>
               <div className="trace-item-head">
-                <span className="trace-item-title">上下文压缩 · {reason}</span>
+                <span className="trace-item-title">
+                  上下文压缩 · {reason}
+                  {record.mode === 'brief' ? ' · 简要摘要' : ''}
+                </span>
                 <span className="trace-item-meta">
                   {formatTraceClock(record.at)}
                   {typeof record.durationMs === 'number'
@@ -655,12 +659,14 @@ export default function TraceDrawer({
                   ? ` · 摘要调用 入 ${formatTokens(record.input)} / 出 ${formatTokens(record.output ?? 0)}`
                   : ''}
               </div>
-              <details className="trace-detail" open={searching || undefined}>
-                <summary>摘要</summary>
-                <pre className="trace-text">
-                  <Highlighted text={record.summary} tokens={queryTokens} />
-                </pre>
-              </details>
+              {summaryText ? (
+                <details className="trace-detail" open={searching || undefined}>
+                  <summary>摘要</summary>
+                  <pre className="trace-text">
+                    <Highlighted text={summaryText} tokens={queryTokens} />
+                  </pre>
+                </details>
+              ) : null}
             </div>
           )
           break

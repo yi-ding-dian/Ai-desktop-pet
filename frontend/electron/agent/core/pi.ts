@@ -189,6 +189,8 @@ export interface SummarizeOptions {
   model: string
   /** 要总结的对话消息（不含开头 system 更好；调用方已做轻清理） */
   messages: AgentMessage[]
+  /** 摘要系统提示词（缺省结构化摘要；2026-12-30 支持简要摘要） */
+  systemPrompt?: string
   signal?: AbortSignal
 }
 
@@ -283,7 +285,7 @@ export async function summarizeConversation(options: SummarizeOptions): Promise<
   const message = await models.completeSimple(
     model,
     {
-      systemPrompt: COMPACT_SYSTEM_PROMPT,
+      systemPrompt: options.systemPrompt ?? COMPACT_SYSTEM_PROMPT,
       messages: [
         ...(options.messages as unknown as Message[]),
         { role: 'user', content: COMPACT_INSTRUCTION, timestamp: Date.now() }
