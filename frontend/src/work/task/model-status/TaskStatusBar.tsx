@@ -123,8 +123,9 @@ export default function TaskStatusBar({
     const badge = {
       id,
       text: `+${text}`,
-      left: rect.left + rect.width / 2 + (lane - 1) * 10,
-      top: rect.top
+      // 2026-12-29：从费用数字右侧向右上阶梯飘出，不压住金额本身（遮到余额可接受）
+      left: rect.right + 8 + lane * 4,
+      top: rect.top - lane * 6
     }
     setCostPulse(id)
     setCostDeltas((list) => [...list.slice(-2), badge])
