@@ -87,7 +87,11 @@ let badgeDock: Rect | null = null
 /** 用户主动隐藏工作窗（× / Alt+F4 / 菜单关闭）：此时不显示角标，直到再次打开工作窗 */
 let workWindowDismissed = false
 // 角标窗显示的任务执行状态（2026-12-26；由 agent onState 推送）
-let badgeTaskStatus: { running: boolean; waiting: boolean } = { running: false, waiting: false }
+let badgeTaskStatus: { running: boolean; waiting: boolean; failed: boolean } = {
+  running: false,
+  waiting: false,
+  failed: false
+}
 /** 角标窗是否应显示（确保创建早于 ready-to-show 时不会误显示） */
 let badgeVisibleWanted = false
 /** 工作窗是否由「最小化」收起为角标（恢复时播展开特效；×/关闭为 false） */
@@ -557,7 +561,7 @@ function showWorkBadge(): void {
   if (!win.isVisible()) win.showInactive()
 }
 
-/** 任务状态变化 → 同步给角标窗（running/preparing/queued/waiting 视为执行中；waiting 用琥珀色） */
+/** 任务状态变化 → 同步给角标窗（running/preparing/queued/waiting 视为执行中；waiting 用琥珀色；failed 红色抖动） */
 export function pushTaskStatusToWorkBadge(status: string | null): void {
   const running =
     status === 'running' ||
@@ -565,7 +569,9 @@ export function pushTaskStatusToWorkBadge(status: string | null): void {
     status === 'queued' ||
     status === 'waiting'
   const waiting = status === 'waiting'
-  badgeTaskStatus = { running, waiting }
+  // 出错（失败）角标变红并左右跳动提示；重试后状态切走自动恢复（2026-12-29）
+  const failed = status === 'failed'
+  badgeTaskStatus = { running, waiting, failed }
   if (badgeWin !== null && !badgeWin.isDestroyed()) {
     badgeWin.webContents.send(IPC_WORK.BADGE_STATUS, badgeTaskStatus)
   }

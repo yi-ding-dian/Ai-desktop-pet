@@ -978,10 +978,12 @@ const api: PetBridgeApi = {
       ipcRenderer.send(IPC_WORK.BADGE_MENU)
     },
 
-    onBadgeStatus(cb: (status: { running: boolean; waiting: boolean }) => void): () => void {
+    onBadgeStatus(
+      cb: (status: { running: boolean; waiting: boolean; failed: boolean }) => void
+    ): () => void {
       const listener = (
         _event: Electron.IpcRendererEvent,
-        status: { running: boolean; waiting: boolean }
+        status: { running: boolean; waiting: boolean; failed: boolean }
       ): void => cb(status)
       ipcRenderer.on(IPC_WORK.BADGE_STATUS, listener)
       return () => {
@@ -989,7 +991,7 @@ const api: PetBridgeApi = {
       }
     },
 
-    getBadgeStatus(): Promise<{ running: boolean; waiting: boolean }> {
+    getBadgeStatus(): Promise<{ running: boolean; waiting: boolean; failed: boolean }> {
       return ipcRenderer.invoke(IPC_WORK.BADGE_STATUS_GET)
     },
 

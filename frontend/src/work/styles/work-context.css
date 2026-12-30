@@ -243,9 +243,10 @@
 }
 
 .work-ctx-status-failed {
-  border-color: rgba(255, 107, 107, 0.35);
-  background: rgba(255, 107, 107, 0.1);
-  color: var(--ui-danger);
+  border-color: rgba(255, 107, 107, 0.8);
+  background: rgba(255, 107, 107, 0.2);
+  color: #ff6b6b;
+  box-shadow: 0 0 10px rgba(255, 107, 107, 0.25);
 }
 
 .work-ctx-sep {

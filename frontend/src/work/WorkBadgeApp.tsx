@@ -5,6 +5,7 @@
  */
 import {
   useEffect,
+  useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
   type ReactElement
@@ -33,10 +34,25 @@ function WorkBadgeIcon(): ReactElement {
 
 export default function WorkBadgeApp(): ReactElement {
   const [dragging, setDragging] = useState(false)
-  const [taskStatus, setTaskStatus] = useState<{ running: boolean; waiting: boolean }>({
+  const [taskStatus, setTaskStatus] = useState<{
+    running: boolean
+    waiting: boolean
+    failed: boolean
+  }>({
     running: false,
-    waiting: false
+    waiting: false,
+    failed: false
   })
+  /** 出错抖动已点击确认（点角标打开工作窗后停止跳动；红色保留到错误恢复；再次出错重新抖动） */
+  const [failShakeAcked, setFailShakeAcked] = useState(false)
+  const prevFailedRef = useRef(false)
+
+  useEffect(() => {
+    const failed = Boolean(taskStatus.failed)
+    if (failed && !prevFailedRef.current) setFailShakeAcked(false)
+    if (!failed) setFailShakeAcked(false)
+    prevFailedRef.current = failed
+  }, [taskStatus.failed])
 
   useEffect(() => {
     const bridge = workBridge()
@@ -56,6 +72,8 @@ export default function WorkBadgeApp(): ReactElement {
   }, [])
 
   const openWork = (): void => {
+    // 点击角标 = 用户已看到出错提示：停止抖动（变红保留到错误恢复）
+    if (taskStatus.failed) setFailShakeAcked(true)
     workBridge()?.open?.()
   }
 
@@ -119,10 +137,16 @@ export default function WorkBadgeApp(): ReactElement {
       <div
         className={`work-badge${dragging ? ' work-badge-dragging' : ''}${
           taskStatus.running ? ' is-running' : ''
-        }${taskStatus.waiting ? ' is-waiting' : ''}`}
+        }${taskStatus.waiting ? ' is-waiting' : ''}${
+          taskStatus.failed ? ' is-failed' : ''
+        }${taskStatus.failed && !failShakeAcked ? ' is-shaking' : ''}`}
         role="button"
         tabIndex={0}
-        title="单击打开工作窗；按住拖动可吸附屏幕边缘"
+        title={
+          taskStatus.failed
+            ? '任务出错了：单击打开工作窗查看；按住拖动可吸附屏幕边缘'
+            : '单击打开工作窗；按住拖动可吸附屏幕边缘'
+        }
         aria-label="工作模式"
         onPointerDown={onPointerDown}
         onClick={openWork}

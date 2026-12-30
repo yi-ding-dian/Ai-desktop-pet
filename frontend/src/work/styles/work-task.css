@@ -82,10 +82,53 @@
   animation: task-pulse 1.6s ease-in-out infinite;
 }
 
+/* 出错状态胶囊（2026-12-29）：红色强化 + 间歇左右抖动，提醒用户；重试恢复后 class 切换自动复原 */
 .task-status-failed {
-  color: var(--ui-danger);
-  border-color: rgba(255, 107, 107, 0.35);
-  background: rgba(255, 107, 107, 0.1);
+  color: #ff6b6b;
+  border-color: rgba(255, 107, 107, 0.8);
+  background: rgba(255, 107, 107, 0.2);
+  box-shadow:
+    0 0 0 1px rgba(255, 107, 107, 0.25),
+    0 0 14px rgba(255, 107, 107, 0.28);
+  animation: task-failed-shake 2.6s ease-in-out infinite;
+}
+
+.task-status-failed .task-dot {
+  background: #ff6b6b;
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(255, 107, 107, 0.95);
+}
+
+@keyframes task-failed-shake {
+  0%,
+  60%,
+  100% {
+    transform: translateX(0);
+  }
+  64% {
+    transform: translateX(-2px);
+  }
+  68% {
+    transform: translateX(2px);
+  }
+  72% {
+    transform: translateX(-2px);
+  }
+  76% {
+    transform: translateX(2px);
+  }
+  80% {
+    transform: translateX(-1px);
+  }
+  84% {
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-status-failed {
+    animation: none;
+  }
 }
 
 .task-status-idle,
