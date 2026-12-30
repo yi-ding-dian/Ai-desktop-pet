@@ -146,25 +146,31 @@
   margin-bottom: 0;
 }
 
+/* 「↓ 最新」：悬浮在发送按钮正上方、透明背景（2026-12-30） */
+.task-composer .work-input-shell {
+  position: relative;
+}
+
 .task-jump {
   position: absolute;
-  right: 30px;
-  bottom: 84px;
+  right: 6px;
+  bottom: calc(100% + 8px);
   z-index: 5;
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--ui-border);
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border-soft);
   border-radius: 999px;
-  background: var(--ui-panel-strong);
-  color: var(--ui-fg-dim);
+  background: transparent;
+  color: var(--ui-accent);
   font-size: 11.5px;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  box-shadow: none;
 }
 
 .task-jump:hover {
-  background: var(--ui-hover);
-  color: var(--ui-fg);
+  border-color: var(--ui-accent);
+  color: var(--ui-accent-strong);
+  background: transparent;
 }
 
 /* 任务面板：每条消息的时间与复制（与对话模式一致：时间常显、按钮悬浮浮现） */

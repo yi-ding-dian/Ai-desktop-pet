@@ -34,6 +34,22 @@ export class AgentEventTranslator {
   onAgentEvent(session: Session, event: AgentEvent): void {
     if (session.state.status === 'cancelled') return
     switch (event.type) {
+      case 'message_start': {
+        // 运行中插话（steer）被 pi-agent 取出注入上下文：清掉「等待模型处理」标记（2026-12-30）。
+        // 用消息对象引用匹配（agent-loop 把 steer 入队的同一对象 push 进 context 并 emit）。
+        const message = event.message as unknown
+        if (message && session.pendingSteers.size > 0) {
+          for (const [stepId, pending] of session.pendingSteers) {
+            if (pending.message !== message) continue
+            session.pendingSteers.delete(stepId)
+            const step = session.state.steps.find((item) => item.id === stepId)
+            if (step) delete step.pendingSteer
+            this.handlers.touch(session)
+            break
+          }
+        }
+        break
+      }
       case 'turn_start': {
         // 每次请求模型立刻给一个可见占位：等待首字时不至于像卡死
         session.turn += 1

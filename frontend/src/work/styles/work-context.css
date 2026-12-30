@@ -492,3 +492,14 @@
 .work-ctx-outside {
   color: #d9a441;
 }
+
+/* 改动全部已处理横幅文案（绿色；2026-12-30） */
+.work-ctx-handled {
+  color: #2da44e;
+  font-weight: 600;
+}
+
+/* 已处理按钮（可点击取消最近一次已处理；绿色；2026-12-30） */
+.work-root .work-ctx-action.work-ctx-ack-handled {
+  color: #2da44e;
+}

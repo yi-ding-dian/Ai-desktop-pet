@@ -355,6 +355,10 @@ export const IPC_AGENT = {
   SET_MODE: 'agent:set-mode',
   /** 标记文件改动已处理到第 N 轮（payload: AgentAckChangesPayload；2026-12-29） */
   ACK_CHANGES: 'agent:ack-changes',
+  /** 撤回尚未被模型处理的插话（payload: AgentRetractFollowUpPayload；2026-12-30） */
+  RETRACT_FOLLOW_UP: 'agent:retract-follow-up',
+  /** 取消最近一次「标记本轮次已处理」（payload: AgentUnackChangesPayload；2026-12-30） */
+  UNACK_CHANGES: 'agent:unack-changes',
   /** 计划任务「按此执行」（payload: AgentExecutePlanPayload） */
   EXECUTE_PLAN: 'agent:execute-plan',
   /** 主 → 工作窗：通知点击后切到指定任务（payload: id） */

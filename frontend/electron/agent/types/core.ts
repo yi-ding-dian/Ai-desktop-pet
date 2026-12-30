@@ -127,6 +127,8 @@ export interface AgentStep {
   title: string
   /** kind='round' 时：这一轮追问带的附件（2026-12-25；重启恢复后仍可展示） */
   attachments?: AgentAttachment[]
+  /** kind='round' 且是运行中插话、模型尚未处理时：已进队列等待（可撤回；2026-12-30） */
+  pendingSteer?: boolean
   /** 次要信息（参数摘要 / 结果首行 / 错误原因） */
   detail?: string
   /** 文件修改步骤的 diff 摘要（edit_file / write_file；2026-12-25） */
@@ -185,6 +187,28 @@ export interface AgentAckChangesPayload {
   /** 任务 id；缺省 = 当前任务 */
   id?: string
   round: number
+}
+
+/** 撤回一条尚未被模型处理的插话（2026-12-30；stepId 为 round 步骤 id） */
+export interface AgentRetractFollowUpPayload {
+  /** 任务 id；缺省 = 当前任务 */
+  id?: string
+  stepId: string
+}
+
+/** 取消最近一次「标记本轮次已处理」（2026-12-30） */
+export interface AgentUnackChangesPayload {
+  /** 任务 id；缺省 = 当前任务 */
+  id?: string
+}
+
+export interface AgentRetractFollowUpResult {
+  ok: boolean
+  error?: string
+  /** 撤回成功：原始追问文本（回填输入框用） */
+  text?: string
+  /** 撤回成功：原始附件（回填附件栏用） */
+  attachments?: AgentAttachment[]
 }
 
 /** 一次「标记本轮已处理」的批次（2026-12-29）：从上次批次之后一轮到 toRound 的改动一次归档 */

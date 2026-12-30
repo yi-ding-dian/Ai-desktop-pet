@@ -19,7 +19,9 @@ import {
   type AgentMemoryGroup,
   type AgentLearningState,
   type AgentQuestionAnswerPayload,
+  type AgentRetractFollowUpPayload,
   type AgentSetModePayload,
+  type AgentUnackChangesPayload,
   type AgentStartPayload,
   type AgentState,
   type AgentTaskDraftPayload,
@@ -672,6 +674,14 @@ const api: PetBridgeApi = {
 
     ackChanges(payload: AgentAckChangesPayload): Promise<{ ok: boolean; error?: string }> {
       return ipcRenderer.invoke(IPC_AGENT.ACK_CHANGES, payload)
+    },
+
+    retractFollowUp(payload: AgentRetractFollowUpPayload) {
+      return ipcRenderer.invoke(IPC_AGENT.RETRACT_FOLLOW_UP, payload)
+    },
+
+    unackChanges(payload: AgentUnackChangesPayload): Promise<{ ok: boolean; error?: string }> {
+      return ipcRenderer.invoke(IPC_AGENT.UNACK_CHANGES, payload)
     },
 
     executePlan(payload: AgentExecutePlanPayload): Promise<{ ok: boolean; error?: string }> {

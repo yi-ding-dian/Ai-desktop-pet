@@ -81,7 +81,10 @@ export interface ComposerBarProps {
   onPickFiles: () => Promise<AttachAddResult>
   /** 点击运行条：定位到消息流里正在跑的那一行 */
   onLocateStep?: (step: AgentStep) => void
-  onSend: () => void
+  /** 是否显示「↓ 最新」悬浮按钮（在发送按钮正上方；2026-12-30） */
+  showJump?: boolean
+  onJumpToBottom?: () => void
+  onSend: () => void | Promise<void>
   onStop: () => void
 }
 
@@ -107,6 +110,8 @@ export default function ComposerBar({
   onPasteFiles,
   onPickFiles,
   onLocateStep,
+  showJump = false,
+  onJumpToBottom,
   onSend,
   onStop
 }: ComposerBarProps): ReactElement {
@@ -122,9 +127,34 @@ export default function ComposerBar({
     fillDisabled: inputDisabled
   })
 
+  const refocusInput = (tag: string): void => {
+    const el = textareaRef.current
+    if (!el || el.disabled) {
+      console.log('[composer] refocus skipped', tag, {
+        hasEl: Boolean(el),
+        disabled: el?.disabled
+      })
+      return
+    }
+    el.focus()
+    const active = document.activeElement as HTMLElement | null
+    console.log('[composer] refocus', tag, 'active=', active?.tagName, active?.className)
+  }
+
   const sendNow = (): void => {
     historyControls.reset()
-    onSend()
+    const pending = onSend()
+    // 发送后焦点留在输入框，方便随时继续追问（2026-12-30）：立即 + 下一帧 + 稍后各试一次，
+    // 发送完成（followUp 返回）后再试一次（点击按钮/React 更新/主进程回推 state 都可能移动焦点）
+    refocusInput('sync')
+    window.requestAnimationFrame(() => refocusInput('raf'))
+    window.setTimeout(() => refocusInput('60ms'), 60)
+    if (pending && typeof (pending as Promise<void>).then === 'function') {
+      void (pending as Promise<void>).then(
+        () => refocusInput('sent'),
+        () => refocusInput('sent-fail')
+      )
+    }
   }
 
   // 计划完成卡「继续追问」：输入框聚焦并滚到可见（2026-12-28）
@@ -195,6 +225,11 @@ export default function ComposerBar({
       <AttachmentStrip files={attachments} previews={previews} onRemove={removeAttachment} />
       {error || notice ? <div className="task-notice">{error ?? notice}</div> : null}
       <div className="work-input-shell">
+        {showJump ? (
+          <button type="button" className="task-jump" onClick={onJumpToBottom}>
+            ↓ 最新
+          </button>
+        ) : null}
         <ComposerHistoryButton controls={historyControls} />
         <Textarea
           className="work-input"

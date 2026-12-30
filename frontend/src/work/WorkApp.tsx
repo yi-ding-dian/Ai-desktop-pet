@@ -112,6 +112,8 @@ export default function WorkApp(): ReactElement {
     rel?: string
     /** 从任务页「查看文件 →」带过来的标记：文件页直接展示本轮次（未处理轮次合并）改动（2026-12-30） */
     pending?: boolean
+    /** 从任务页「查看文件 →」带过来的标记：改动已全部处理，展示全部轮次累计改动（2026-12-30） */
+    all?: boolean
     workspace: string
     tick: number
   } | null>(null)
@@ -418,9 +420,9 @@ export default function WorkApp(): ReactElement {
     [browserActivate]
   )
 
-  /** 切到文件标签（可选：定位到某个改动文件 / 展示本轮次改动）——任务/文件联动；2026-12-27/30 */
+  /** 切到文件标签（可选：定位到某个改动文件 / 展示本轮次或全部改动）——任务/文件联动；2026-12-27/30 */
   const openFilesTab = useCallback(
-    (target?: { path?: string; pending?: boolean; workspace?: string }): void => {
+    (target?: { path?: string; pending?: boolean; all?: boolean; workspace?: string }): void => {
       browserActivate(null)
       setTaskOpen(false)
       setFilesOpen(true)
@@ -431,6 +433,7 @@ export default function WorkApp(): ReactElement {
         setFileFocus({
           ...(target.path ? { rel: target.path } : {}),
           ...(target.pending ? { pending: true } : {}),
+          ...(target.all ? { all: true } : {}),
           workspace: target.workspace,
           tick: fileFocusTickRef.current
         })

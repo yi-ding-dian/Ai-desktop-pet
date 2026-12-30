@@ -128,7 +128,10 @@ import type {
   AgentFollowUpPayload,
   AgentLearningState,
   AgentQuestionAnswerPayload,
+  AgentRetractFollowUpPayload,
+  AgentRetractFollowUpResult,
   AgentSetModePayload,
+  AgentUnackChangesPayload,
   AgentStartPayload,
   AgentState,
   AgentTaskSummary,
@@ -487,6 +490,7 @@ export class AgentService {
     prompt.text = appendCurrentTimeNote(prompt.text)
 
     session.round += 1
+    const stepId = `round-${session.round}`
     this.recordTrace(sessionId, {
       type: 'follow_up',
       at: Date.now(),
@@ -496,13 +500,15 @@ export class AgentService {
       steer: session.running
     })
     this.translator.pushStep(session, {
-      id: `round-${session.round}`,
+      id: stepId,
       kind: 'round',
       title: trimmed,
       // 这一轮追问的附件（2026-12-25；steps 落盘，重启后可回看）
       ...(attachments.length > 0
         ? { attachments: attachments.map((item) => ({ ...item })) }
         : {}),
+      // 运行中插话：模型尚未处理前标记「等待模型处理」，可撤回（2026-12-30）
+      ...(session.running ? { pendingSteer: true } : {}),
       status: 'done',
       startedAt: Date.now(),
       endedAt: Date.now()
@@ -515,11 +521,19 @@ export class AgentService {
     })
 
     if (session.running) {
-      // 运行中：作为插话交给 steering 队列，当前工具批次结束后注入
-      session.agent.steer({
-        role: 'user',
-        content: [{ type: 'text', text: prompt.text }, ...prompt.images],
+      // 运行中：作为插话交给 steering 队列，当前工具批次结束后注入；
+      // 记下消息对象引用，注入事件（message_start）到来时清 pendingSteer 标记（2026-12-30）
+      const message = {
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text: prompt.text }, ...prompt.images],
         timestamp: Date.now()
+      }
+      session.agent.steer(message)
+      session.pendingSteers.set(stepId, {
+        stepId,
+        message,
+        text: trimmed,
+        attachments: attachments.map((item) => ({ ...item }))
       })
       return { ok: true }
     }
@@ -601,6 +615,8 @@ export class AgentService {
     this.markFinished(session)
     // 被 abort 的 Agent 不能续跑：清掉，继续聊需要重新开始任务
     session.agent = null
+    // 未送达的插话随 Agent 一起丢弃（2026-12-30）
+    this.dropPendingSteers(session)
     this.releaseExecution(session)
     this.pumpQueue()
     this.maybeReflect(session)
@@ -697,6 +713,84 @@ export class AgentService {
       injectUserNotice(session, buildModeInstruction(mode, process.platform))
     }
     if (session.state.id === this.activeId) this.push(true)
+    this.pushTasks()
+    this.scheduleSave()
+    return { ok: true }
+  }
+
+  /**
+   * 撤回一条尚未被模型处理的插话（2026-12-30）：从 pi-agent steering 队列移除该消息 +
+   * 删除对应 round 步骤，返回原文与附件（渲染层回填输入框）。已被模型处理则拒绝。
+   */
+  retractFollowUp(payload: AgentRetractFollowUpPayload): AgentRetractFollowUpResult {
+    this.ensureLoaded()
+    const session = payload?.id ? this.sessions.get(payload.id) : this.activeSession()
+    if (!session) return { ok: false, error: '任务不存在' }
+    const stepId = String(payload?.stepId ?? '')
+    const pending = session.pendingSteers.get(stepId)
+    if (!pending) return { ok: false, error: '这条追问已被模型处理，无法撤回' }
+    // pi-agent 的 steering 队列没有按条移除 API：直接操作内部消息数组，保留其余排队顺序
+    const queue = (
+      session.agent as unknown as { steeringQueue?: { messages?: unknown[] } } | null
+    )?.steeringQueue?.messages
+    if (Array.isArray(queue)) {
+      const index = queue.indexOf(pending.message)
+      if (index >= 0) queue.splice(index, 1)
+    }
+    session.pendingSteers.delete(stepId)
+    session.state.steps = session.state.steps.filter((step) => step.id !== stepId)
+    this.audit('retract-follow-up', {
+      id: session.state.id,
+      stepId,
+      text: pending.text.slice(0, 200),
+      attachments: pending.attachments.length
+    })
+    this.push(true)
+    this.pushTasks()
+    this.scheduleSave()
+    return {
+      ok: true,
+      text: pending.text,
+      attachments: pending.attachments.map((item) => ({ ...item }))
+    }
+  }
+
+  /** 清掉未送达的插话（Agent 被清空/任务取消/失败时；2026-12-30） */
+  private dropPendingSteers(session: Session): void {
+    if (session.pendingSteers.size > 0) {
+      session.pendingSteers.clear()
+      session.state.steps = session.state.steps.filter((step) => !step.pendingSteer)
+    }
+    try {
+      session.agent?.clearSteeringQueue()
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /**
+   * 取消最近一次「标记本轮次已处理」（2026-12-30）：弹出最后一个 ack 批次、ackedRound 回退；
+   * 更早的已处理不可撤销（再点一次「标记」会形成新批次，然后可再次取消）。
+   */
+  unacknowledgeChanges(payload: AgentUnackChangesPayload): { ok: boolean; error?: string } {
+    this.ensureLoaded()
+    const session = payload?.id ? this.sessions.get(payload.id) : this.activeSession()
+    if (!session) return { ok: false, error: '任务不存在' }
+    const batches = session.state.ackedBatches ?? []
+    if (batches.length === 0) {
+      // 旧数据只有 ackedRound（没有批次记录）：只能整体回退到 0
+      if ((session.state.ackedRound ?? 0) > 0) {
+        session.state.ackedRound = 0
+      } else {
+        return { ok: false, error: '没有可取消的已处理记录' }
+      }
+    } else {
+      const next = batches.slice(0, -1)
+      session.state.ackedBatches = next.length > 0 ? next : undefined
+      session.state.ackedRound = next.length > 0 ? next[next.length - 1].toRound : 0
+    }
+    this.audit('unack-changes', { id: session.state.id, ackedRound: session.state.ackedRound })
+    this.push(true)
     this.pushTasks()
     this.scheduleSave()
     return { ok: true }
@@ -1118,6 +1212,7 @@ export class AgentService {
       finalizeRunningSteps(session.state.steps, session.state.endedAt)
       this.markFinished(session)
       session.agent = null
+      this.dropPendingSteers(session)
       this.audit('failed', { id: session.state.id, error: session.state.error })
       this.releaseExecution(session)
       this.push(true)
@@ -1395,6 +1490,8 @@ export class AgentService {
     this.setTaskStatus(session, 'failed')
     session.state.error = sanitizeError(message)
     session.state.endedAt = Date.now()
+    // 队列里未送达的插话一并清掉（失败后 Agent 可能保留供续聊，旧插话不能留到下次）
+    this.dropPendingSteers(session)
     finalizeRunningSteps(session.state.steps, session.state.endedAt)
     this.markFinished(session)
     this.audit('failed', { id: session.state.id, error: session.state.error })
@@ -1770,6 +1867,7 @@ export class AgentService {
       .sort((a, b) => b.updatedAt - a.updatedAt)
     for (const session of alive.slice(MAX_LIVE_AGENTS)) {
       session.agent = null
+      this.dropPendingSteers(session)
     }
   }
 

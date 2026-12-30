@@ -899,6 +899,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC_AGENT.ACK_CHANGES, (_event, payload) =>
     agentService.acknowledgeChanges(payload)
   )
+  ipcMain.handle(IPC_AGENT.RETRACT_FOLLOW_UP, (_event, payload) =>
+    agentService.retractFollowUp(payload)
+  )
+  ipcMain.handle(IPC_AGENT.UNACK_CHANGES, (_event, payload) =>
+    agentService.unacknowledgeChanges(payload)
+  )
   ipcMain.handle(IPC_AGENT.EXECUTE_PLAN, (_event, payload) => agentService.executePlan(payload))
   // 模型 + 余额：主进程缓存，10 分钟轮询；渲染层只拿结果
   ipcMain.handle(IPC_AGENT.GET_LLM_STATUS, () => llmStatusMonitor.ensureFresh())

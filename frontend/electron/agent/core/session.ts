@@ -61,6 +61,18 @@ export interface PendingQuestion {
   resolve: (answer: string | null) => void
 }
 
+/** 一条已发送但尚未被模型处理的插话（2026-12-30） */
+export interface PendingSteer {
+  /** round 步骤 id */
+  stepId: string
+  /** 交给 pi-agent steering 队列的消息对象（引用匹配注入事件） */
+  message: unknown
+  /** 用户原始输入（撤回时回填输入框） */
+  text: string
+  /** 该轮附件（撤回时回填附件栏） */
+  attachments: AgentAttachment[]
+}
+
 /** 一个任务的运行期状态（Agent 重启后为 null，仅可回看） */
 export interface Session {
   state: AgentState
@@ -101,6 +113,8 @@ export interface Session {
   pendingQuestion: PendingQuestion | null
   /** 确认与提问共用一条链：同一任务不会同时出现两张卡 */
   interactionChain: Promise<unknown>
+  /** 运行中插话（steer）里尚未被模型处理的消息：round 步骤 id → 记录（撤回/清理用；2026-12-30） */
+  pendingSteers: Map<string, PendingSteer>
   taskTimer: NodeJS.Timeout | null
   running: boolean
   /** 后台完成、用户尚未查看（点开/回到任务页即清除；不落盘） */
@@ -233,6 +247,7 @@ export function createSession(
     pending: null,
     pendingQuestion: null,
     interactionChain: Promise.resolve(),
+    pendingSteers: new Map(),
     taskTimer: null,
     running: false,
     hasUpdate: false,
@@ -281,7 +296,10 @@ export function restoreSession(record: {
     record.status === 'running' ||
     record.status === 'preparing' ||
     record.status === 'waiting'
-  const restoredSteps = Array.isArray(record.steps) ? record.steps : []
+  // 重启后未送达的插话（pendingSteer）自动移除：内存里的 steering 队列已随进程消失，留着会和上下文不一致（2026-12-30）
+  const restoredSteps = (Array.isArray(record.steps) ? record.steps : []).filter(
+    (step) => !(step && step.kind === 'round' && step.pendingSteer === true)
+  )
   if (interrupted) finalizeRunningSteps(restoredSteps, record.updatedAt)
   // 追问步骤 id 是 round-N、思考步骤是 thinking-<turn>：重启后接着编号，
   // 避免和落盘的旧步骤撞名（撞了会重复渲染、历史定位也会指错）
@@ -370,6 +388,7 @@ export function restoreSession(record: {
     pending: null,
     pendingQuestion: null,
     interactionChain: Promise.resolve(),
+    pendingSteers: new Map(),
     taskTimer: null,
     running: false,
     hasUpdate: false,

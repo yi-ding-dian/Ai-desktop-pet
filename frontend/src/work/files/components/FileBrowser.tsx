@@ -212,7 +212,7 @@ export default function FileBrowser({
   /** 任务/文件联动：改动详情/预览「在任务中查看 →」切回任务标签并定位到该步骤（2026-12-27） */
   onShowTaskAtStep?: (stepId: string) => void
   /** 任务/文件联动：任务页「查看文件 →」跳过来的目标文件（workspace 匹配后应用，tick 去重；2026-12-27） */
-  focusFile?: { rel?: string; pending?: boolean; workspace: string; tick: number } | null
+  focusFile?: { rel?: string; pending?: boolean; all?: boolean; workspace: string; tick: number } | null
   /** 定位已应用：通知上层清掉 focusFile（避免后续手动进入文件页还带着旧定位请求；2026-12-27） */
   onFocusFileHandled?: (tick: number) => void
   /** 拖文件到左栏：用该目录切任务/新建任务草稿（files = 拖入的普通文件，作为草稿附件） */
@@ -436,6 +436,17 @@ export default function FileBrowser({
     setModeMenuOpen(false)
     setPreviewRel(null)
     previewDirtyRef.current = false
+    if (focus.all) {
+      // 任务页「查看文件 →」（改动已全部处理）：展示全部轮次累计改动，默认树模式（2026-12-30）
+      setRoundSel('all')
+      setOnlyChanges(true)
+      setView('tree')
+      setFilters(new Set())
+      setSelected(null)
+      setRel('')
+      onFocusFileHandled?.(focus.tick)
+      return
+    }
     if (focus.pending) {
       // 任务页上下文条「查看文件 →」：看本轮次（未处理轮次合并）的改动文件，与横幅计数同口径；
       // 默认树模式，不管之前文件页选的是哪轮/全部/批次或浏览视图（2026-12-30）
@@ -1129,6 +1140,13 @@ export default function FileBrowser({
         : undefined,
     acked: ackDone,
     outsideCount: changeOutsideCount,
+    // 已处理态按钮可点击取消最近一次处理（2026-12-30）
+    onUnack:
+      taskActive && ackDone && activeTaskId
+        ? (): void => {
+            void agentBridge()?.unackChanges?.({ id: activeTaskId })
+          }
+        : undefined,
     onShowTask: showTask
   }
   const filtering = filters.size > 0

@@ -9,7 +9,10 @@ import type {
   AgentMemoryGroup,
   AgentLearningState,
   AgentQuestionAnswerPayload,
+  AgentRetractFollowUpPayload,
+  AgentRetractFollowUpResult,
   AgentSetModePayload,
+  AgentUnackChangesPayload,
   AgentStartPayload,
   AgentState,
   AgentTaskDraftPayload,
@@ -397,6 +400,10 @@ export interface PetBridgeApi {
     setMode(payload: AgentSetModePayload): Promise<{ ok: boolean; error?: string }>
     /** 标记文件改动已处理到第 N 轮（已处理轮次从当前改动统计隐藏，仍可回溯；2026-12-29） */
     ackChanges(payload: AgentAckChangesPayload): Promise<{ ok: boolean; error?: string }>
+    /** 撤回一条尚未被模型处理的插话（返回原文与附件供输入框回填；2026-12-30） */
+    retractFollowUp(payload: AgentRetractFollowUpPayload): Promise<AgentRetractFollowUpResult>
+    /** 取消最近一次「标记本轮次已处理」（更早的已处理不可撤销；2026-12-30） */
+    unackChanges(payload: AgentUnackChangesPayload): Promise<{ ok: boolean; error?: string }>
     /** 计划任务「按此执行」 */
     executePlan(payload: AgentExecutePlanPayload): Promise<{ ok: boolean; error?: string }>
     /** 订阅「切到某个任务」（通知点击）；返回取消订阅函数 */

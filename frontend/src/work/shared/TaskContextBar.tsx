@@ -54,6 +54,10 @@ export interface TaskContextBarProps {
   countsScopeTitle?: string
   /** 改动计数文案（缺省「本次改动」；任务页传「本轮次改动」） */
   changeLabel?: string
+  /** 改动已全部标记处理（仍显示横幅：保留原计数 + 按钮显示「已处理 ✓」；2026-12-30） */
+  handled?: boolean
+  /** 点击已处理按钮取消最近一次已处理（不传则按钮禁用；2026-12-30） */
+  onUnack?: () => void
   /** task 变体：切到文件标签 */
   onShowFiles?: () => void
   /** task 变体：关闭横幅（有新文件改动时会再次显示；2026-12-28） */
@@ -82,6 +86,8 @@ export default function TaskContextBar({
   onLocateAckRound,
   countsScopeTitle,
   changeLabel = '本次改动',
+  handled = false,
+  onUnack,
   onShowFiles,
   onClose,
   onShowTask
@@ -162,9 +168,29 @@ export default function TaskContextBar({
           </span>
         ) : null}
       </span>
-      {onAck ? (
+      {handled ? (
+        onUnack ? (
+          <button
+            type="button"
+            className="work-ctx-action work-ctx-ack work-ctx-ack-handled"
+            title="点击取消已处理（撤销最近一次标记）"
+            onClick={onUnack}
+          >
+            已处理 ✓
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="work-ctx-action work-ctx-ack"
+            disabled
+            title="改动已全部标记处理"
+          >
+            已处理 ✓
+          </button>
+        )
+      ) : onAck ? (
         ackEntries && ackEntries.length > 0 ? (
-          // 悬浮显示本次标记涉及的轮次用户输入（2026-12-30）；已处理态按钮禁用也要能悬浮，交给外层 span 触发
+          // 悬浮显示本次标记涉及的轮次用户输入（2026-12-30）；已处理且可取消时按钮可点击
           <RoundInputTip
             className="work-ctx-ack-wrap"
             title={ackTipTitle}
@@ -176,10 +202,13 @@ export default function TaskContextBar({
           >
             <button
               type="button"
-              className="work-ctx-action work-ctx-ack"
-              disabled={acked}
-              style={acked ? { pointerEvents: 'none' } : undefined}
-              onClick={onAck}
+              className={`work-ctx-action work-ctx-ack${
+                acked && onUnack ? ' work-ctx-ack-handled' : ''
+              }`}
+              disabled={acked && !onUnack}
+              style={acked && !onUnack ? { pointerEvents: 'none' } : undefined}
+              title={acked && onUnack ? '点击取消已处理（撤销最近一次标记）' : undefined}
+              onClick={acked && onUnack ? onUnack : onAck}
             >
               {acked ? '已处理 ✓' : '标记本轮次已处理'}
             </button>
@@ -187,10 +216,18 @@ export default function TaskContextBar({
         ) : (
           <button
             type="button"
-            className="work-ctx-action work-ctx-ack"
-            disabled={acked}
-            title="标记本轮次改动已处理：从当前改动统计中隐藏（数据保留，可在轮次里回看）"
-            onClick={onAck}
+            className={`work-ctx-action work-ctx-ack${
+              acked && onUnack ? ' work-ctx-ack-handled' : ''
+            }`}
+            disabled={acked && !onUnack}
+            title={
+              acked
+                ? onUnack
+                  ? '点击取消已处理（撤销最近一次标记）'
+                  : '改动已全部标记处理'
+                : '标记本轮次改动已处理：从当前改动统计中隐藏（数据保留，可在轮次里回看）'
+            }
+            onClick={acked && onUnack ? onUnack : onAck}
           >
             {acked ? '已处理 ✓' : '标记本轮次已处理'}
           </button>

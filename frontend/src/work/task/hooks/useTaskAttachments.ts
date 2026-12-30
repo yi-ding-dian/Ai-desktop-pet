@@ -47,6 +47,8 @@ export interface TaskAttachmentControls {
   /** 返回被删附件的引用名（没有引用名时为空串） */
   removeAttachment: (path: string) => string
   clearAttachments: () => void
+  /** 撤回插话时：把该轮附件按原样恢复到附件栏（保留原引用名、重载图片预览；2026-12-30） */
+  restoreAttachments: (files: AgentAttachment[]) => void
   addFileObjects: (files: File[]) => Promise<AttachAddResult>
   handleDropFiles: (event: ReactDragEvent<HTMLDivElement>) => Promise<AttachAddResult>
   /** 粘贴的是本机绝对路径时返回 true（并异步读取文件）；不支持的路径交给 onRejectedPath 填回输入框 */
@@ -160,6 +162,35 @@ export function useTaskAttachments(): TaskAttachmentControls {
     setPreviewsState({})
   }, [commit])
 
+  /** 撤回插话时：把该轮附件按原样恢复到附件栏（保留原引用名、重载图片预览；2026-12-30） */
+  const restoreAttachments = useCallback(
+    (files: AgentAttachment[]): void => {
+      const restored: AttachedFile[] = files.map((item) => ({
+        path: item.path,
+        name: item.name,
+        size: 0,
+        ref: item.ref
+      }))
+      const counters = createRefCounters()
+      for (const item of restored) {
+        if (item.ref) counters.used.add(item.ref)
+      }
+      countersRef.current = counters
+      commit(restored)
+      setPreviewsState({})
+      for (const file of restored) {
+        if (attachmentKind(file.name) !== 'image') continue
+        void agentBridge()
+          ?.previewImage?.(file.path)
+          .then((dataUrl) => {
+            if (!dataUrl) return
+            setPreviewsState((current) => ({ ...current, [file.path]: dataUrl }))
+          })
+      }
+    },
+    [commit]
+  )
+
   /** 拖入/粘贴的 File 对象 → 附件（有本地路径直接 stat；内存图片落盘后加） */
   const addFileObjects = useCallback(
     async (files: File[]): Promise<AttachAddResult> => {
@@ -211,6 +242,7 @@ export function useTaskAttachments(): TaskAttachmentControls {
     pickFiles,
     removeAttachment,
     clearAttachments,
+    restoreAttachments,
     addFileObjects,
     handleDropFiles,
     handlePasteFiles

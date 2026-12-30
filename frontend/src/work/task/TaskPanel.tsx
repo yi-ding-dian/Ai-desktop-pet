@@ -59,6 +59,7 @@ import TaskContextMenu, { type TaskMenu } from './components/TaskContextMenu'
 import TraceDrawer from './trace/TraceDrawer'
 import TaskContextBar from '../shared/TaskContextBar'
 import {
+  ackBatchGroups,
   collectFileChangeRounds,
   fileChangeCounts,
   isOutsideWorkspace,
@@ -106,7 +107,7 @@ export interface TaskPanelProps {
   /** 文件标签点「新任务」：递增后切回新任务草稿页（2026-12-27） */
   newTaskTick?: number
   /** 任务/文件联动：上下文条「查看文件 →」切到文件标签并查看本轮次改动（2026-12-27/30） */
-  onShowFiles?: (target?: { pending?: boolean; workspace?: string }) => void
+  onShowFiles?: (target?: { pending?: boolean; all?: boolean; workspace?: string }) => void
   /** 任务/文件联动：diff 卡片「查看文件 →」切到文件标签并定位到该文件（2026-12-27） */
   onOpenFile?: (path: string, workspace: string) => void
   /** 任务/文件联动：从文件页「在任务中查看」跳过来，定位到指定步骤（2026-12-27） */
@@ -229,6 +230,7 @@ export default function TaskPanel({
     pickFiles,
     removeAttachment,
     clearAttachments,
+    restoreAttachments,
     addFileObjects,
     handleDropFiles,
     handlePasteFiles
@@ -440,10 +442,38 @@ export default function TaskPanel({
     setTraceView(null)
   }, [state?.id, clearAttachments, resetHighlight])
 
-  /** 切换任务后恢复「跟随到底」 */
+  /** 取消最近一次「标记本轮次已处理」（已处理按钮点击；抵消 ack，回到未处理态；2026-12-30） */
+  const handleUnackChanges = useCallback(async (): Promise<void> => {
+    const api = agentBridge()
+    const id = state?.id
+    if (!api?.unackChanges || !id) return
+    const result = await api.unackChanges({ id })
+    if (!result.ok) setError(result.error ?? '取消已处理失败')
+  }, [state?.id])
+
+  /** 撤回尚未被模型处理的插话：主进程移除队列消息与气泡，文本+附件回填输入框并聚焦（2026-12-30） */
+  const handleRetractFollowUp = useCallback(
+    async (step: AgentStep): Promise<void> => {
+      const api = agentBridge()
+      const id = state?.id
+      if (!api?.retractFollowUp || !id) return
+      const result = await api.retractFollowUp({ id, stepId: step.id })
+      if (!result.ok) {
+        setError(result.error ?? '撤回失败')
+        return
+      }
+      setError(null)
+      setReply(result.text ?? step.title)
+      restoreAttachments(result.attachments ?? [])
+      setComposerFocusTick((value) => value + 1)
+    },
+    [restoreAttachments, state?.id]
+  )
+
+  /** 切换任务/发送后恢复「跟随到底」：设标记并立即滚到最底部（2026-12-30） */
   const stickToBottom = useCallback((): void => {
-    stickRef.current = true
-  }, [stickRef])
+    jumpToBottom()
+  }, [jumpToBottom])
 
   // 文件页「在任务中查看」：定位并高亮指定步骤；步骤被旧过程折叠时强制展开完整过程再重试（2026-12-27）
   const [focusFullTick, setFocusFullTick] = useState(0)
@@ -565,6 +595,20 @@ export default function TaskPanel({
       setDismissedBanner(null)
     }
   }, [state?.id])
+
+  // 任务页重新可见（切回任务标签 / 工作窗重新显示 / 最小化恢复）时清掉横幅的临时关闭状态，
+  // 有改动就继续显示；关闭只在当前停留期间有效（2026-12-30）
+  const bannerVisibilityRef = useRef(true)
+  useEffect(() => {
+    const sync = (): void => {
+      const visible = !hidden && document.visibilityState === 'visible'
+      if (!bannerVisibilityRef.current && visible) setDismissedBanner(null)
+      bannerVisibilityRef.current = visible
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    return () => document.removeEventListener('visibilitychange', sync)
+  }, [hidden])
 
   // 任务执行：启动/发送/切换/审批/回答/计划（2026-10-26 抽到 useTaskExecution）
   const {
@@ -1034,12 +1078,27 @@ export default function TaskPanel({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [interruptible, stopTask])
   const showHero = compose || !state || state.status === 'idle'
-  /** 任务页顶部横幅显示条件（2026-12-28）：有文件改动且未被关闭（新改动后签名变化会重新显示） */
+  /** 改动已全部标记处理（仍有累计改动）：横幅继续显示原计数并标「已处理 ✓」（2026-12-30） */
+  const handledAllChanges = roundData.totalCount > 0 && taskCounts.total === 0
+  /** 已全部处理时横幅显示的计数：最后一次「标记本轮次已处理」批次的改动（与处理前数字一致） */
+  const handledSummary = useMemo(() => {
+    if (!handledAllChanges) return null
+    const groups = ackBatchGroups(roundData.rounds, state?.ackedBatches, roundData.acked)
+    const last = groups[groups.length - 1]
+    const changes = last ? last.changes : pendingChanges(roundData.rounds, 0)
+    const counts = last ? last.counts : fileChangeCounts(changes)
+    let outside = 0
+    for (const entry of changes.values()) {
+      if (isOutsideWorkspace(entry.path, state?.workspace ?? '')) outside += 1
+    }
+    return { counts, outside }
+  }, [handledAllChanges, roundData, state?.ackedBatches, state?.workspace])
+  /** 任务页顶部横幅显示条件（2026-12-30）：有未处理改动，或改动已全部处理完（显示已处理 ✓） */
   const showContextBanner = Boolean(
     state &&
       state.status !== 'idle' &&
       state.id &&
-      taskCounts.total > 0 &&
+      (taskCounts.total > 0 || handledAllChanges) &&
       !(dismissedBanner && dismissedBanner.taskId === state.id && dismissedBanner.sig === changeSignature)
   )
   const flow = (state?.steps ?? [])
@@ -1239,10 +1298,12 @@ export default function TaskPanel({
                 taskActive
                 title={state.task}
                 status={state.status}
-                counts={taskCounts}
+                counts={handledSummary?.counts ?? taskCounts}
                 changeLabel="本轮次改动"
                 totalCount={roundData.totalCount}
-                outsideCount={pendingOutsideCount}
+                outsideCount={handledAllChanges ? (handledSummary?.outside ?? 0) : pendingOutsideCount}
+                handled={handledAllChanges}
+                onUnack={handledAllChanges ? () => void handleUnackChanges() : undefined}
                 onAck={
                   roundData.current
                     ? () => {
@@ -1259,8 +1320,16 @@ export default function TaskPanel({
                 ackTipExtra="点击后：从当前改动统计中隐藏（数据保留，可在轮次里回看）"
                 onLocateAckRound={locateRound}
                 onShowFiles={() => {
-                  // 查看文件：文件页直接展示本轮次（未处理轮次合并）改动，与「本轮次改动 N 个文件」同口径
-                  onShowFiles?.(state.workspace ? { pending: true, workspace: state.workspace } : undefined)
+                  if (!state.workspace) {
+                    onShowFiles?.(undefined)
+                    return
+                  }
+                  // 已全部处理：看全部轮次累计改动；否则看本轮次（未处理轮次合并）改动
+                  onShowFiles?.(
+                    handledAllChanges
+                      ? { all: true, workspace: state.workspace }
+                      : { pending: true, workspace: state.workspace }
+                  )
                 }}
                 onClose={() => {
                   if (state.id) setDismissedBanner({ taskId: state.id, sig: changeSignature })
@@ -1314,15 +1383,10 @@ export default function TaskPanel({
                     ? (path) => onOpenFile(path, state?.workspace ?? '')
                     : undefined
                 }
+                onRetractFollowUp={(step) => void handleRetractFollowUp(step)}
                 focusFullTick={focusFullTick}
               />
             </div>
-
-            {showJump ? (
-              <button type="button" className="task-jump" onClick={jumpToBottom}>
-                ↓ 最新
-              </button>
-            ) : null}
 
             <ComposerBar
               value={reply}
@@ -1348,7 +1412,9 @@ export default function TaskPanel({
               onLocateStep={(step) =>
                 locateHistoryItem({ id: step.id, text: step.title, at: step.startedAt })
               }
-              onSend={() => void send()}
+              showJump={showJump}
+              onJumpToBottom={jumpToBottom}
+              onSend={send}
               onStop={stopTask}
             />
           </>

@@ -327,12 +327,22 @@ function RoundStats({
           调用 {stats.calls} 次
           {generationMs > 0 ? (
             <>
-              <span className="task-stats-sep"> · </span>
-              生成 {gm}:{gs}
-              {tokensPerSecond > 0 ? <>{` · ${tokensPerSecond}token/s`}</> : null}
+              {/* 与「本轮耗时」差不到 1 秒（纯生成、无工具/等待）就不重复显示「生成」（2026-12-30） */}
+              {Math.abs(seconds - generationSeconds) >= 1 ? (
+                <>
+                  <span className="task-stats-sep"> · </span>
+                  生成 {gm}:{gs}
+                </>
+              ) : null}
+              {tokensPerSecond > 0 ? (
+                <>
+                  <span className="task-stats-sep"> · </span>
+                  {tokensPerSecond}token/s
+                </>
+              ) : null}
             </>
           ) : null}
-          <br />
+          <span className="task-stats-sep"> · </span>
           未命中 {formatTokens(stats.input)} / 命中 {formatTokens(stats.cacheRead)}
           {promptTokens > 0 ? <>（{hitRate}%）</> : null} / 输出{' '}
           {formatTokens(stats.output)} tokens
@@ -492,6 +502,8 @@ export interface AgentFlowProps {
   onOpenFile?: (path: string) => void
   /** 文件页「在任务中查看」定位不到步骤时递增：强制展开完整过程（2026-12-27） */
   focusFullTick?: number
+  /** 撤回一条尚未被模型处理的插话（round 气泡旁「撤回」按钮；2026-12-30） */
+  onRetractFollowUp?: (step: AgentStep) => void
 }
 
 export default function AgentFlow({
@@ -525,7 +537,8 @@ export default function AgentFlow({
   onCommandMenu,
   onApprove,
   onOpenFile,
-  focusFullTick
+  focusFullTick,
+  onRetractFollowUp
 }: AgentFlowProps): ReactElement {
   // 计划完成卡「复制计划」短暂显示已复制（2026-12-28）
   const [planCopied, setPlanCopied] = useState(false)
@@ -645,6 +658,24 @@ export default function AgentFlow({
             <TaskAttachments files={step.attachments} />
           ) : null}
           <div className="task-bubble">{step.title}</div>
+          {step.pendingSteer ? (
+            <div className="task-msg-pending">
+              <span className="task-msg-pending-text">已发送，等待模型处理…</span>
+              {onRetractFollowUp ? (
+                <button
+                  type="button"
+                  className="task-msg-retract"
+                  title="撤回这条追问（内容与附件回到输入框）"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onRetractFollowUp(step)
+                  }}
+                >
+                  撤回
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <MessageMeta
             at={step.startedAt}
             copied={copiedId === step.id}

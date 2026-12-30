@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import type { AgentAttachment } from '../../../../electron/ipc/channels'
 import { agentBridge } from '../agent-bridge'
-import { MiniIcon } from '../../files/components/FileIcons'
+import { GridIcon } from '../../files/components/FileIcons'
 
 export default function TaskAttachments({
   files
@@ -74,7 +74,7 @@ export default function TaskAttachments({
                 <img className="task-attach-thumb" src={preview} alt={label} />
               ) : (
                 <span className="task-attach-icon" aria-hidden="true">
-                  <MiniIcon isDir={false} name={file.name} size={14} />
+                  <GridIcon isDir={false} name={file.name} size={40} />
                 </span>
               )}
               <span className="task-attach-label">{label}</span>
@@ -85,7 +85,7 @@ export default function TaskAttachments({
         return (
           <span key={file.path} className="task-attach-item" title={`${label}\n${file.path}`}>
             <span className="task-attach-icon" aria-hidden="true">
-              <MiniIcon isDir={false} name={file.name} size={14} />
+              <GridIcon isDir={false} name={file.name} size={40} />
             </span>
             <span className="task-attach-label">{label}</span>
           </span>

@@ -138,7 +138,9 @@ export function useTaskExecution({
     }
     onReplyChange('')
     clearAttachments()
-  }, [reply, toAgentAttachments, clearAttachments, onError, onReplyChange])
+    // 发送/插话后恢复跟随到底并滚到最新（2026-12-30）
+    stickToBottom()
+  }, [reply, toAgentAttachments, clearAttachments, onError, onReplyChange, stickToBottom])
 
   const selectTask = useCallback(
     async (id: string): Promise<void> => {
