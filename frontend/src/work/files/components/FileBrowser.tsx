@@ -70,9 +70,12 @@ import {
   ackBatchGroups,
   buildChangeTree,
   fileChangeCounts,
+  isOutsideWorkspace,
   listChangedFiles,
   mergeRoundChanges,
   normalizeChangePath,
+  pendingChanges,
+  pendingRounds,
   roundText,
   toAbsPath,
   type FileChangeEntry,
@@ -209,7 +212,7 @@ export default function FileBrowser({
   /** 任务/文件联动：改动详情/预览「在任务中查看 →」切回任务标签并定位到该步骤（2026-12-27） */
   onShowTaskAtStep?: (stepId: string) => void
   /** 任务/文件联动：任务页「查看文件 →」跳过来的目标文件（workspace 匹配后应用，tick 去重；2026-12-27） */
-  focusFile?: { rel: string; workspace: string; tick: number } | null
+  focusFile?: { rel?: string; pending?: boolean; workspace: string; tick: number } | null
   /** 定位已应用：通知上层清掉 focusFile（避免后续手动进入文件页还带着旧定位请求；2026-12-27） */
   onFocusFileHandled?: (tick: number) => void
   /** 拖文件到左栏：用该目录切任务/新建任务草稿（files = 拖入的普通文件，作为草稿附件） */
@@ -242,12 +245,13 @@ export default function FileBrowser({
   /** 「仅看改动」：平铺列出本任务全部改动文件（不选具体类型时用；2026-12-27） */
   const [onlyChanges, setOnlyChanges] = useState(false)
   /**
-   * 轮次选择（2026-12-29）：'latest' = 自动跟随最新未处理有改动轮次；'all' = 全部轮次累计；
+   * 轮次选择（2026-12-29/30）：'latest' = 自动跟随最新未处理有改动轮次；'pending' = 本轮次（所有未处理
+   * 轮次合并，与任务页横幅「本轮次改动 N 个文件」同口径）；'all' = 全部轮次累计；
    * number = 指定单轮；{ batchIndex } = 已处理批次（按点击批次的合并改动）
    */
-  const [roundSel, setRoundSel] = useState<'latest' | 'all' | number | { batchIndex: number }>(
-    'latest'
-  )
+  const [roundSel, setRoundSel] = useState<
+    'latest' | 'pending' | 'all' | number | { batchIndex: number }
+  >('latest')
   const [roundMenuOpen, setRoundMenuOpen] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -300,6 +304,11 @@ export default function FileBrowser({
     [batchGroups, batchSel]
   )
   const showingAllRounds = roundSel === 'all'
+  /** 本轮次（未处理轮次合并）选择：任务页「查看文件 →」跳转与菜单项用 */
+  const showingPendingRounds = roundSel === 'pending'
+  const pendingRoundItems = useMemo(() => pendingRounds(rounds, ackedRound), [rounds, ackedRound])
+  const pendingChangesMap = useMemo(() => pendingChanges(rounds, ackedRound), [rounds, ackedRound])
+  const pendingTotal = useMemo(() => fileChangeCounts(pendingChangesMap).total, [pendingChangesMap])
   const selectedRound = useMemo(() => {
     if (roundSel === 'latest') return latestPendingRound
     if (roundSel === 'all' || typeof roundSel !== 'number') return null
@@ -307,15 +316,18 @@ export default function FileBrowser({
   }, [roundSel, latestPendingRound, rounds])
   const changes = useMemo<FileChangeMap>(() => {
     if (showingAllRounds) return allChanges
+    if (showingPendingRounds) return pendingChangesMap
     if (selectedBatch) return selectedBatch.changes
     return selectedRound ? selectedRound.changes : EMPTY_CHANGES
-  }, [showingAllRounds, allChanges, selectedBatch, selectedRound])
-  /** 标记已处理的目标轮次：显示某轮就标记该轮；全部轮次 → 最后一个有改动的轮次 */
+  }, [showingAllRounds, showingPendingRounds, pendingChangesMap, allChanges, selectedBatch, selectedRound])
+  /** 标记已处理的目标轮次：显示某轮就标记该轮；本轮次/全部轮次 → 最后一个有改动的轮次 */
   const ackTargetRound = showingAllRounds
     ? (lastChangedRound?.round ?? rounds[rounds.length - 1]?.round ?? 0)
-    : selectedBatch
-      ? selectedBatch.toRound
-      : (selectedRound?.round ?? 0)
+    : showingPendingRounds
+      ? (latestPendingRound?.round ?? 0)
+      : selectedBatch
+        ? selectedBatch.toRound
+        : (selectedRound?.round ?? 0)
   const ackDone = ackTargetRound > 0 && ackTargetRound <= ackedRound
 
   // ---- 隐藏文件开关（2026-12-27，对齐 svn-git：默认隐藏 . 开头的条目） ----
@@ -402,7 +414,8 @@ export default function FileBrowser({
     })
   }, [workspace, activeTaskId])
 
-  // 任务页「查看文件 →」跳转过来：定位到该文件并展开底部改动详情（2026-12-27）。
+  // 任务页「查看文件 →」跳转过来：定位到该文件并展开底部改动详情（2026-12-27）；
+  // 或带 round（任务页上下文条）：直接展示该轮次改动（2026-12-30）。
   // 只在文件页的工作区与发起跳转的任务工作区一致时应用（避开默认工作区先加载完的竞态）。
   const focusAppliedRef = useRef('')
   useEffect(() => {
@@ -411,18 +424,6 @@ export default function FileBrowser({
     const key = `${focus.tick}|${workspace}`
     if (focusAppliedRef.current === key) return
     focusAppliedRef.current = key
-    const target = normalizeChangePath(focus.rel)
-    // 目标文件可能属于任意一轮改动：切到包含它的最后一轮（2026-12-29）
-    let entry: FileChangeEntry | undefined
-    let foundRound: number | null = null
-    for (let index = rounds.length - 1; index >= 0; index -= 1) {
-      const candidate = rounds[index].changes.get(target)
-      if (!candidate) continue
-      entry = candidate
-      foundRound = rounds[index].round
-      break
-    }
-    if (foundRound !== null) setRoundSel(foundRound)
     searchSeqRef.current += 1
     setNotice(null)
     setQuery('')
@@ -435,6 +436,35 @@ export default function FileBrowser({
     setModeMenuOpen(false)
     setPreviewRel(null)
     previewDirtyRef.current = false
+    if (focus.pending) {
+      // 任务页上下文条「查看文件 →」：看本轮次（未处理轮次合并）的改动文件，与横幅计数同口径；
+      // 默认树模式，不管之前文件页选的是哪轮/全部/批次或浏览视图（2026-12-30）
+      setRoundSel('pending')
+      setOnlyChanges(true)
+      setView('tree')
+      setFilters(new Set())
+      setSelected(null)
+      setRel('')
+      onFocusFileHandled?.(focus.tick)
+      return
+    }
+    const rel = focus.rel
+    if (!rel) {
+      onFocusFileHandled?.(focus.tick)
+      return
+    }
+    const target = normalizeChangePath(rel)
+    // 目标文件可能属于任意一轮改动：切到包含它的最后一轮（2026-12-29）
+    let entry: FileChangeEntry | undefined
+    let foundRound: number | null = null
+    for (let index = rounds.length - 1; index >= 0; index -= 1) {
+      const candidate = rounds[index].changes.get(target)
+      if (!candidate) continue
+      entry = candidate
+      foundRound = rounds[index].round
+      break
+    }
+    if (foundRound !== null) setRoundSel(foundRound)
     setRel(parentRel(target) ?? '')
     setSelected(target)
     setOnlyChanges(false)
@@ -469,8 +499,8 @@ export default function FileBrowser({
     }
   }, [taskActive, workspace, activeTaskId, latestPendingRound, focusFile])
 
-  /** 切换查看轮次（2026-12-29）：选某轮/全部轮次后直接平铺该轮改动文件 */
-  const chooseRound = useCallback((next: number | 'all'): void => {
+  /** 切换查看轮次（2026-12-29）：选某轮/本轮次/全部轮次后直接平铺该轮改动文件 */
+  const chooseRound = useCallback((next: number | 'all' | 'pending'): void => {
     setRoundSel(next)
     setRoundMenuOpen(false)
     setFilters(new Set())
@@ -557,11 +587,19 @@ export default function FileBrowser({
   )
 
   /** 双击文件：打开预览/编辑（替换右侧文件区；2026-12-27） */
-  const openPreview = useCallback((path: string): void => {
-    setSelected(null)
-    setNotice(null)
-    setPreviewRel(path)
-  }, [])
+  const openPreview = useCallback(
+    (path: string): void => {
+      // 工作区外改动（绝对路径）：后端读取限制在工作区内，这里给明确提示（2026-12-30）
+      if (isOutsideWorkspace(path, workspace)) {
+        setNotice('工作区外文件不支持在文件页预览（可在任务页查看改动 diff）')
+        return
+      }
+      setSelected(null)
+      setNotice(null)
+      setPreviewRel(path)
+    },
+    [workspace]
+  )
 
   const handlePreviewDirty = useCallback((dirty: boolean): void => {
     previewDirtyRef.current = dirty
@@ -1066,6 +1104,14 @@ export default function FileBrowser({
    * 文件页上下文条统一参数（2026-12-29）：
    * 轮次标签只放在工具栏的轮次选择器里（不在这里重复显示）；这里保留改动计数/累计/标记已处理。
    */
+  /** 当前改动里有几个在工作区外（上下文条计数用；2026-12-30） */
+  const changeOutsideCount = useMemo(() => {
+    let count = 0
+    for (const entry of changes.values()) {
+      if (isOutsideWorkspace(entry.path, workspace)) count += 1
+    }
+    return count
+  }, [changes, workspace])
   const contextBarProps = {
     variant: 'files' as const,
     taskActive,
@@ -1082,6 +1128,7 @@ export default function FileBrowser({
           }
         : undefined,
     acked: ackDone,
+    outsideCount: changeOutsideCount,
     onShowTask: showTask
   }
   const filtering = filters.size > 0
@@ -1092,7 +1139,24 @@ export default function FileBrowser({
   const lineActive = searchMode === 'line'
   const searching = !lineActive && trimmedQuery.length > 0
   const matched = useMemo(() => listChangedFiles(changes, filters), [changes, filters])
-  const flatItems = useMemo(() => itemsFromChanges(matched), [matched])
+  // 仅看改动时按工作区拆两段（2026-12-30）：工作区内正常展示，工作区外单独分区并标「工作区外」
+  const outsidePaths = useMemo(() => {
+    const set = new Set<string>()
+    for (const entry of matched) {
+      if (isOutsideWorkspace(entry.path, workspace)) set.add(entry.path)
+    }
+    return set
+  }, [matched, workspace])
+  const insideMatched = useMemo(
+    () => matched.filter((entry) => !outsidePaths.has(entry.path)),
+    [matched, outsidePaths]
+  )
+  const outsideMatched = useMemo(
+    () => matched.filter((entry) => outsidePaths.has(entry.path)),
+    [matched, outsidePaths]
+  )
+  const insideFlatItems = useMemo(() => itemsFromChanges(insideMatched), [insideMatched])
+  const outsideFlatItems = useMemo(() => itemsFromChanges(outsideMatched), [outsideMatched])
   const dirItems = useMemo(() => {
     // 隐藏文件开关关闭（默认）：不显示 . 开头的文件和目录（对齐 svn-git）
     const visible = showHidden ? entries : entries.filter((entry) => !entry.name.startsWith('.'))
@@ -1113,7 +1177,8 @@ export default function FileBrowser({
     resetKey: `${workspace}|${rel}|${showHidden ? 'h' : 'n'}`,
     forceKey: treeKey
   })
-  const changeTree = useMemo(() => buildChangeTree(matched), [matched])
+  const changeTree = useMemo(() => buildChangeTree(insideMatched), [insideMatched])
+  const outsideTree = useMemo(() => buildChangeTree(outsideMatched), [outsideMatched])
   const searchItems = useMemo(
     () => itemsFromSearch(search?.items ?? [], changes),
     [search, changes]
@@ -1258,18 +1323,98 @@ export default function FileBrowser({
             : '本任务没有改动任何文件（点「全部」浏览工作区）。'}
         </div>
       )
-    } else if (view === 'grid') {
-      body = <FileGrid items={flatItems} flat workspace={workspace} {...handlers} />
-    } else if (view === 'list') {
-      body = <FileList items={flatItems} flat workspace={workspace} {...handlers} />
+    } else if (outsideMatched.length === 0) {
+      // 全部在工作区内：保持原样单段展示
+      if (view === 'grid') {
+        body = (
+          <FileGrid
+            items={insideFlatItems}
+            flat
+            workspace={workspace}
+            {...handlers}
+          />
+        )
+      } else if (view === 'list') {
+        body = (
+          <FileList
+            items={insideFlatItems}
+            flat
+            workspace={workspace}
+            {...handlers}
+          />
+        )
+      } else {
+        body = (
+          <ChangeTree
+            nodes={changeTree}
+            selected={selected}
+            onSelectFile={setSelected}
+            onOpenFile={openPreview}
+          />
+        )
+      }
     } else {
+      // 有工作区外改动：分「任务工作区内 / 工作区外」两段（2026-12-30）
+      const renderSectionView = (
+        items: typeof insideFlatItems,
+        tree: typeof changeTree
+      ): ReactElement => {
+        if (view === 'grid') {
+          return (
+            <FileGrid
+              items={items}
+              flat
+              workspace={workspace}
+              {...handlers}
+              />
+          )
+        }
+        if (view === 'list') {
+          return (
+            <FileList
+              items={items}
+              flat
+              workspace={workspace}
+              {...handlers}
+              />
+          )
+        }
+        return (
+          <ChangeTree
+            nodes={tree}
+            selected={selected}
+            onSelectFile={setSelected}
+            onOpenFile={openPreview}
+          />
+        )
+      }
       body = (
-        <ChangeTree
-          nodes={changeTree}
-          selected={selected}
-          onSelectFile={setSelected}
-          onOpenFile={openPreview}
-        />
+        <div className="work-files-change-sections pui-scroll">
+          {insideMatched.length > 0 ? (
+            <div className="work-files-change-section">
+              <div className="work-files-change-section-head">
+                <span className="work-files-change-section-title">
+                  任务工作区内（{insideMatched.length}）
+                </span>
+              </div>
+              {renderSectionView(insideFlatItems, changeTree)}
+            </div>
+          ) : null}
+          <div className="work-files-change-section is-outside">
+            <div
+              className="work-files-change-section-head"
+              title={`不在当前任务工作区（${workspace}）`}
+            >
+              <span className="work-files-change-section-title">
+                工作区外（{outsideMatched.length}）
+              </span>
+              <span className="work-files-change-section-hint">
+                不在当前任务工作区（{workspace}）
+              </span>
+            </div>
+            {renderSectionView(outsideFlatItems, outsideTree)}
+          </div>
+        </div>
       )
     }
   } else if (listingLoading && entries.length === 0) {
@@ -1406,6 +1551,10 @@ export default function FileBrowser({
                     >
                       {showingAllRounds ? (
                         <span className="work-files-round-text">全部轮次</span>
+                      ) : showingPendingRounds ? (
+                        <span className="work-files-round-text">
+                          本轮次（{pendingTotal} 个文件）
+                        </span>
                       ) : selectedBatch ? (
                         <RoundInputTip
                           className="work-files-round-text"
@@ -1457,6 +1606,22 @@ export default function FileBrowser({
                               <span className="work-files-round-count">{allCounts.total}</span>
                             </span>
                           </button>
+                          {pendingRoundItems.length > 0 ? (
+                            <button
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={showingPendingRounds}
+                              className={`work-files-round-item${
+                                showingPendingRounds ? ' active' : ''
+                              }`}
+                              onClick={() => chooseRound('pending')}
+                            >
+                              <span className="work-files-round-item-main">本轮次（未处理）</span>
+                              <span className="work-files-round-item-meta">
+                                <span className="work-files-round-count">{pendingTotal}</span>
+                              </span>
+                            </button>
+                          ) : null}
                           {/* 已处理批次（2026-12-29）：每次点「标记本轮已处理」一个批次；批次头点选看合并改动 */}
                           {batchGroups.map((group) => {
                             const batchActive = batchSel === group.index
@@ -1474,6 +1639,7 @@ export default function FileBrowser({
                                   <RoundInputTip
                                     className="work-files-round-item-main"
                                     round={group.toRound}
+                                    prefer="right"
                                     input=""
                                     entries={group.rounds.map((item) => ({
                                       round: item.round,
@@ -1513,6 +1679,7 @@ export default function FileBrowser({
                                       <RoundInputTip
                                         className="work-files-round-item-main"
                                         round={item.round}
+                                        prefer="right"
                                         input={item.input}
                                         startedAt={item.startedAt}
                                       >
@@ -1549,6 +1716,7 @@ export default function FileBrowser({
                                   <RoundInputTip
                                     className="work-files-round-item-main"
                                     round={item.round}
+                                    prefer="right"
                                     input={item.input}
                                     startedAt={item.startedAt}
                                   >

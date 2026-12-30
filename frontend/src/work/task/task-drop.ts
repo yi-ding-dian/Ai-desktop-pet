@@ -7,7 +7,7 @@
  *  2. 系统文件管理器：dataTransfer.files → filesBridge.pathFor 取本地路径，再校验目录/文件。
  * 注意：DataTransfer 在 drop 回调结束后会被清空——函数入口同步取出全部数据，再异步校验。
  */
-import { filesBridge } from '../../modules/chat/file-support'
+import { filesBridge, localPathOfFile } from '../../modules/chat/file-support'
 import { baseNameOfPath, dirOfPath, WORKSPACE_DIR_MIME, WORKSPACE_ITEMS_MIME } from '../shared/workspace-path'
 import { agentBridge } from './agent-bridge'
 
@@ -67,9 +67,8 @@ function extractEntries(dataTransfer: DataTransfer | null): RawEntry[] {
     if (customDir.trim()) entries.push({ path: customDir.trim(), isDir: true })
   }
   if (entries.length === 0) {
-    const bridge = filesBridge()
     for (const file of Array.from(dataTransfer.files ?? []).slice(0, 100)) {
-      const path = bridge?.pathFor?.(file) ?? ''
+      const path = localPathOfFile(file)
       if (path.trim()) entries.push({ path: path.trim() })
     }
   }

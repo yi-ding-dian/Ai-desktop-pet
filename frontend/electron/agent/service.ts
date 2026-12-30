@@ -1460,7 +1460,15 @@ export class AgentService {
         cost: session.price ? session.roundCost : undefined,
         generationMs: session.roundGenMs,
         contextUsed: session.state.context?.used,
-        contextWindow: session.state.context?.window
+        contextWindow: session.state.context?.window,
+        // 任务累计快照：底部「任务累计」只显示最下方一轮；必须在每轮结束时固化，
+        // 否则回看历史统计行会显示成最新的累计值
+        task: {
+          input: session.state.usage.input,
+          output: session.state.usage.output,
+          cacheRead: session.state.usage.cacheRead,
+          cost: session.price ? session.state.usage.cost : undefined
+        }
       }
     })
     session.roundCost = 0

@@ -134,6 +134,14 @@ export function clipboardFileList(event: {
     .filter((file): file is File => file !== null)
 }
 
+/** 拖入 File 的本地绝对路径：优先 preload pathFor（webUtils），退回旧式 File.path（2026-12-30） */
+export function localPathOfFile(file: File): string {
+  const path = filesBridge()?.pathFor?.(file) ?? ''
+  if (path) return path
+  const legacy = (file as unknown as { path?: unknown }).path
+  return typeof legacy === 'string' ? legacy : ''
+}
+
 /**
  * 剪贴板/拖入的 File 对象 → 可附件。
  *
@@ -147,7 +155,7 @@ export async function filesFromFileList(files: readonly File[]): Promise<PickedF
   const picked: PickedFile[] = []
   const seen = new Set<string>()
   for (const file of files.slice(0, MAX_ATTACHMENTS * 4)) {
-    const path = bridge.pathFor?.(file) ?? ''
+    const path = localPathOfFile(file)
     if (path) {
       const item = bridge.stat ? await bridge.stat(path) : null
       if (item && !seen.has(item.path)) {

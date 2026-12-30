@@ -107,9 +107,11 @@ export default function WorkApp(): ReactElement {
     null
   )
   const taskStepTickRef = useRef(0)
-  /** 任务/文件联动（2026-12-27）：从任务页「查看文件」跳到文件页并定位该文件 */
+  /** 任务/文件联动（2026-12-27）：从任务页「查看文件」跳到文件页并定位该文件/本轮次改动 */
   const [fileFocus, setFileFocus] = useState<{
-    rel: string
+    rel?: string
+    /** 从任务页「查看文件 →」带过来的标记：文件页直接展示本轮次（未处理轮次合并）改动（2026-12-30） */
+    pending?: boolean
     workspace: string
     tick: number
   } | null>(null)
@@ -416,9 +418,9 @@ export default function WorkApp(): ReactElement {
     [browserActivate]
   )
 
-  /** 切到文件标签（可选：定位到某个改动文件）——任务/文件联动；2026-12-27 */
+  /** 切到文件标签（可选：定位到某个改动文件 / 展示本轮次改动）——任务/文件联动；2026-12-27/30 */
   const openFilesTab = useCallback(
-    (target?: { path: string; workspace: string }): void => {
+    (target?: { path?: string; pending?: boolean; workspace?: string }): void => {
       browserActivate(null)
       setTaskOpen(false)
       setFilesOpen(true)
@@ -427,7 +429,8 @@ export default function WorkApp(): ReactElement {
       if (target && target.workspace) {
         fileFocusTickRef.current += 1
         setFileFocus({
-          rel: target.path,
+          ...(target.path ? { rel: target.path } : {}),
+          ...(target.pending ? { pending: true } : {}),
           workspace: target.workspace,
           tick: fileFocusTickRef.current
         })
@@ -690,7 +693,7 @@ export default function WorkApp(): ReactElement {
             immersive={immersive}
             hidden={filesOpen}
             newTaskTick={newTaskTick}
-            onShowFiles={() => openFilesTab()}
+            onShowFiles={(target) => openFilesTab(target)}
             onOpenFile={(path, ws) => openFilesTab({ path, workspace: ws })}
             focusStep={taskStepFocus}
             workspaceRequest={workspaceRequest}

@@ -9,7 +9,7 @@
 import type { ReactElement } from 'react'
 import type { AgentState } from '../../../electron/ipc/channels'
 import { roundText, type FileChangeCounts } from '../files/lib/file-changes'
-import RoundInputTip from './RoundInputTip'
+import RoundInputTip, { type RoundInputEntry } from './RoundInputTip'
 
 const STATUS_TEXT: Record<AgentState['status'], string> = {
   idle: '待命',
@@ -36,12 +36,24 @@ export interface TaskContextBarProps {
   roundLabel?: string
   /** 全部轮次的累计改动文件数（传了显示「· 累计 M」） */
   totalCount?: number
+  /** 当前改动里有几个在工作区外（传了显示「· 含 N 个工作区外」；2026-12-30） */
+  outsideCount?: number
   /** 标记当前轮改动已处理（已处理轮次从当前改动统计隐藏；2026-12-29） */
   onAck?: () => void
   /** 当前轮已经是已处理状态 */
   acked?: boolean
+  /** 「标记本轮次已处理」悬浮显示涉及的轮次用户输入（2026-12-30；不传则用原 title） */
+  ackEntries?: RoundInputEntry[]
+  /** 悬浮层顶部小标题（如「本轮次改动来自 2 轮」） */
+  ackTipTitle?: string
+  /** 悬浮层底部操作说明 */
+  ackTipExtra?: string
+  /** 点击悬浮层里的某轮条目（定位到该轮用户提问；2026-12-30） */
+  onLocateAckRound?: (round: number) => void
   /** 改动计数说明（title 悬浮；缺省为工具改动口径说明） */
   countsScopeTitle?: string
+  /** 改动计数文案（缺省「本次改动」；任务页传「本轮次改动」） */
+  changeLabel?: string
   /** task 变体：切到文件标签 */
   onShowFiles?: () => void
   /** task 变体：关闭横幅（有新文件改动时会再次显示；2026-12-28） */
@@ -61,9 +73,15 @@ export default function TaskContextBar({
   roundInfo = null,
   roundLabel,
   totalCount,
+  outsideCount,
   onAck,
   acked = false,
+  ackEntries,
+  ackTipTitle,
+  ackTipExtra,
+  onLocateAckRound,
   countsScopeTitle,
+  changeLabel = '本次改动',
   onShowFiles,
   onClose,
   onShowTask
@@ -117,7 +135,7 @@ export default function TaskContextBar({
           `当前改动：新增 ${counts.created} · 修改 ${counts.modified} · 删除 ${counts.deleted}（仅统计 edit_file / write_file / delete_path 成功执行的改动）`
         }
       >
-        本次改动 <b>{counts.total}</b> 个文件
+        {changeLabel} <b>{counts.total}</b> 个文件
         {counts.total > 0 ? (
           <span className="work-ctx-counts">
             {counts.created > 0 ? (
@@ -134,23 +152,55 @@ export default function TaskContextBar({
         {totalCount !== undefined && totalCount !== counts.total ? (
           <span className="work-ctx-total"> · 累计 {totalCount}</span>
         ) : null}
+        {typeof outsideCount === 'number' && outsideCount > 0 ? (
+          <span
+            className="work-ctx-outside"
+            title="改动中包含不在当前任务工作区内的文件（如 home / tmp 下的配置或临时文件）"
+          >
+            {' '}
+            · 含 {outsideCount} 个工作区外
+          </span>
+        ) : null}
       </span>
       {onAck ? (
-        <button
-          type="button"
-          className="work-ctx-action work-ctx-ack"
-          disabled={acked}
-          title="标记当前轮改动已处理：从当前改动统计中隐藏（数据保留，可在轮次里回看）"
-          onClick={onAck}
-        >
-          {acked ? '已处理 ✓' : '标记本轮已处理'}
-        </button>
+        ackEntries && ackEntries.length > 0 ? (
+          // 悬浮显示本次标记涉及的轮次用户输入（2026-12-30）；已处理态按钮禁用也要能悬浮，交给外层 span 触发
+          <RoundInputTip
+            className="work-ctx-ack-wrap"
+            title={ackTipTitle}
+            entries={ackEntries}
+            extra={ackTipExtra}
+            onEntryClick={
+              onLocateAckRound ? (entry) => onLocateAckRound(entry.round) : undefined
+            }
+          >
+            <button
+              type="button"
+              className="work-ctx-action work-ctx-ack"
+              disabled={acked}
+              style={acked ? { pointerEvents: 'none' } : undefined}
+              onClick={onAck}
+            >
+              {acked ? '已处理 ✓' : '标记本轮次已处理'}
+            </button>
+          </RoundInputTip>
+        ) : (
+          <button
+            type="button"
+            className="work-ctx-action work-ctx-ack"
+            disabled={acked}
+            title="标记本轮次改动已处理：从当前改动统计中隐藏（数据保留，可在轮次里回看）"
+            onClick={onAck}
+          >
+            {acked ? '已处理 ✓' : '标记本轮次已处理'}
+          </button>
+        )
       ) : null}
       {variant === 'task' ? (
         <button
           type="button"
           className="work-ctx-action"
-          title="切到「文件」标签查看本任务改动的文件"
+          title="切到「文件」标签查看本轮次改动的文件"
           onClick={onShowFiles}
         >
           查看文件 →

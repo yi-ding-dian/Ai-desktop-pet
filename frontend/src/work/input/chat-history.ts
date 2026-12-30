@@ -14,6 +14,8 @@ export interface ComposerHistoryItem {
   text: string
   /** 发送时间（ms）；旧记录可能缺失 */
   at: number | null
+  /** 任务模式第几轮（1=首轮任务原话，之后每次追问依次 2、3…；对话模式没有） */
+  round?: number
 }
 
 /** 当前会话的已发送用户消息；空文本忽略（只带附件的消息由后端补默认问题）。 */

@@ -1,9 +1,11 @@
 /**
- * 附件条：图片显示缩略图 + 引用名（图片1 / 文件1.pdf），其它显示文件图标 + 引用名。
+ * 附件条：图片显示缩略图 + 引用名，其它显示文件区同款彩色类型图标（GridIcon）+ 引用名。
  * 2026-12-26：有预览的图片点击放大（全屏遮罩，点任意处或 Esc 关闭；复用已开始任务那套 lightbox）。
+ * 2026-12-29：图标改为文件区同源（按扩展名区分颜色/符号），文件名显示真实文件名（过长省略，悬浮看全名）。
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import type { AgentAttachment } from '../../../electron/ipc/channels'
+import { GridIcon } from '../files/components/FileIcons'
 import type { AttachedFile } from './inline-ref'
 
 export function attachmentKind(name: string): AgentAttachment['kind'] {
@@ -16,11 +18,6 @@ export function attachmentKind(name: string): AgentAttachment['kind'] {
     return 'text'
   }
   return 'other'
-}
-
-export function fileGlyph(name: string): string {
-  const kind = attachmentKind(name)
-  return kind === 'image' ? '🖼' : kind === 'text' ? '📄' : '📎'
 }
 
 export default function AttachmentStrip({
@@ -66,7 +63,7 @@ export default function AttachmentStrip({
               </button>
             ) : (
               <span className="task-attach-icon" aria-hidden="true">
-                {fileGlyph(file.name)}
+                <GridIcon isDir={false} name={file.name} size={46} />
               </span>
             )}
             <span className="task-attach-name">{file.ref ?? file.name}</span>

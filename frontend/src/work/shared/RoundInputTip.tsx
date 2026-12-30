@@ -35,6 +35,8 @@ export interface RoundInputEntry {
   round: number
   input: string
   startedAt?: number
+  /** 该轮附加说明（如「改动 3 个文件」；2026-12-30） */
+  note?: string
 }
 
 export interface RoundInputTipProps {
@@ -46,12 +48,18 @@ export interface RoundInputTipProps {
   startedAt?: number
   /** 批次模式：多轮（按轮次顺序）逐段显示 */
   entries?: RoundInputEntry[]
+  /** 浮层顶部小标题（如「本轮次改动来自 2 轮」；2026-12-30） */
+  title?: string
   /** 触发元素内容（缺省仅显示信息用；正常由调用方传标签） */
   children?: ReactNode
   className?: string
   style?: CSSProperties
   /** 浮层额外提示（如附件名） */
   extra?: string
+  /** 浮层优先方位（2026-12-30）：'below' 默认下方/上方；'right' 优先显示在触发元素右侧（轮次菜单里用，避免挡住下面的菜单项） */
+  prefer?: 'below' | 'right'
+  /** 点击某个轮次条目（entries 模式；如定位到该轮用户提问；2026-12-30） */
+  onEntryClick?: (entry: RoundInputEntry) => void
 }
 
 export default function RoundInputTip({
@@ -59,10 +67,13 @@ export default function RoundInputTip({
   input,
   startedAt,
   entries,
+  title,
   children,
   className,
   style,
-  extra
+  extra,
+  prefer = 'below',
+  onEntryClick
 }: RoundInputTipProps): ReactElement {
   const anchorRef = useRef<HTMLSpanElement | null>(null)
   const tipRef = useRef<HTMLDivElement | null>(null)
@@ -97,6 +108,22 @@ export default function RoundInputTip({
     const rect = anchor.getBoundingClientRect()
     const width = Math.min(TIP_WIDTH, Math.max(240, window.innerWidth - 16))
     const height = Math.min(tip.offsetHeight, TIP_MAX_HEIGHT)
+    if (prefer === 'right') {
+      const rightX = rect.right + TIP_OFFSET
+      if (rightX + width <= window.innerWidth - 6) {
+        const clamped = clampMenuPosition(
+          rightX,
+          rect.top,
+          width,
+          height,
+          window.innerWidth,
+          window.innerHeight
+        )
+        setPos({ left: clamped.left, top: clamped.top, placement: 'below' })
+        return
+      }
+      // 右侧放不下：退回下方/上方定位
+    }
     const below = rect.bottom + TIP_OFFSET
     const placeAbove = below + height > window.innerHeight - 6 && rect.top - TIP_OFFSET - height >= 6
     const x = rect.left
@@ -107,7 +134,7 @@ export default function RoundInputTip({
       top: clamped.top,
       placement: placeAbove ? 'above' : 'below'
     })
-  }, [open, input, round, entries])
+  }, [open, input, round, entries, title, prefer])
 
   const time = clockTime(startedAt)
   const host = menuPortalHost()
@@ -125,30 +152,49 @@ export default function RoundInputTip({
           onMouseEnter={show}
           onMouseLeave={hideSoon}
         >
-          {entries && entries.length > 0 ? (
-            entries.map((entry) => {
-              const entryTime = clockTime(entry.startedAt)
-              return (
-                <div className="work-round-tip-entry" key={entry.round}>
-                  <div className="work-round-tip-head">
-                    第 {entry.round} 轮
-                    {entryTime ? <span className="work-round-tip-time"> · {entryTime}</span> : null}
+          {/* 内容区整体可滚：最多露出约 5 轮高度，轮次再多就滚动查看（2026-12-30） */}
+          <div className="work-round-tip-body pui-scroll">
+            {title ? <div className="work-round-tip-title">{title}</div> : null}
+            {entries && entries.length > 0 ? (
+              entries.map((entry) => {
+                const entryTime = clockTime(entry.startedAt)
+                return (
+                  <div
+                    className={`work-round-tip-entry${onEntryClick ? ' is-clickable' : ''}`}
+                    key={entry.round}
+                    title={onEntryClick ? '点击定位到这一轮用户提问' : undefined}
+                    onClick={
+                      onEntryClick
+                        ? () => {
+                            // 点击只定位，不关闭浮层（2026-12-30 用户要求）
+                            onEntryClick(entry)
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="work-round-tip-head">
+                      第 {entry.round} 轮
+                      {entryTime ? (
+                        <span className="work-round-tip-time"> · {entryTime}</span>
+                      ) : null}
+                      {entry.note ? (
+                        <span className="work-round-tip-time"> · {entry.note}</span>
+                      ) : null}
+                    </div>
+                    <div className="work-round-tip-input">{entry.input || '（没有文字输入）'}</div>
                   </div>
-                  <div className="work-round-tip-input pui-scroll">
-                    {entry.input || '（没有文字输入）'}
-                  </div>
+                )
+              })
+            ) : (
+              <>
+                <div className="work-round-tip-head">
+                  第 {round ?? ''} 轮
+                  {time ? <span className="work-round-tip-time"> · {time}</span> : null}
                 </div>
-              )
-            })
-          ) : (
-            <>
-              <div className="work-round-tip-head">
-                第 {round ?? ''} 轮
-                {time ? <span className="work-round-tip-time"> · {time}</span> : null}
-              </div>
-              <div className="work-round-tip-input pui-scroll">{input || '（没有文字输入）'}</div>
-            </>
-          )}
+                <div className="work-round-tip-input">{input || '（没有文字输入）'}</div>
+              </>
+            )}
+          </div>
           {extra ? <div className="work-round-tip-extra">{extra}</div> : null}
         </div>,
         host

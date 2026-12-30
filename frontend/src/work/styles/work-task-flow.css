@@ -244,21 +244,25 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 64px;
+  width: 88px;
 }
 
-.task-attach-img,
-.task-attach-icon {
+.task-attach-img {
   width: 56px;
   height: 56px;
   border-radius: 9px;
   border: 1px solid var(--ui-border-soft);
   background: var(--ui-panel);
-}
-
-.task-attach-img {
   object-fit: cover;
   display: block;
+}
+
+/* 非图片附件：文件区同款彩色类型图标（GridIcon），不再套边框盒子 */
+.task-attach-icon {
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
 }
 
 /* 缩略图点击放大（2026-12-26）：去掉按钮默认外观 */
@@ -274,14 +278,8 @@
   border-color: var(--ui-accent);
 }
 
-.task-attach-icon {
-  display: grid;
-  place-items: center;
-  font-size: 22px;
-}
-
 .task-attach-name {
-  max-width: 64px;
+  max-width: 88px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -666,7 +664,8 @@ button.task-attach-item:hover {
 
 .task-attach-icon {
   flex: none;
-  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .task-attach-label {

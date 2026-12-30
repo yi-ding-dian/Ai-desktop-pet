@@ -173,10 +173,17 @@ export function clipText(text: string, max: number): string {
  * 显示“正在思考…”转圈。标成 failed + endedAt，让 UI 停在终态。
  */
 export function finalizeRunningSteps(steps: AgentStep[], at: number = Date.now()): void {
-  for (const step of steps) {
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index]
     if (step.status !== 'running') continue
-    step.status = 'failed'
     step.endedAt = at
+    // 被中止的空思考占位（还没等到内容就取消）直接移除：正常完成时 closeThinking 也会删空思考，
+    // 否则会留下「执行过程已折叠 1 步：思考 1」这种空步骤（2026-12-29）
+    if (step.kind === 'thinking' && (step.detail ?? '').trim() === '') {
+      steps.splice(index, 1)
+      continue
+    }
+    step.status = 'failed'
   }
 }
 

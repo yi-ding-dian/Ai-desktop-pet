@@ -17,10 +17,18 @@
   height: 28px;
 }
 
-/* composer 已是纵向 gap 布局：子项自带的 margin 会叠加，这里清零 */
+/* composer 已是纵向 gap 布局：子项自带的 margin 会叠加，这里清零；
+ * 附件条/提示条/运行条与输入框同宽居中（输入框有 max-width+auto margin，之前这几项贴在
+ * composer 最左侧显得歪了——2026-12-29） */
 .task-composer .task-attach-strip,
-.task-composer .task-notice {
+.task-composer .task-notice,
+.task-composer .task-running-bar {
+  width: 100%;
+  max-width: var(--task-flow-max, 1080px);
+  margin-left: auto;
+  margin-right: auto;
   margin-bottom: 0;
+  box-sizing: border-box;
 }
 
 /* 长命令常驻状态条（2026-10-26）：滚到别处也能看到正在跑什么、跑了多久 */

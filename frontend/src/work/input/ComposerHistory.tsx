@@ -316,6 +316,8 @@ export function ComposerHistoryPopover({
   controls: ComposerHistoryControls
 }): ReactElement | null {
   if (!controls.open) return null
+  // 任务模式（带轮次号）标题显示共几轮；对话模式保持原样（2026-12-30）
+  const hasRounds = controls.history.some((item) => typeof item.round === 'number')
   return (
     <div
       className="composer-history"
@@ -325,7 +327,9 @@ export function ComposerHistoryPopover({
       onKeyDown={controls.handlePopoverKeyDown}
     >
       <div className="composer-history-head">
-        <span>本会话已发送</span>
+        <span>
+          本会话已发送{hasRounds ? ` · 共 ${controls.history.length} 轮` : ''}
+        </span>
         <span className="composer-history-hint">Enter 填入 · Alt+Enter 定位</span>
       </div>
       <div className="composer-history-list pui-scroll" ref={controls.listRef}>
@@ -357,6 +361,9 @@ export function ComposerHistoryPopover({
             >
               {item.at === null ? '--:--' : formatClockTime(item.at)}
             </button>
+            {typeof item.round === 'number' ? (
+              <span className="composer-history-round">第 {item.round} 轮</span>
+            ) : null}
             <span className="composer-history-text">{item.text}</span>
           </div>
         ))}

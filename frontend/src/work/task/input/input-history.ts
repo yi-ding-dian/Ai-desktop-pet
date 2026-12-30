@@ -21,32 +21,55 @@ export function buildTaskHistory(state: AgentState | null | undefined): TaskHist
   if (!state || !state.id) return []
 
   const items: TaskHistoryItem[] = []
-  const taskText = (state.task ?? '').trim()
+  const attachmentNames = (list: unknown): string => {
+    if (!Array.isArray(list)) return ''
+    return list
+      .map((item) => (item && typeof item === 'object' ? String((item as { name?: unknown }).name ?? '').trim() : ''))
+      .filter(Boolean)
+      .join('、')
+  }
+  // 第 1 轮 = 首轮任务原话（保留原样）；纯附件无文字时显示附件名（2026-12-30）
+  const rawTask = state.task ?? ''
+  const taskText = rawTask.trim() ? rawTask : attachmentNames(state.attachments)
   if (taskText) {
     items.push({
       id: TASK_START_ID,
-      text: state.task,
+      text: taskText,
       at: typeof state.startedAt === 'number' ? state.startedAt : null,
-      kind: 'start'
+      kind: 'start',
+      round: 1
     })
   }
 
+  // 轮次号按步骤原始顺序计（含被跳过的空轮次也占号，与文件页轮次口径一致）
+  let roundNo = 1
   const rounds = state.steps
-    .map((step, index) => ({ step, index }))
-    .filter(({ step }) => step.kind === 'round' && (step.title ?? '').trim().length > 0)
+    .map((step, index) => {
+      if (step.kind !== 'round') return null
+      roundNo += 1
+      const title = (step.title ?? '').trim()
+      const text = title || attachmentNames(step.attachments)
+      if (!text) return null
+      return {
+        index,
+        item: {
+          id: step.id,
+          text,
+          at: typeof step.startedAt === 'number' ? step.startedAt : null,
+          kind: 'round' as const,
+          round: roundNo
+        }
+      }
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
     // 步骤本身按发送顺序追加；时间都有效时再按时间排一次，缺失时间时保持原顺序。
     .sort((a, b) => {
-      const atA = typeof a.step.startedAt === 'number' ? a.step.startedAt : null
-      const atB = typeof b.step.startedAt === 'number' ? b.step.startedAt : null
+      const atA = a.item.at
+      const atB = b.item.at
       if (atA !== null && atB !== null && atA !== atB) return atA - atB
       return a.index - b.index
     })
-    .map(({ step }) => ({
-      id: step.id,
-      text: step.title,
-      at: typeof step.startedAt === 'number' ? step.startedAt : null,
-      kind: 'round' as const
-    }))
+    .map((entry) => entry.item)
 
   return [...items, ...rounds]
 }

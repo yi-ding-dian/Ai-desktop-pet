@@ -601,6 +601,15 @@
   white-space: nowrap;
 }
 
+/* 任务模式轮次号（第 N 轮；2026-12-30） */
+.composer-history-round {
+  flex: none;
+  color: var(--ui-fg-faint);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .work-send-stop {
   background: color-mix(in srgb, var(--ui-danger) 16%, var(--ui-panel));
   color: var(--ui-danger);

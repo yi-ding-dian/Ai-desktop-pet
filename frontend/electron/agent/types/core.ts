@@ -113,6 +113,13 @@ export interface AgentStep {
     generationMs?: number
     contextUsed?: number
     contextWindow?: number
+    /** 该轮结束时的任务累计用量快照（2026-12-30；底部统计「任务累计」行用） */
+    task?: {
+      input: number
+      output: number
+      cacheRead: number
+      cost?: number
+    }
   }
   /** 本次模型调用的 token 用量（只挂在正文或该轮首个工具步骤上） */
   tokens?: { input: number; output: number }

@@ -1195,6 +1195,9 @@ body.work-files-resizing * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* 按钮基样式 line-height:1 + 这里 inline-block overflow:hidden 会把字形下沿裁掉；
+     给足行高让内容盒包住整行字（2026-12-30） */
+  line-height: 1.4;
 }
 
 .work-files-round-caret {
@@ -1320,3 +1323,55 @@ body.work-files-resizing * {
   color: var(--ui-fg-dim);
   font-size: 11.5px;
 }
+
+/* 仅看改动：任务工作区内 / 工作区外分区（2026-12-30） */
+.work-files-change-sections {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.work-files-change-sections .work-files-grid,
+.work-files-change-sections .work-files-list,
+.work-files-change-sections .work-files-tree {
+  flex: none;
+  overflow: visible;
+}
+
+.work-files-change-section + .work-files-change-section {
+  margin-top: 6px;
+  border-top: 1px dashed var(--ui-border-soft);
+}
+
+.work-files-change-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 14px 2px;
+  color: var(--ui-fg-dim);
+  font-size: 11.5px;
+}
+
+.work-files-change-section-title {
+  flex: none;
+  font-weight: 600;
+  /* 任务工作区内标题用绿色，与工作区外的黄色警示形成对照（2026-12-30） */
+  color: #2da44e;
+}
+
+.work-files-change-section.is-outside .work-files-change-section-title {
+  color: #d9a441;
+}
+
+.work-files-change-section-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-fg-faint);
+  font-size: 11px;
+}
+

@@ -63,7 +63,7 @@ function main(): void {
     assert.equal(session.state.resumable, false)
   })
 
-  check('中断恢复：running 步骤补 endedAt 并结束转圈', () => {
+  check('中断恢复：空思考占位移除，有内容步骤补 endedAt 并结束转圈', () => {
     const session = restoreSession({
       ...record('running'),
       steps: [
@@ -73,10 +73,19 @@ function main(): void {
           title: '思考',
           status: 'running',
           startedAt: 1
+        },
+        {
+          id: 'tool-1',
+          kind: 'tool',
+          title: '执行命令',
+          status: 'running',
+          startedAt: 1
         }
       ]
     })
+    assert.equal(session.state.steps.length, 1)
     const step = session.state.steps[0]
+    assert.equal(step.id, 'tool-1')
     assert.equal(step.status, 'failed')
     assert.equal(step.endedAt, 2)
   })

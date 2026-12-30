@@ -276,8 +276,21 @@ function TodoList({ items }: { items: AgentTodoItem[] }): ReactElement {
   )
 }
 
-/** 单轮统计：耗时 / 调用次数 / token / 缓存命中率 / 费用 / 上下文占用（固定在最终回答之后）。 */
-function RoundStats({ step, showCost }: { step: AgentStep; showCost: boolean }): ReactElement {
+/** 单轮统计：耗时 / 调用次数 / token / 缓存命中率 / 费用 / 上下文占用 + 任务累计（固定在最终回答之后）。 */
+function RoundStats({
+  step,
+  showCost,
+  isLatest,
+  active
+}: {
+  step: AgentStep
+  showCost: boolean
+  /** 是否是消息流里最后一个统计块（只有它显示「任务累计」） */
+  isLatest: boolean
+  /** 任务是否正在执行：执行中「任务累计」默认隐藏，悬浮统计块才显示 */
+  active: boolean
+}): ReactElement {
+  const [hovered, setHovered] = useState(false)
   const stats = step.stats
   const seconds = Math.max(0, Math.round(((step.endedAt ?? step.startedAt) - step.startedAt) / 1000))
   const mm = String(Math.floor(seconds / 60)).padStart(2, '0')
@@ -291,12 +304,22 @@ function RoundStats({ step, showCost }: { step: AgentStep; showCost: boolean }):
     generationMs > 0 && stats
       ? Math.round(stats.output / (generationMs / 1000))
       : 0
-  // 命中率按「命中 / 全部输入」算（DeepSeek 的 input 已是未命中部分）
+  // 命中率按「命中 / 全部输入」算（DeepSeek 的 input 已是未命中部分）；保留一位小数（2026-12-30）
   const promptTokens = stats ? stats.input + stats.cacheRead : 0
   const hitRate =
-    stats && promptTokens > 0 ? Math.round((stats.cacheRead / promptTokens) * 100) : 0
+    stats && promptTokens > 0 ? ((stats.cacheRead / promptTokens) * 100).toFixed(1) : ''
+  // 任务累计（快照）：只在最下方统计块显示；执行中默认隐藏、悬浮显示
+  const task = stats?.task
+  const taskPrompt = task ? task.input + task.cacheRead : 0
+  const taskHitRate =
+    task && taskPrompt > 0 ? ((task.cacheRead / taskPrompt) * 100).toFixed(1) : ''
+  const showTaskLine = Boolean(task && isLatest && (!active || hovered))
   return (
-    <div className="task-round-stats">
+    <div
+      className="task-round-stats"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
       本轮耗时 {mm}:{ss}
       {stats ? (
         <>
@@ -336,6 +359,22 @@ function RoundStats({ step, showCost }: { step: AgentStep; showCost: boolean }):
                 上下文 {formatTokens(stats.contextUsed)} /{' '}
                 {formatTokens(stats.contextWindow)}（
                 {Math.round((stats.contextUsed / stats.contextWindow) * 100)}%）
+              </span>
+            </>
+          ) : null}
+        </>
+      ) : null}
+      {showTaskLine && task ? (
+        <>
+          <br />
+          任务累计：未命中 {formatTokens(task.input)} / 命中 {formatTokens(task.cacheRead)}
+          {taskHitRate !== '' ? <>（{taskHitRate}%）</> : null} · 输出{' '}
+          {formatTokens(task.output)} tokens
+          {showCost && typeof task.cost === 'number' ? (
+            <>
+              <span className="task-stats-sep"> · </span>
+              <span title="按 DeepSeek 官方价估算：高峰/低谷自动折算；法定节假日未单独扣除">
+                费用 ≈{formatCost(task.cost)}
               </span>
             </>
           ) : null}
@@ -523,13 +562,19 @@ export default function AgentFlow({
     if (copyCodeFromClick(event.target)) return
     handleLinkClick(event)
   }
-  // summary 与已有 text 步骤重复时不再二次渲染；统计仍跟在每轮回答之后
+  // summary 与已有 text 步骤重复时不再二次渲染；统计仍跟在每轮回答之后。
+  // 落盘时步骤正文会被截断（store MAX_PERSISTED_DETAIL=1500），重启恢复后 text 步骤可能是
+  // summary 的截断前缀——按前缀也算重复，否则计划/回答会在底部再显示一遍（2026-12-29）
   const summaryText = (summary ?? '').trim()
   const summaryDuplicated =
     summaryText !== '' &&
-    flow.some(
-      (step) => step.kind === 'text' && (step.detail ?? '').trim() === summaryText
-    )
+    flow.some((step) => {
+      if (step.kind !== 'text') return false
+      const text = (step.detail ?? '').trim()
+      if (!text) return false
+      if (text === summaryText) return true
+      return text.length >= 200 && summaryText.startsWith(text)
+    })
 
   // 步骤流自动折叠（2026-12-25）：精简模式默认开（记住到 localStorage）；旧过程自动收成摘要组，
   // 用户可手动展开组，或切到「过程：完整」看全部步骤。
@@ -559,6 +604,13 @@ export default function AgentFlow({
   const isActive =
     status === 'running' || status === 'waiting' || status === 'preparing' || status === 'queued'
   const activeTurn = useMemo(() => (isActive ? lastTurnOf(flow) : null), [flow, isActive])
+  /** 消息流里最下方（最后一个）统计块的 id：只有它显示「任务累计」行 */
+  const latestStatsId = useMemo(() => {
+    for (let index = flow.length - 1; index >= 0; index -= 1) {
+      if (flow[index].kind === 'stats') return flow[index].id
+    }
+    return null
+  }, [flow])
   const segments = useMemo(
     () => buildFlowSegments(flow, { detail: stepsDetail, active: isActive, activeTurn }),
     [flow, stepsDetail, isActive, activeTurn]
@@ -627,7 +679,15 @@ export default function AgentFlow({
       )
     }
     if (step.kind === 'stats') {
-      return <RoundStats key={step.id} step={step} showCost={showCost} />
+      return (
+        <RoundStats
+          key={step.id}
+          step={step}
+          showCost={showCost}
+          isLatest={step.id === latestStatsId}
+          active={isActive}
+        />
+      )
     }
     if (step.kind === 'notice') {
       return (

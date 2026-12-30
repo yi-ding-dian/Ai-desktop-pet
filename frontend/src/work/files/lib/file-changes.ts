@@ -184,12 +184,32 @@ export function baseName(path: string): string {
   return index >= 0 ? clean.slice(index + 1) : clean
 }
 
-/** 相对工作区路径 → 绝对路径（分隔符跟工作区原样） */
+/** 相对工作区路径 → 绝对路径（分隔符跟工作区原样）；本身是绝对路径（工作区外改动）时原样返回（2026-12-30） */
 export function toAbsPath(workspace: string, rel: string): string {
   if (!rel) return workspace
+  const normalized = rel.replace(/\\/g, '/')
+  if (normalized.startsWith('/') || /^[a-zA-Z]:\//.test(normalized)) {
+    return workspace.includes('\\') ? normalized.split('/').join('\\') : normalized
+  }
   const sep = workspace.includes('\\') ? '\\' : '/'
   const base = workspace.replace(/[\\/]+$/, '')
   return `${base}${sep}${rel.split('/').join(sep)}`
+}
+
+/**
+ * 改动路径是否在当前任务工作区之外（2026-12-30）：绝对路径且不在 workspace 前缀下。
+ * 相对路径算工作区内；Windows 盘符路径不区分大小写比较。
+ */
+export function isOutsideWorkspace(path: string, workspace: string): boolean {
+  if (!path || !workspace) return false
+  const p = normalizeChangePath(path)
+  if (!p.startsWith('/') && !/^[a-zA-Z]:\//.test(p)) return false
+  const w = normalizeChangePath(workspace).replace(/\/+$/, '')
+  if (!w) return false
+  const isWin = /^[a-zA-Z]:\//.test(p) || /^[a-zA-Z]:\//.test(w)
+  const pp = isWin ? p.toLowerCase() : p
+  const ww = isWin ? w.toLowerCase() : w
+  return !(pp === ww || pp.startsWith(`${ww}/`))
 }
 
 /** 变更树节点（过滤视图的树形按目录分组；目录节点不一定有 entry） */

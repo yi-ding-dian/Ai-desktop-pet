@@ -17,6 +17,7 @@ import {
   fileChangeLetter,
   formatFileSize,
   formatMtime,
+  isOutsideWorkspace,
   joinRel,
   lastPendingChangedRound,
   listChangedFiles,
@@ -168,6 +169,19 @@ function main(): void {
     assert.equal(toAbsPath('D:\\proj', 'src/a.ts'), 'D:\\proj\\src\\a.ts')
     assert.equal(toAbsPath('/home/me/proj/', 'src/a.ts'), '/home/me/proj/src/a.ts')
     assert.equal(toAbsPath('D:\\proj', ''), 'D:\\proj')
+    // 绝对路径（工作区外改动）原样返回，不再拼到工作区后面（2026-12-30）
+    assert.equal(toAbsPath('/home/me/proj', '/home/me/.subversion/config'), '/home/me/.subversion/config')
+    assert.equal(toAbsPath('D:\\proj', 'C:/temp/a.txt'), 'C:\\temp\\a.txt')
+  })
+
+  check('isOutsideWorkspace：绝对路径不在工作区前缀下算工作区外', () => {
+    assert.equal(isOutsideWorkspace('src/a.ts', '/home/me/proj'), false)
+    assert.equal(isOutsideWorkspace('/home/me/proj/src/a.ts', '/home/me/proj'), false)
+    assert.equal(isOutsideWorkspace('/home/me/.subversion/config', '/home/me/proj'), true)
+    assert.equal(isOutsideWorkspace('/tmp/a.txt', '/home/me/proj'), true)
+    assert.equal(isOutsideWorkspace('C:/Temp/a.txt', 'D:\\proj'), true)
+    assert.equal(isOutsideWorkspace('d:/proj/src/a.ts', 'D:\\proj'), false)
+    assert.equal(isOutsideWorkspace('src/a.ts', ''), false)
   })
 
   check('itemsFromEntries 附带改动状态；itemsFromChanges 标出已删除', () => {

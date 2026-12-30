@@ -449,3 +449,45 @@
   padding-top: 8px;
   border-top: 1px dashed var(--ui-border-soft);
 }
+
+/* 轮次输入浮层顶部小标题 + 「标记本轮次已处理」悬浮触发包裹（2026-12-30） */
+.work-round-tip-title {
+  margin-bottom: 6px;
+  color: var(--ui-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.work-ctx-ack-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 轮次输入浮层内容区：约 5 轮高度，轮次再多整体滚动（2026-12-30） */
+.work-round-tip-body {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.work-round-tip-body .work-round-tip-input {
+  max-height: none;
+  overflow: visible;
+}
+
+/* 轮次条目可点击（点击定位到该轮用户提问；2026-12-30） */
+.work-round-tip-entry.is-clickable {
+  cursor: pointer;
+}
+
+.work-round-tip-entry.is-clickable:hover .work-round-tip-head {
+  color: var(--ui-accent);
+}
+
+.work-round-tip-entry.is-clickable:hover .work-round-tip-input {
+  text-decoration: underline;
+}
+
+/* 改动计数里「含 N 个工作区外」（2026-12-30） */
+.work-ctx-outside {
+  color: #d9a441;
+}

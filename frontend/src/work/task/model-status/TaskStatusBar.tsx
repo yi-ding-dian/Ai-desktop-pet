@@ -324,9 +324,9 @@ export default function TaskStatusBar({
         <span
           ref={costRef}
           className="task-cost"
-          title="按 DeepSeek 官方价估算的本次任务累计费用（高峰/低谷自动折算）"
+          title="按 DeepSeek 官方价估算的当前任务累计费用（高峰/低谷自动折算）"
         >
-          本次 ≈
+          消耗 ≈
           <span
             key={costPulse}
             className={`task-cost-value${costPulse > 0 ? ' task-cost-value-pop' : ''}`}

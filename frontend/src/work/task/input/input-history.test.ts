@@ -123,4 +123,49 @@ check('时间乱序时按时间排序；缺失时间时保持步骤顺序', () =
   )
 })
 
+check('轮次号：第 1 轮=首轮原话，追问依次 2、3…（空轮次也占号）', () => {
+  const history = buildTaskHistory(
+    state({
+      steps: [
+        step({ id: 'round-1', kind: 'round', title: '   ', startedAt: 2000 }),
+        step({ id: 'round-2', kind: 'round', title: '有内容', startedAt: 3000 })
+      ]
+    })
+  )
+  assert.deepEqual(
+    history.map((item) => [item.id, item.round]),
+    [
+      [TASK_START_ID, 1],
+      ['round-2', 3]
+    ]
+  )
+})
+
+check('纯附件无文字时显示附件名', () => {
+  const history = buildTaskHistory(
+    state({
+      task: '',
+      attachments: [{ path: '/a/x.pdf', name: 'x.pdf', kind: 'other' }],
+      steps: [
+        step({
+          id: 'round-1',
+          kind: 'round',
+          title: '',
+          startedAt: 2000,
+          attachments: [
+            { path: '/a/y.png', name: 'y.png', kind: 'image' },
+            { path: '/a/z.md', name: 'z.md', kind: 'text' }
+          ]
+        })
+      ]
+    })
+  )
+  assert.equal(history.length, 2)
+  assert.equal(history[0].id, TASK_START_ID)
+  assert.equal(history[0].text, 'x.pdf')
+  assert.equal(history[0].round, 1)
+  assert.equal(history[1].text, 'y.png、z.md')
+  assert.equal(history[1].round, 2)
+})
+
 console.log('history.test 全部通过')

@@ -1,8 +1,8 @@
 /**
  * 附件内联引用（2026-10-27）。
  *
- * 粘贴/选择附件时在输入框光标处插入 [图片1] / [文件1.pdf]，
- * 让用户能在正文里点名某个附件；发送时引用名随附件一起传给模型。
+ * 粘贴/选择附件时在输入框光标处插入 [真实文件名]（同名冲突加 (2) 后缀），
+ * 让用户能在正文里点名某个附件；引用名随附件一起传给模型。
  */
 import type { PickedFile } from '../../../electron/ipc/channels'
 
@@ -12,30 +12,36 @@ export interface AttachedFile extends PickedFile {
   ref?: string
 }
 
-/** 每类附件各自的编号（删除不重排，避免正文里的旧标记指错） */
+/** 已用过的引用名集合（删除不释放，避免同名重新加入后与正文旧标记歧义） */
 export interface RefCounters {
-  image: number
-  file: number
+  used: Set<string>
 }
 
 export function createRefCounters(): RefCounters {
-  return { image: 0, file: 0 }
+  return { used: new Set() }
 }
 
-/** 生成下一个引用名：图片1 / 文件2.pdf（扩展名保留原样） */
+/**
+ * 生成引用名：直接用真实文件名（2026-12-29 用户定稿，不再用「文件1.md」这种假名）。
+ * 同名冲突时在扩展名前加 (2)/(3)…：方案.md → 方案(2).md。
+ */
 export function nextAttachmentRef(
   name: string,
-  kind: 'image' | 'other',
+  _kind: 'image' | 'other',
   counters: RefCounters
 ): string {
-  if (kind === 'image') {
-    counters.image += 1
-    return `图片${counters.image}`
+  const base = (name || '').trim() || '附件'
+  let ref = base
+  if (counters.used.has(ref)) {
+    const dot = base.lastIndexOf('.')
+    const stem = dot > 0 ? base.slice(0, dot) : base
+    const ext = dot > 0 ? base.slice(dot) : ''
+    let index = 2
+    while (counters.used.has(`${stem}(${index})${ext}`)) index += 1
+    ref = `${stem}(${index})${ext}`
   }
-  counters.file += 1
-  const dot = name.lastIndexOf('.')
-  const ext = dot > 0 ? name.slice(dot) : ''
-  return `文件${counters.file}${ext}`
+  counters.used.add(ref)
+  return ref
 }
 
 /** 正文里的标记形式 */

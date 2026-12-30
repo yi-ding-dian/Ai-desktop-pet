@@ -38,7 +38,7 @@ import AgentFlow from './agent-flow/AgentFlow'
 import TaskPlanCard from './components/TaskPlanCard'
 import ComposerBar from './input/ComposerBar'
 import HoverCard from './agent-flow/HoverCard'
-import { buildTaskHistory } from './input/input-history'
+import { buildTaskHistory, TASK_START_ID } from './input/input-history'
 import NewTaskPanel from './new-task/NewTaskPanel'
 import TaskSidebar from './list/TaskSidebar'
 import { baseNameOfPath, normalizeWorkspacePath } from '../shared/workspace-path'
@@ -61,6 +61,7 @@ import TaskContextBar from '../shared/TaskContextBar'
 import {
   collectFileChangeRounds,
   fileChangeCounts,
+  isOutsideWorkspace,
   lastPendingChangedRound,
   mergeRoundChanges,
   pendingChanges
@@ -104,8 +105,8 @@ export interface TaskPanelProps {
   hidden?: boolean
   /** 文件标签点「新任务」：递增后切回新任务草稿页（2026-12-27） */
   newTaskTick?: number
-  /** 任务/文件联动：上下文条「查看文件 →」切到文件标签（2026-12-27） */
-  onShowFiles?: () => void
+  /** 任务/文件联动：上下文条「查看文件 →」切到文件标签并查看本轮次改动（2026-12-27/30） */
+  onShowFiles?: (target?: { pending?: boolean; workspace?: string }) => void
   /** 任务/文件联动：diff 卡片「查看文件 →」切到文件标签并定位到该文件（2026-12-27） */
   onOpenFile?: (path: string, workspace: string) => void
   /** 任务/文件联动：从文件页「在任务中查看」跳过来，定位到指定步骤（2026-12-27） */
@@ -262,6 +263,24 @@ export default function TaskPanel({
     toggleExpanded,
     resetHighlight
   } = useTaskFlow({ linkHover, onNotice: setFileNotice })
+  /** 定位到某一轮用户提问（悬浮「本轮次改动来自 N 轮」里点击轮次用；2026-12-30） */
+  const locateRound = useCallback(
+    (round: number): void => {
+      if (round === 1) {
+        locateHistoryItem({
+          id: TASK_START_ID,
+          text: state?.task ?? '',
+          at: state?.startedAt ?? null
+        })
+        return
+      }
+      const roundSteps = (state?.steps ?? []).filter((item) => item.kind === 'round')
+      const step = roundSteps[round - 2]
+      if (!step) return
+      locateHistoryItem({ id: step.id, text: step.title, at: step.startedAt })
+    },
+    [locateHistoryItem, state?.startedAt, state?.steps, state?.task]
+  )
   /** 右键菜单（任务 = 删除；选中文字 = 复制） */
   const [menu, setMenu] = useState<TaskMenu | null>(null)
   /** 轨迹抽屉（2026-12-25）：每轮助手回复旁「轨迹」按钮打开 */
@@ -469,6 +488,29 @@ export default function TaskPanel({
     }
   }, [state])
   const taskCounts = roundData.pendingCounts
+  /** 未处理改动里不在当前任务工作区的个数（横幅计数后缀「含 N 个工作区外」；2026-12-30） */
+  const pendingOutsideCount = useMemo(() => {
+    const workspace = state?.workspace ?? ''
+    if (!workspace) return 0
+    let count = 0
+    for (const entry of pendingChanges(roundData.rounds, roundData.acked).values()) {
+      if (isOutsideWorkspace(entry.path, workspace)) count += 1
+    }
+    return count
+  }, [roundData, state?.workspace])
+  /** 「标记本轮次已处理」悬浮显示的轮次输入：未处理且有文件改动的轮次（2026-12-30） */
+  const ackTipEntries = useMemo(
+    () =>
+      roundData.rounds
+        .filter((item) => item.round > roundData.acked && item.counts.total > 0)
+        .map((item) => ({
+          round: item.round,
+          input: item.input,
+          startedAt: item.startedAt,
+          note: `改动 ${item.counts.total} 个文件`
+        })),
+    [roundData]
+  )
   /** 计划卡累计执行时长（2026-12-28）：只累计 preparing/running（不含等待确认/间隔） */
   const activeElapsedMs = useMemo(() => {
     const base = state?.activeMs ?? 0
@@ -769,6 +811,20 @@ export default function TaskPanel({
     [applyWorkspaceDrop]
   )
 
+  /** 拖入的文件/路径结果插入输入框（追加引用标记或绝对路径；2026-12-30 抽公共） */
+  const appendDroppedTokens = useCallback(
+    (tokens: string[]): void => {
+      if (tokens.length === 0) return
+      const text = tokens.join(' ')
+      const append = (prev: string): string =>
+        prev.length > 0 && !/\s$/.test(prev) ? `${prev} ${text}` : `${prev}${text}`
+      const heroVisible = compose || !state || state.status === 'idle'
+      if (heroVisible) setTask(append)
+      else setReply(append)
+    },
+    [compose, state]
+  )
+
   /**
    * 内容区拖入（2026-12-29 用户定稿）：相当于拖进当前输入框（新任务页中间卡片 / 任务中底部输入条）。
    * 支持类型的文件加入附件并插入引用标记；不支持的文件、文件夹一律把 '绝对路径' 填进输入框。
@@ -802,15 +858,9 @@ export default function TaskPanel({
         ...result.rejected.map((file) => quotePath(file.path)),
         ...unknownPaths.map((path) => quotePath(path))
       ]
-      if (tokens.length === 0) return
-      const text = tokens.join(' ')
-      const append = (prev: string): string =>
-        prev.length > 0 && !/\s$/.test(prev) ? `${prev} ${text}` : `${prev}${text}`
-      const heroVisible = compose || !state || state.status === 'idle'
-      if (heroVisible) setTask(append)
-      else setReply(append)
+      appendDroppedTokens(tokens)
     },
-    [addFiles, compose, state]
+    [addFiles, appendDroppedTokens]
   )
 
   const onContentDragEnter = useCallback((event: ReactDragEvent<HTMLDivElement>): void => {
@@ -839,11 +889,35 @@ export default function TaskPanel({
       event.preventDefault()
       contentDropDepthRef.current = 0
       setContentDropActive(false)
-      // DataTransfer 在 drop 回调结束后会被清空：必须同步提取路径
-      const paths = extractDropPaths(event.dataTransfer)
+      // DataTransfer 在 drop 回调结束后会被清空：必须同步提取路径/文件
+      const dt = event.dataTransfer
+      const types = Array.from(dt.types ?? [])
+      const paths = extractDropPaths(dt)
+      const files = Array.from(dt.files ?? [])
+      // 排查「无法识别拖入的文件」用：看主进程日志里的 [work-renderer] [work] drag drop
+      console.log('[work] drag drop', { paths: paths.length, files: files.length, types })
+      if (paths.length > 0) {
+        void attachDroppedPaths(paths)
+        return
+      }
+      if (files.length > 0) {
+        // 拿不到本地路径（无路径 File / 内存图片等）：走附件 File 逻辑兜底（图片可落盘）
+        void addFileObjects(files).then((result) => {
+          const tokens = [
+            ...result.added.map((file) => refToken(file.ref ?? file.name)),
+            ...result.rejected.map((file) => quotePath(file.path))
+          ]
+          if (tokens.length === 0) {
+            setError('无法识别拖入的文件（网页里的文件请先保存到本地）')
+            return
+          }
+          appendDroppedTokens(tokens)
+        })
+        return
+      }
       void attachDroppedPaths(paths)
     },
-    [attachDroppedPaths]
+    [addFileObjects, appendDroppedTokens, attachDroppedPaths]
   )
 
   /** 输入卡片（附件拖放区）内部不参与内容区拖放识别（新任务卡片主体 / 任务输入条） */
@@ -853,7 +927,12 @@ export default function TaskPanel({
   }
   const mainDragHandlers = {
     onDragEnter: (event: ReactDragEvent<HTMLDivElement>): void => {
-      if (isInputCardTarget(event.target)) return
+      if (isInputCardTarget(event.target)) {
+        // 指针进入输入区（输入条/新任务卡片）：收起内容区拖放提示，drop 由输入区自己处理（2026-12-30）
+        contentDropDepthRef.current = 0
+        setContentDropActive(false)
+        return
+      }
       onContentDragEnter(event)
     },
     onDragOver: (event: ReactDragEvent<HTMLDivElement>): void => {
@@ -865,10 +944,40 @@ export default function TaskPanel({
       onContentDragLeave(event)
     },
     onDrop: (event: ReactDragEvent<HTMLDivElement>): void => {
-      if (isInputCardTarget(event.target)) return
+      if (isInputCardTarget(event.target)) {
+        // drop 落在输入区：内容区拖放状态一并清掉（否则蓝框/提示残留，2026-12-30）
+        contentDropDepthRef.current = 0
+        setContentDropActive(false)
+        return
+      }
       onContentDrop(event)
     }
   }
+
+  // 拖放状态兜底清理（2026-12-30）：拖出窗口 / 拖拽取消 / drop 落在组件外等拿不到 dragleave 时，
+  // 避免蓝色虚线框和「松开：…」提示一直挂着
+  useEffect(() => {
+    const clear = (): void => {
+      taskDropDepthRef.current = 0
+      contentDropDepthRef.current = 0
+      setTaskDropActive(false)
+      setContentDropActive(false)
+    }
+    const onDrop = (): void => clear()
+    const onDragEnd = (): void => clear()
+    const onDragLeave = (event: DragEvent): void => {
+      // relatedTarget 为 null = 拖出了应用窗口
+      if (event.relatedTarget === null) clear()
+    }
+    window.addEventListener('drop', onDrop)
+    window.addEventListener('dragend', onDragEnd)
+    window.addEventListener('dragleave', onDragLeave)
+    return () => {
+      window.removeEventListener('drop', onDrop)
+      window.removeEventListener('dragend', onDragEnd)
+      window.removeEventListener('dragleave', onDragLeave)
+    }
+  }, [])
   /** 工作区那一行（红框）：独立 dropzone，阻止冒泡到卡片附件拖放 */
   const footDropHandlers = {
     onDragEnter: (event: ReactDragEvent<HTMLDivElement>): void => {
@@ -933,7 +1042,14 @@ export default function TaskPanel({
       taskCounts.total > 0 &&
       !(dismissedBanner && dismissedBanner.taskId === state.id && dismissedBanner.sig === changeSignature)
   )
-  const flow = (state?.steps ?? []).filter((step) => step.kind !== 'todo').slice(-200)
+  const flow = (state?.steps ?? [])
+    .filter((step) => step.kind !== 'todo')
+    // 取消/中断留下的空思考占位不展示（新收尾已删；这里兜底旧落盘数据；运行中的占位保留）
+    .filter(
+      (step) =>
+        !(step.kind === 'thinking' && step.status !== 'running' && (step.detail ?? '').trim() === '')
+    )
+    .slice(-200)
   const history = useMemo(() => buildTaskHistory(state), [state])
   /** 当前正在跑的命令/工具（输入框上方常驻状态条用） */
   const runningStep = useMemo<AgentStep | null>(() => {
@@ -1124,16 +1240,9 @@ export default function TaskPanel({
                 title={state.task}
                 status={state.status}
                 counts={taskCounts}
+                changeLabel="本轮次改动"
                 totalCount={roundData.totalCount}
-                roundInfo={
-                  roundData.current
-                    ? {
-                        round: roundData.current.round,
-                        input: roundData.current.input,
-                        startedAt: roundData.current.startedAt
-                      }
-                    : null
-                }
+                outsideCount={pendingOutsideCount}
                 onAck={
                   roundData.current
                     ? () => {
@@ -1143,7 +1252,16 @@ export default function TaskPanel({
                       }
                     : undefined
                 }
-                onShowFiles={onShowFiles}
+                ackEntries={ackTipEntries}
+                ackTipTitle={
+                  ackTipEntries.length > 0 ? `本轮次改动来自 ${ackTipEntries.length} 轮` : undefined
+                }
+                ackTipExtra="点击后：从当前改动统计中隐藏（数据保留，可在轮次里回看）"
+                onLocateAckRound={locateRound}
+                onShowFiles={() => {
+                  // 查看文件：文件页直接展示本轮次（未处理轮次合并）改动，与「本轮次改动 N 个文件」同口径
+                  onShowFiles?.(state.workspace ? { pending: true, workspace: state.workspace } : undefined)
+                }}
                 onClose={() => {
                   if (state.id) setDismissedBanner({ taskId: state.id, sig: changeSignature })
                 }}
