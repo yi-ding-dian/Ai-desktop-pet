@@ -164,12 +164,19 @@ function decideBash(
   sandbox: SandboxState
 ): PolicyDecision {
   const risk = classifyBashCommand(command)
+  // 版本库提交/合并/推送类（svn commit / git push…）：即使全自动也确认一次（2026-12-30，
+  // 踩坑：用户只说「先看 LibDataManage.pro」模型直接改文件并 svn commit）
+  const publishReason = risk.publishes
+    ? '版本库提交/合并类命令（svn commit/merge、git commit/push 等）属于对外操作，确认后才执行'
+    : undefined
   if (mode === 'standard') {
     // 标准模式：命令无法可靠界定范围，一律确认；危险命令标红
     return {
       action: 'confirm',
       dangerous: risk.dangerous,
-      reason: risk.dangerous ? `危险命令：${risk.labels.join('、')}` : undefined
+      reason: risk.dangerous
+        ? `危险命令：${risk.labels.join('、')}`
+        : publishReason
     }
   }
   if (mode === 'full') {
@@ -180,15 +187,21 @@ function decideBash(
         reason: `全自动模式仍禁止危险命令：${risk.labels.join('、')}。请换安全方案。`
       }
     }
+    if (publishReason) {
+      return { action: 'confirm', dangerous: false, reason: publishReason }
+    }
     return { action: 'allow' }
   }
-  // 自动：致命命令仍确认（标红）；提权（联网/出沙箱）确认；其余放行
+  // 自动：致命命令仍确认（标红）；提权（联网/出沙箱）确认；提交类确认；其余放行
   if (risk.dangerous) {
     return {
       action: 'confirm',
       dangerous: true,
       reason: `自动模式仍拦截致命命令：${risk.labels.join('、')}`
     }
+  }
+  if (publishReason) {
+    return { action: 'confirm', dangerous: false, reason: publishReason }
   }
   const elevation = { network: args.network === true, outside: args.outside === true }
   if (requestsElevation(elevation, sandbox)) {

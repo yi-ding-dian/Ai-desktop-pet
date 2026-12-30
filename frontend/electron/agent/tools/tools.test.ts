@@ -527,6 +527,22 @@ async function main(): Promise<void> {
     danger('shutdown -h now')
     danger('sudo reboot')
     danger('systemctl poweroff')
+
+    // 版本库提交/合并类（2026-12-30）：不算危险但要标记，供策略层确认
+    const publishes = (cmd: string): void => {
+      const risk = classifyBashCommand(cmd)
+      assert.equal(risk.publishes, true, `应识别为提交类：${cmd}`)
+      assert.equal(risk.dangerous, false, `提交类不应算危险：${cmd}`)
+    }
+    publishes('svn commit -m "x"')
+    publishes('svn ci -m x')
+    publishes('svn merge ^/trunk')
+    publishes('git commit -m x')
+    publishes('git -C /tmp/a commit -m x')
+    publishes('git push origin main')
+    assert.equal(classifyBashCommand('svn status').publishes, false)
+    assert.equal(classifyBashCommand('git log -1').publishes, false)
+    assert.equal(classifyBashCommand('echo svn commit').publishes, false)
   })
 
   await check('确认卡：危险命令标红', () => {

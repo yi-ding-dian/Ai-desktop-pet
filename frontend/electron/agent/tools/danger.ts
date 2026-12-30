@@ -19,6 +19,8 @@ export interface CommandRisk {
   labels: string[]
   /** 递归扫描类命令：只提示“可能很慢”，不算危险 */
   slow: boolean
+  /** 版本库提交/合并/推送类命令（svn commit/merge、git commit/push 等；2026-12-30） */
+  publishes: boolean
 }
 
 const SLOW_SCAN_PATTERN = /-Recurse\b|dir\s+\/s\b|du\s+-[a-z]*s\b|find\s+\/\s/i
@@ -188,11 +190,61 @@ function commandNameOf(unquotedSub: string): string {
 /** rm 的根目录/家目录参数（允许带引号，如 rm -rf "/"） */
 const RM_ROOT_ARG = /(?:^|\s)["']?(?:\/|\/\*|~|~\/)["']?(?=\s|$)/
 
+/** 版本库对外提交/合并类子命令（2026-12-30）：不算危险，但提交前仍需用户确认 */
+const PUBLISH_SUBCOMMANDS: Record<string, string[]> = {
+  git: ['commit', 'push', 'merge', 'rebase', 'cherry-pick'],
+  svn: ['commit', 'ci', 'merge', 'import']
+}
+
+/** 带参数值的选项：找子命令时连同下一个 token 一起跳过 */
+const VALUE_OPTIONS = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--username',
+  '--password',
+  '-m',
+  '--message',
+  '-F',
+  '--file',
+  '--config-dir',
+  '--config-option'
+])
+
+/** 子命令名（跳过前缀/选项及其参数值；找不到返回空串） */
+function subcommandOf(unquotedSub: string): string {
+  const tokens = unquotedSub.trim().split(/\s+/).filter(Boolean)
+  let index = 0
+  while (index < tokens.length) {
+    const token = tokens[index]
+    if (
+      /^[A-Za-z_][A-Za-z0-9_]*=/.test(token) ||
+      ['sudo', 'env', 'nohup', 'command', 'time', 'exec'].includes(token)
+    ) {
+      index += 1
+      continue
+    }
+    break
+  }
+  index += 1 // 跳过命令名本身
+  while (index < tokens.length) {
+    const token = tokens[index]
+    if (token.startsWith('-')) {
+      index += VALUE_OPTIONS.has(token) ? 2 : 1
+      continue
+    }
+    return token.toLowerCase()
+  }
+  return ''
+}
+
 export function classifyBashCommand(command: string): CommandRisk {
   const text = command ?? ''
   // ① 去掉安全重定向（/dev/null 等 + 2>&1 句柄重定向）
   const cleaned = text.replace(SAFE_REDIRECT_TARGET, ' ').replace(FD_REDIRECT, ' ')
   const labels: string[] = []
+  let publishes = false
   // ② 拆子命令逐段判定
   for (const sub of splitSubcommands(cleaned)) {
     const unquoted = stripQuoted(sub)
@@ -202,6 +254,13 @@ export function classifyBashCommand(command: string): CommandRisk {
     // rm 的根/家目录参数（可能被引号包住，单独按命令名 + 参数识别）
     if (commandNameOf(unquoted) === 'rm' && RM_ROOT_ARG.test(sub)) {
       labels.push('删除根目录')
+    }
+    // 版本库提交/合并类（svn commit / git push…）：不算危险，单独标记（2026-12-30）
+    const name = commandNameOf(unquoted)
+    const publishSubs = PUBLISH_SUBCOMMANDS[name]
+    if (publishSubs) {
+      const subcmd = subcommandOf(unquoted)
+      if (publishSubs.includes(subcmd)) publishes = true
     }
     // 受保护路径 + 写/删动作（动词必须出现在引号外）：
     // - rm/cp/chmod/tee 等带路径参数的命令：路径可能被引号包住（rm "/etc/x"）→ 原文里检查；
@@ -217,6 +276,7 @@ export function classifyBashCommand(command: string): CommandRisk {
   return {
     dangerous: labels.length > 0,
     labels: Array.from(new Set(labels)),
-    slow: SLOW_SCAN_PATTERN.test(text)
+    slow: SLOW_SCAN_PATTERN.test(text),
+    publishes
   }
 }

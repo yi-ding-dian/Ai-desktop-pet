@@ -93,8 +93,28 @@ async function main(): Promise<void> {
     assert.equal(decide('plan', 'bash', { command: 'npm test' }).action, 'deny')
   })
 
-  check('bash 提权：自动需确认，全自动放行，沙箱不可用不额外确认', () => {
-    const sandbox = { enabled: true, available: true }
+  check('提交类命令：自动/全自动也需确认（2026-12-30）', () => {
+    for (const command of [
+      'svn commit -m "x"',
+      'svn merge ^/trunk',
+      'git -C /tmp/a commit -m x',
+      'git push'
+    ]) {
+      const auto = decide('auto', 'bash', { command })
+      assert.equal(auto.action, 'confirm', `auto: ${command}`)
+      assert.ok(auto.action === 'confirm' && !auto.dangerous)
+      const full = decide('full', 'bash', { command })
+      assert.equal(full.action, 'confirm', `full: ${command}`)
+      assert.ok(full.action === 'confirm' && !full.dangerous)
+      const std = decide('standard', 'bash', { command })
+      assert.equal(std.action, 'confirm', `standard: ${command}`)
+    }
+    // 只读/普通版本库命令不受影响
+    assert.deepEqual(decide('auto', 'bash', { command: 'svn status' }), { action: 'allow' })
+    assert.deepEqual(decide('full', 'bash', { command: 'git log -1' }), { action: 'allow' })
+  })
+
+  check('bash 提权：自动需确认，全自动放行，沙箱不可用不额外确认', () => {    const sandbox = { enabled: true, available: true }
     const auto = (args: Record<string, unknown>) =>
       decideToolCall({
         mode: 'auto',
