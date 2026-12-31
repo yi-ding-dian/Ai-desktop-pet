@@ -1,12 +1,30 @@
 /**
  * 文件标签页右键菜单（2026-12-28）：
- *  - 文件/文件夹行：复制 / 粘贴到这里（文件夹）/ 重命名 / 删除；
- *  - 空白区：粘贴 / 新建文件夹 / 新建文件。
+ *  - 文件/文件夹行：复制 / 复制完整路径 / 粘贴到这里（文件夹）/ 重命名 / 删除；
+ *  - 多选（右键项在选中集合内且 >1 项）：整批复制 / 复制完整路径（N 项）/ 删除（N 项）（2026-12-31）；
+ *  - 空白区：粘贴 / 复制当前路径 / 打开文件管理器 / 新建文件夹 / 新建文件（2026-12-31）；
  * 点外面 / Esc 关闭；样式复用任务菜单（.task-menu）。
  */
 import { useEffect, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { menuPortalHost, useMenuPosition } from '../../shared/menu-position'
+import {
+  IconCopy,
+  IconFile,
+  IconFolder,
+  IconPaste,
+  IconRename,
+  IconTrash
+} from '../../../shared/icons/index'
+
+/** 菜单项图标包裹（对齐 svn-git .ctx-icon 列宽 18px；2026-12-31） */
+function MenuIcon({ children }: { children: ReactElement }): ReactElement {
+  return (
+    <span className="task-menu-icon" aria-hidden="true">
+      {children}
+    </span>
+  )
+}
 
 export interface FileClipItem {
   /** 源文件/文件夹的绝对路径（粘贴时交给主进程复制） */
@@ -43,6 +61,13 @@ export function saveFileClipboard(items: FileClipItem[]): void {
   }
 }
 
+/** 多选菜单条目（rel 相对当前浏览根；2026-12-31） */
+export interface FileMenuEntry {
+  rel: string
+  name: string
+  isDir: boolean
+}
+
 export type FileMenuState =
   | {
       kind: 'item'
@@ -51,6 +76,8 @@ export type FileMenuState =
       isDir: boolean
       /** 已删除的改动项等没有磁盘实体：仅可查看，不提供操作 */
       disabled?: boolean
+      /** 多选集合（右键项在选中集合内且 >1 项）：菜单作用于整个集合（2026-12-31） */
+      multi?: FileMenuEntry[]
       x: number
       y: number
     }
@@ -67,6 +94,11 @@ export interface FileMenuProps {
   onRename: () => void
   onDelete: () => void
   onNew: (kind: 'file' | 'dir') => void
+  /** 复制完整路径（绝对路径；多选每行一个；对齐 svn-git；2026-12-31） */
+  onCopyPath: (paths: string[]) => void
+  /** 空白区：复制当前目录路径 / 打开文件管理器（2026-12-31） */
+  onCopyCurrentPath: () => void
+  onOpenFileManager: () => void
 }
 
 export default function FileMenu({
@@ -77,7 +109,10 @@ export default function FileMenu({
   onPaste,
   onRename,
   onDelete,
-  onNew
+  onNew,
+  onCopyPath,
+  onCopyCurrentPath,
+  onOpenFileManager
 }: FileMenuProps): ReactElement {
   useEffect(() => {
     const close = (): void => onClose()
@@ -98,6 +133,7 @@ export default function FileMenu({
   }
 
   const { ref, style } = useMenuPosition(menu.x, menu.y)
+  const multi = menu.kind === 'item' && menu.multi && menu.multi.length > 1 ? menu.multi : null
   return createPortal(
     <div
       ref={ref}
@@ -115,33 +151,61 @@ export default function FileMenu({
             disabled={menu.disabled}
             onClick={() => run(onCopy)}
           >
-            复制
+            <MenuIcon>
+              <IconCopy />
+            </MenuIcon>
+            {multi ? `复制（${multi.length} 项）` : '复制'}
           </button>
-          {menu.isDir && !menu.disabled && canPaste ? (
+          {!multi && menu.isDir && !menu.disabled && canPaste ? (
             <button
               type="button"
               className="task-menu-item"
               onClick={() => run(() => onPaste(menu.rel))}
             >
+              <MenuIcon>
+                <IconPaste />
+              </MenuIcon>
               粘贴到这里
             </button>
           ) : null}
-          <div className="task-menu-sep" aria-hidden="true" />
           <button
             type="button"
             className="task-menu-item"
             disabled={menu.disabled}
-            onClick={() => run(onRename)}
+            onClick={() => run(() => onCopyPath(multi ? multi.map((entry) => entry.rel) : [menu.rel]))}
           >
-            重命名
+            <MenuIcon>
+              <IconCopy />
+            </MenuIcon>
+            {multi ? `复制完整路径（${multi.length} 项）` : '复制完整路径'}
           </button>
+          {!multi ? (
+            <>
+              <div className="task-menu-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="task-menu-item"
+                disabled={menu.disabled}
+                onClick={() => run(onRename)}
+              >
+                <MenuIcon>
+                  <IconRename />
+                </MenuIcon>
+                重命名
+              </button>
+            </>
+          ) : null}
+          <div className="task-menu-sep" aria-hidden="true" />
           <button
             type="button"
             className="task-menu-item task-menu-item-danger"
             disabled={menu.disabled}
             onClick={() => run(onDelete)}
           >
-            删除
+            <MenuIcon>
+              <IconTrash />
+            </MenuIcon>
+            {multi ? `删除（${multi.length} 项）` : '删除'}
           </button>
         </>
       ) : (
@@ -153,13 +217,42 @@ export default function FileMenu({
             title={canPaste ? '' : '先右键文件「复制」'}
             onClick={() => run(() => onPaste(null))}
           >
+            <MenuIcon>
+              <IconPaste />
+            </MenuIcon>
             粘贴
+          </button>
+          <button
+            type="button"
+            className="task-menu-item"
+            onClick={() => run(onCopyCurrentPath)}
+          >
+            <MenuIcon>
+              <IconCopy />
+            </MenuIcon>
+            复制当前路径
+          </button>
+          <button
+            type="button"
+            className="task-menu-item"
+            onClick={() => run(onOpenFileManager)}
+          >
+            <MenuIcon>
+              <IconFolder />
+            </MenuIcon>
+            打开文件管理器
           </button>
           <div className="task-menu-sep" aria-hidden="true" />
           <button type="button" className="task-menu-item" onClick={() => run(() => onNew('dir'))}>
+            <MenuIcon>
+              <IconFolder />
+            </MenuIcon>
             新建文件夹
           </button>
           <button type="button" className="task-menu-item" onClick={() => run(() => onNew('file'))}>
+            <MenuIcon>
+              <IconFile />
+            </MenuIcon>
             新建文件
           </button>
         </>

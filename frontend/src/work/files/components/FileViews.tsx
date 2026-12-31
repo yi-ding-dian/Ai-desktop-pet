@@ -2,7 +2,13 @@
  * 文件标签的三种视图（2026-12-27）：浏览（网格）/ 列表 / 树。
  * 只消费 FileItem（file-item.ts）——目录浏览与改动过滤共用同一套渲染。
  */
-import { useMemo, useState, type DragEvent, type ReactElement } from 'react'
+import {
+  useMemo,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement
+} from 'react'
 import type { WorkspaceDirEntry } from '../../../../electron/ipc/channels'
 import { agentBridge } from '../../task/agent-bridge'
 import { errorText } from '../../task/error-text'
@@ -12,6 +18,7 @@ import { dirOfPath, WORKSPACE_DIR_MIME, WORKSPACE_ITEMS_MIME } from '../../share
 import {
   fileChangeLabel,
   fileChangeLetter,
+  vcsCodeLabel,
   formatFileSize,
   formatMtime,
   toAbsPath,
@@ -20,17 +27,123 @@ import {
   type FileChangeMap
 } from '../lib/file-changes'
 import { itemsFromEntries, type FileItem, type ItemTreeNode } from '../lib/file-item'
+import { formatLineCount } from '../lib/search-utils'
 import { formatDirSize, type DirSizeState } from '../hooks/useDirSizes'
 
-/** 改动角标（A 新增 / M 修改 / D 删除） */
-export function FileBadge({ entry }: { entry: FileChangeEntry }): ReactElement {
-  const letter = fileChangeLetter(entry.change)
-  const label = fileChangeLabel(entry.change)
+/** 版本库状态码 → 角标配色类名（对齐 svn-git：M 黄 / A 绿 / D 红 / ! 紫 / ? 灰，干净 √ 绿） */
+function vcsBadgeClass(code: string): string {
+  switch (code) {
+    case 'M':
+      return 'modified'
+    case 'A':
+      return 'created'
+    case 'D':
+      return 'deleted'
+    case 'C':
+      return 'conflict'
+    case 'R':
+      return 'replaced'
+    case '!':
+      return 'missing'
+    case '~':
+      return 'type'
+    case '?':
+      return 'untracked'
+    case 'I':
+      return 'ignored'
+    case 'X':
+      return 'external'
+    default:
+      return 'other'
+  }
+}
+
+/**
+ * 版本库状态角标（2026-12-31，对齐 svn-git）：空 = 干净绿色 ✓；多码并排（目录聚合）；
+ * count > 0（目录）再显示蓝色变更项数徽标（对齐 svn-git 网格的 M + 数字效果）。
+ */
+export function VcsBadge({
+  codes,
+  count = 0,
+  onCodeClick
+}: {
+  codes: string[]
+  count?: number
+  /** 点击状态码（目录角标定位用；I 同 svn-git 不可点；数量徽标不可点） */
+  onCodeClick?: (code: string) => void
+}): ReactElement {
   return (
-    <span
-      className={`work-files-badge work-files-badge-${entry.change}`}
-      title={`${label}（本任务 +${entry.added} −${entry.deleted}）`}
-    >
+    <span className="work-files-vcs-badges">
+      {codes.length === 0 ? (
+        <span className="work-files-vcs-badge work-files-vcs-clean" title="无改动（干净）">
+          ✓
+        </span>
+      ) : (
+        codes.map((code) => {
+          const clickable = Boolean(onCodeClick) && code !== 'I'
+          return (
+            <span
+              key={code}
+              className={`work-files-vcs-badge work-files-vcs-${vcsBadgeClass(code)}${
+                clickable ? ' clickable' : ''
+              }`}
+              title={`${vcsCodeLabel(code)}（版本库状态 ${code}）${
+                clickable ? ' · 点击定位最近的该状态文件（连点切换下一个）' : ''
+              }`}
+              onClick={
+                clickable
+                  ? (event) => {
+                      event.stopPropagation()
+                      onCodeClick?.(code)
+                    }
+                  : undefined
+              }
+              onDoubleClick={clickable ? (event) => event.stopPropagation() : undefined}
+            >
+              {code}
+            </span>
+          )
+        })
+      )}
+      {count > 0 ? (
+        <span className="work-files-vcs-count" title={`${count} 项改动`}>
+          {count}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+/** 条目角标：版本库模式用版本库角标（含干净 √），其余模式用改动角标 */
+export function ItemBadge({
+  item,
+  onVcsBadgeClick
+}: {
+  item: FileItem
+  onVcsBadgeClick?: (code: string) => void
+}): ReactElement | null {
+  if (item.vcsCodes !== undefined) {
+    return (
+      <VcsBadge
+        codes={item.vcsCodes}
+        count={item.vcsCount}
+        onCodeClick={item.isDir ? onVcsBadgeClick : undefined}
+      />
+    )
+  }
+  if (item.change) return <FileBadge entry={item.change} />
+  return null
+}
+
+/** 改动角标（A 新增 / M 修改 / D 删除；版本库模式显示原始状态码如 C 冲突） */
+export function FileBadge({ entry }: { entry: FileChangeEntry }): ReactElement {
+  const letter = entry.vcsCode ?? fileChangeLetter(entry.change)
+  const label = entry.vcsCode ? vcsCodeLabel(entry.vcsCode) : fileChangeLabel(entry.change)
+  const title = entry.vcsCode
+    ? `${label}（版本库状态 ${entry.vcsCode}）`
+    : `${label}（本任务 +${entry.added} −${entry.deleted}）`
+  return (
+    <span className={`work-files-badge work-files-badge-${entry.change}`} title={title}>
       {letter}
     </span>
   )
@@ -43,15 +156,29 @@ export interface FileViewHandlers {
   onOpenFile: (item: FileItem) => void
   /** 条目右键（2026-12-28）：坐标用于弹出文件菜单 */
   onContextMenu?: (item: FileItem, x: number, y: number) => void
+  /** 版本库模式：点击目录状态角标（2026-12-31；定位到最近的该状态改动文件，对齐 svn-git） */
+  onVcsBadgeClick?: (item: FileItem, code: string) => void
+  /** 多选集合（Ctrl/Shift 多选高亮；2026-12-31） */
+  multiSelected?: Set<string>
+  /** 点击选择（带事件区分 Ctrl/Shift 多选；ordered=当前视图顺序，Shift 范围选用；2026-12-31） */
+  onSelectWithEvent?: (item: FileItem, event: ReactMouseEvent, ordered: FileItem[]) => void
 }
 
 function metaText(item: FileItem, dirSizes?: Map<string, DirSizeState>): string {
   if (item.fromChanges) return item.deleted ? '已删除' : ''
+  if (item.lineCount !== undefined) return formatLineCount(item.lineCount)
   if (item.deleted) return '已删除'
   if (item.isDir) {
     // 文件夹大小异步统计（与 svn-git 一致：加载中 "…"，超限加 "+"；链接失效不统计）
     if (item.linkBroken) return ''
-    return formatDirSize(dirSizes?.get(item.rel)) ?? (item.change ? fileChangeLabel(item.change.change) : '')
+    return (
+      formatDirSize(dirSizes?.get(item.rel)) ??
+      (item.change
+        ? item.change.vcsCode
+          ? vcsCodeLabel(item.change.vcsCode)
+          : fileChangeLabel(item.change.change)
+        : '')
+    )
   }
   if (item.linkBroken) return '链接失效'
   return formatFileSize(item.size)
@@ -102,12 +229,18 @@ export function FileGrid({
   onSelect,
   onOpenDir,
   onOpenFile,
-  onContextMenu
+  onContextMenu,
+  onVcsBadgeClick,
+  multiSelected,
+  onSelectWithEvent,
+  flashRel
 }: FileViewHandlers & {
   items: FileItem[]
   flat?: boolean
   workspace?: string
   dirSizes?: Map<string, DirSizeState>
+  /** 定位脉冲高亮的条目（角标点击定位；2026-12-31） */
+  flashRel?: string | null
 }): ReactElement {
   return (
     <div className="work-files-grid pui-scroll">
@@ -118,9 +251,14 @@ export function FileGrid({
         return (
           <div
             key={item.rel}
-            className={`work-files-grid-item${selected === item.rel ? ' selected' : ''}${
+            data-rel={item.rel}
+            className={`work-files-grid-item${
+              selected === item.rel || Boolean(multiSelected?.has(item.rel)) ? ' selected' : ''
+            }${
               item.deleted ? ' deleted' : ''
-            }${item.linkBroken ? ' broken' : ''}`}
+            }${item.linkBroken ? ' broken' : ''}${
+              flashRel === item.rel ? ' work-files-locate-flash' : ''
+            }`}
             title={item.rel}
             draggable={Boolean(workspace) && !item.deleted && !item.linkBroken}
             onDragStart={(event) => beginWorkspaceDrag(event, item, workspace)}
@@ -130,7 +268,11 @@ export function FileGrid({
               event.stopPropagation()
               onContextMenu(item, event.clientX, event.clientY)
             }}
-            onClick={() => {
+            onClick={(event) => {
+              if (onSelectWithEvent) {
+                onSelectWithEvent(item, event, items)
+                return
+              }
               if (item.isDir) {
                 if (item.change) onSelect(item)
               } else {
@@ -156,7 +298,12 @@ export function FileGrid({
                 box={40}
                 fallback={<GridIcon isDir={item.isDir} name={item.name} size={40} />}
               />
-              {item.change ? <FileBadge entry={item.change} /> : null}
+              <ItemBadge
+                item={item}
+                onVcsBadgeClick={
+                  onVcsBadgeClick ? (code) => onVcsBadgeClick(item, code) : undefined
+                }
+              />
             </span>
             <span className={`work-files-grid-name${item.isDir ? ' dir' : ''}`}>{item.name}</span>
             {flat && item.dir ? (
@@ -188,12 +335,18 @@ export function FileList({
   onSelect,
   onOpenDir,
   onOpenFile,
-  onContextMenu
+  onContextMenu,
+  onVcsBadgeClick,
+  multiSelected,
+  onSelectWithEvent,
+  flashRel
 }: FileViewHandlers & {
   items: FileItem[]
   flat?: boolean
   workspace?: string
   dirSizes?: Map<string, DirSizeState>
+  /** 定位脉冲高亮的条目（角标点击定位；2026-12-31） */
+  flashRel?: string | null
 }): ReactElement {
   return (
     <div className="work-files-list pui-scroll" role="list">
@@ -208,9 +361,14 @@ export function FileList({
         <div
           key={item.rel}
           role="listitem"
-          className={`work-files-row${selected === item.rel ? ' selected' : ''}${
+          data-rel={item.rel}
+          className={`work-files-row${
+            selected === item.rel || Boolean(multiSelected?.has(item.rel)) ? ' selected' : ''
+          }${
             item.deleted ? ' deleted' : ''
-          }${item.isDir ? ' dir' : ''}`}
+          }${item.isDir ? ' dir' : ''}${
+            flashRel === item.rel ? ' work-files-locate-flash' : ''
+          }`}
           title={item.rel}
           draggable={Boolean(workspace) && !item.deleted && !item.linkBroken}
           onDragStart={(event) => beginWorkspaceDrag(event, item, workspace)}
@@ -220,7 +378,11 @@ export function FileList({
             event.stopPropagation()
             onContextMenu(item, event.clientX, event.clientY)
           }}
-          onClick={() => {
+          onClick={(event) => {
+            if (onSelectWithEvent) {
+              onSelectWithEvent(item, event, items)
+              return
+            }
             if (item.isDir) {
               if (item.change) onSelect(item)
             } else {
@@ -252,7 +414,10 @@ export function FileList({
             {flat && item.dir ? <span className="work-files-row-dir">{item.dir}</span> : null}
           </span>
           <span className="work-files-row-badge">
-            {item.change ? <FileBadge entry={item.change} /> : null}
+            <ItemBadge
+              item={item}
+              onVcsBadgeClick={onVcsBadgeClick ? (code) => onVcsBadgeClick(item, code) : undefined}
+            />
           </span>
           <span className="work-files-row-size">
             {item.fromChanges
@@ -281,7 +446,9 @@ function DirTreeNode({
   workspace,
   changes,
   showHidden,
-  handlers
+  handlers,
+  decorate,
+  flashRel
 }: {
   item: FileItem
   depth: number
@@ -289,6 +456,10 @@ function DirTreeNode({
   changes: FileChangeMap
   showHidden: boolean
   handlers: FileViewHandlers
+  /** 给懒加载出来的子项补角标（版本库模式用；2026-12-31） */
+  decorate?: (items: FileItem[]) => FileItem[]
+  /** 定位脉冲高亮的条目（角标点击定位；2026-12-31） */
+  flashRel?: string | null
 }): ReactElement {
   const [expanded, setExpanded] = useState(false)
   const [rawEntries, setRawEntries] = useState<WorkspaceDirEntry[] | null>(null)
@@ -297,8 +468,9 @@ function DirTreeNode({
   const children = useMemo(() => {
     if (!rawEntries) return null
     const visible = showHidden ? rawEntries : rawEntries.filter((entry) => !entry.name.startsWith('.'))
-    return itemsFromEntries(visible, item.rel, changes)
-  }, [rawEntries, item.rel, changes, showHidden])
+    const items = itemsFromEntries(visible, item.rel, changes)
+    return decorate ? decorate(items) : items
+  }, [rawEntries, item.rel, changes, showHidden, decorate])
 
   const toggle = (): void => {
     if (!item.isDir) return
@@ -326,9 +498,14 @@ function DirTreeNode({
   return (
     <>
       <div
+        data-rel={item.rel}
         className={`work-files-tree-row${item.isDir ? ' dir' : ''}${
-          handlers.selected === item.rel ? ' selected' : ''
-        }${item.deleted ? ' deleted' : ''}`}
+          handlers.selected === item.rel || Boolean(handlers.multiSelected?.has(item.rel))
+            ? ' selected'
+            : ''
+        }${item.deleted ? ' deleted' : ''}${
+          flashRel === item.rel ? ' work-files-locate-flash' : ''
+        }`}
         style={{ paddingLeft: 8 + depth * 14 }}
         title={item.rel}
         draggable={!item.deleted && !item.linkBroken}
@@ -339,7 +516,17 @@ function DirTreeNode({
           event.stopPropagation()
           handlers.onContextMenu(item, event.clientX, event.clientY)
         }}
-        onClick={() => (item.isDir ? toggle() : handlers.onSelect(item))}
+        onClick={(event) => {
+          if (item.isDir) {
+            toggle()
+            return
+          }
+          if (handlers.onSelectWithEvent) {
+            handlers.onSelectWithEvent(item, event, [])
+            return
+          }
+          handlers.onSelect(item)
+        }}
         onDoubleClick={() => {
           if (item.deleted || item.linkBroken || item.isDir) return
           handlers.onOpenFile(item)
@@ -363,7 +550,12 @@ function DirTreeNode({
           />
         </span>
         <span className="work-files-tree-name">{item.name}</span>
-        {item.change ? <FileBadge entry={item.change} /> : null}
+        <ItemBadge
+          item={item}
+          onVcsBadgeClick={
+            handlers.onVcsBadgeClick ? (code) => handlers.onVcsBadgeClick?.(item, code) : undefined
+          }
+        />
         {meta ? <span className="work-files-tree-meta">{meta}</span> : null}
       </div>
       {item.isDir && expanded ? (
@@ -385,6 +577,8 @@ function DirTreeNode({
               changes={changes}
               showHidden={showHidden}
               handlers={handlers}
+              decorate={decorate}
+              flashRel={flashRel}
             />
           ))
         ) : (
@@ -403,13 +597,19 @@ export function DirTree({
   workspace,
   changes,
   showHidden = false,
-  handlers
+  handlers,
+  decorate,
+  flashRel
 }: {
   items: FileItem[]
   workspace: string
   changes: FileChangeMap
   showHidden?: boolean
   handlers: FileViewHandlers
+  /** 给懒加载出来的子项补角标（版本库模式用；2026-12-31） */
+  decorate?: (items: FileItem[]) => FileItem[]
+  /** 定位脉冲高亮的条目（角标点击定位；2026-12-31） */
+  flashRel?: string | null
 }): ReactElement {
   return (
     <div className="work-files-tree pui-scroll" role="tree">
@@ -422,6 +622,8 @@ export function DirTree({
           changes={changes}
           showHidden={showHidden}
           handlers={handlers}
+          decorate={decorate}
+          flashRel={flashRel}
         />
       ))}
     </div>
@@ -478,6 +680,7 @@ export function ItemTree({
       return (
         <div
           key={`f:${node.path}`}
+          data-rel={node.path}
           className={`work-files-tree-row${selected === node.path ? ' selected' : ''}${
             item.linkBroken ? ' deleted' : ''
           }`}
@@ -502,9 +705,13 @@ export function ItemTree({
             />
           </span>
           <span className="work-files-tree-name">{node.name}</span>
-          {item.change ? <FileBadge entry={item.change} /> : null}
+          <ItemBadge item={item} />
           <span className="work-files-tree-meta">
-            {item.linkBroken ? '链接失效' : formatFileSize(item.size)}
+            {item.lineCount !== undefined
+              ? formatLineCount(item.lineCount)
+              : item.linkBroken
+                ? '链接失效'
+                : formatFileSize(item.size)}
           </span>
         </div>
       )
@@ -565,6 +772,7 @@ export function ChangeTree({
       return (
         <div
           key={`f:${node.path}`}
+          data-rel={node.path}
           className={`work-files-tree-row${selected === node.path ? ' selected' : ''}${
             deleted ? ' deleted' : ''
           }`}

@@ -6,6 +6,7 @@
  * 文件当目录 / 不存在 / 工作区外符号链接逃逸拒绝。
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -192,6 +193,28 @@ async function main(): Promise<void> {
 
     assert.throws(() => searchWorkspaceLines(root, 'eq', 5), /行数条件无效/)
     assert.throws(() => searchWorkspaceLines(root, 'gte', 0), /行数条件无效/)
+  })
+
+  check('行数筛选：git 工作区跳过忽略/构建产物（ls-files --exclude-standard 口径）', () => {
+    const gbase = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-ws-lines-git-')))
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: gbase })
+      fs.writeFileSync(path.join(gbase, '.gitignore'), 'dist/\n*.log\n')
+      fs.mkdirSync(path.join(gbase, 'src'))
+      fs.mkdirSync(path.join(gbase, 'dist'))
+      fs.writeFileSync(path.join(gbase, 'src', 'app.ts'), 'a\nb\nc\nd\ne\n')
+      fs.writeFileSync(path.join(gbase, 'dist', 'bundle.js'), 'x\n'.repeat(20))
+      fs.writeFileSync(path.join(gbase, 'debug.log'), 'y\n'.repeat(20))
+      fs.writeFileSync(path.join(gbase, 'untracked.ts'), 'z\n'.repeat(20))
+      execFileSync('git', ['add', '.gitignore', 'src/app.ts'], { cwd: gbase })
+      const res = searchWorkspaceLines(gbase, 'gte', 5)
+      assert.deepEqual(
+        res.items.map((item) => item.rel),
+        ['src/app.ts', 'untracked.ts']
+      )
+    } finally {
+      fs.rmSync(gbase, { recursive: true, force: true })
+    }
   })
 
   check('读文件：UTF-8 文本带行尾风格；CRLF 归一为 LF；可编辑', () => {

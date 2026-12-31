@@ -361,7 +361,8 @@
 
 .work-files-body {
   flex: 1 1 auto;
-  min-height: 0;
+  /* 详情面板打开时至少保留这些高度（面板可被压缩），保证被点击的文件不被挤出可视区（2026-12-31） */
+  min-height: 220px;
   display: flex;
   flex-direction: column;
 }
@@ -728,11 +729,13 @@
 /* 改动详情框外层（2026-12-27：顶部可上下拖动调整高度；默认高度自适应、最高 42%） */
 .work-files-detail-wrap {
   position: relative;
-  flex: none;
+  /* 允许被压缩（文件区保底 220px）；内容区自身滚动（2026-12-31） */
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   min-height: 110px;
   max-height: 42%;
+  overflow: hidden;
   border-top: 1px solid var(--ui-border-soft);
   background: var(--ui-panel-faint);
 }
@@ -1124,12 +1127,24 @@ body.work-files-resizing * {
 
 .task-menu-sep {
   height: 1px;
-  margin: 4px 2px;
+  margin: 5px 10px;
   background: var(--ui-border-soft);
 }
 
+/* 危险项（对齐 svn-git .ctx-item.danger：红字；悬停红底白字） */
 .task-menu-item-danger {
   color: var(--ui-danger);
+}
+
+.task-menu-item-danger:hover {
+  background: var(--ui-danger);
+  color: #fff;
+}
+
+.task-menu-item-danger:disabled,
+.task-menu-item-danger:disabled:hover {
+  background: transparent;
+  color: var(--ui-fg-dim);
 }
 
 .work-files-name-input {
@@ -1451,4 +1466,208 @@ body.work-files-resizing * {
   font-size: 12px;
   outline: none;
   box-shadow: var(--ui-focus-ring);
+}
+
+
+/* 版本库 diff 原始文本兜底（无 hunk 时，如二进制文件提示；2026-12-31） */
+.work-files-vcs-raw {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 8px;
+  background: var(--ui-panel-faint);
+  color: var(--ui-fg-dim);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
+}
+
+/* ---------- 版本库状态角标（2026-12-31，对齐 svn-git） ---------- */
+.work-files-vcs-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.work-files-vcs-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 4px;
+  color: #fff;
+  font-family: var(--ui-font-sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.work-files-vcs-clean {
+  min-width: 12px;
+  padding: 0;
+  background: transparent;
+  color: #2da44e;
+  font-size: 12px;
+}
+
+.work-files-vcs-modified {
+  background: var(--ui-warm);
+}
+
+.work-files-vcs-created,
+.work-files-vcs-replaced {
+  background: #2da44e;
+}
+
+.work-files-vcs-deleted,
+.work-files-vcs-conflict {
+  background: var(--ui-danger);
+}
+
+.work-files-vcs-missing {
+  background: #8250df;
+}
+
+.work-files-vcs-untracked {
+  background: #8b949e;
+}
+
+.work-files-vcs-type {
+  background: var(--ui-warm);
+}
+
+.work-files-vcs-other {
+  background: var(--ui-fg-faint);
+}
+
+/* 网格：角标位于图标右下角（同任务改动角标位置） */
+.work-files-grid-icon .work-files-vcs-badges {
+  position: absolute;
+  right: -6px;
+  bottom: -5px;
+}
+
+/* 空改动：绿色 √ 干净提示 */
+.work-files-clean-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.work-files-clean-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #2da44e;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* 已忽略（I）/ 外部引用（X）：弱化显示（对齐 svn-git .code.I / .code.X） */
+.work-files-vcs-ignored {
+  background: var(--ui-panel-faint);
+  color: var(--ui-fg-faint);
+  box-shadow: 0 0 0 1px var(--ui-border-soft);
+  opacity: 0.75;
+}
+
+.work-files-grid-item:hover .work-files-vcs-ignored,
+.work-files-row:hover .work-files-vcs-ignored,
+.work-files-tree-row:hover .work-files-vcs-ignored {
+  opacity: 1;
+}
+
+.work-files-vcs-external {
+  background: transparent;
+  color: var(--ui-fg-faint);
+  box-shadow: 0 0 0 1px var(--ui-border-soft);
+}
+
+/* 目录变更项数徽标（2026-12-31，对齐 svn-git .grid-count：蓝色圆角 pill） */
+.work-files-vcs-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--ui-accent);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* 「版本库改动」按钮加载转圈（2026-12-31） */
+.work-files-tool-spinner {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--ui-border);
+  border-top-color: var(--ui-accent);
+  border-radius: 50%;
+  animation: work-files-spin 0.8s linear infinite;
+}
+
+@keyframes work-files-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 目录角标点击定位：脉冲高亮（2026-12-31） */
+.work-files-locate-flash {
+  animation: work-files-locate-flash 0.8s ease-in-out 2;
+}
+
+@keyframes work-files-locate-flash {
+  0%,
+  100% {
+    background-color: transparent;
+  }
+  50% {
+    background-color: var(--ui-accent-soft);
+  }
+}
+
+/* 可点击的目录状态角标（2026-12-31） */
+.work-files-vcs-badge.clickable {
+  cursor: pointer;
+}
+
+.work-files-vcs-badge.clickable:hover {
+  filter: brightness(1.15);
+}
+
+
+/* 行数搜索头部「全部」退出按钮（2026-12-31） */
+.work-files-search-exit {
+  margin-left: 8px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.work-files-search-exit:hover {
+  text-decoration: underline;
 }

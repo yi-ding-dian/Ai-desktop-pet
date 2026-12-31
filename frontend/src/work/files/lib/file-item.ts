@@ -27,6 +27,15 @@ export interface FileItem {
   fromChanges?: boolean
   /** 本任务改动信息（文件未被本任务触及则 undefined） */
   change?: FileChangeEntry
+  /**
+   * 版本库角标（仅版本库改动模式设置）：空数组 = 干净显示 ✓；
+   * 多码 = 目录聚合集合（文件只有自身状态码）；undefined = 非版本库模式不显示（2026-12-31）
+   */
+  vcsCodes?: string[]
+  /** 版本库模式目录变更项数（子树内改动条目数，不含 ?/I/X；0/undefined 不显示数字徽标；2026-12-31） */
+  vcsCount?: number
+  /** 行数搜索结果：文件行数（展示「N 行」取代大小；2026-12-31） */
+  lineCount?: number
 }
 
 /** 当前目录的原始条目 → FileItem（附带本任务改动状态） */

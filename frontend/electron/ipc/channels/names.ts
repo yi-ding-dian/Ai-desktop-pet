@@ -430,6 +430,12 @@ export const IPC_AGENT = {
   MCP_GET_STATUS: 'agent:mcp-status',
   /** 工作区目录只读列表（invoke(workspace, rel) → WorkspaceDirResult；文件标签浏览用；2026-12-27） */
   LIST_DIR: 'agent:list-dir',
+  /** 工作区版本库类型识别（invoke(workspace) → VcsInfoResult；Git/SVN 自动识别；文件标签版本库改动按钮显隐；2026-12-31） */
+  VCS_INFO: 'agent:vcs-info',
+  /** 工作区版本库改动列表（invoke(workspace) → VcsStatusResult；只读、不联网、不含未跟踪文件；2026-12-31） */
+  VCS_STATUS: 'agent:vcs-status',
+  /** 单文件版本库 diff（invoke(workspace, rel) → VcsDiffResult；2026-12-31） */
+  VCS_DIFF: 'agent:vcs-diff',
   /** 工作区文件夹总大小（invoke(workspace, rel, force?) → WorkspaceDirSizeResult；网格/列表异步显示；2026-12-27） */
   DIR_SIZE: 'agent:dir-size',
   /** 工作区文件名搜索（invoke(workspace, query) → WorkspaceSearchResult；文件标签「搜索文件…」；2026-12-27） */

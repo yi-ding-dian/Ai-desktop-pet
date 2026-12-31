@@ -54,6 +54,7 @@ import {
   resolveWorkspaceFileAbs,
   writeWorkspaceFile
 } from '../agent/workspace/workspace-file-content'
+import { getVcsDiff, getVcsInfo, getVcsStatus } from '../agent/workspace/vcs'
 import {
   copyIntoWorkspace,
   createWorkspaceEntry,
@@ -716,6 +717,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
         return { ok: false, error: (err as Error).message || '目录无法读取' }
       }
     }
+  )
+  // 工作区版本库识别 / 改动 / diff（2026-12-31）：文件标签「版本库改动」模式（Git/SVN 自动识别，只读）
+  ipcMain.handle(IPC_AGENT.VCS_INFO, (_event, workspace: unknown) => getVcsInfo(workspace))
+  ipcMain.handle(IPC_AGENT.VCS_STATUS, (_event, workspace: unknown) => getVcsStatus(workspace))
+  ipcMain.handle(IPC_AGENT.VCS_DIFF, (_event, workspace: unknown, rel: unknown) =>
+    getVcsDiff(workspace, rel)
   )
   // 工作区文件夹总大小（2026-12-27）：网格/列表异步显示文件夹大小（主进程 30 秒缓存 + 扫描上限）
   ipcMain.handle(

@@ -256,7 +256,7 @@ export default function TaskContextBar({
         >
           查看文件 →
         </button>
-      ) : (
+      ) : onShowTask ? (
         <button
           type="button"
           className="work-ctx-action"
@@ -265,7 +265,7 @@ export default function TaskContextBar({
         >
           在任务中查看 →
         </button>
-      )}
+      ) : null}
       <span className="work-ctx-spacer" />
       {onClose ? (
         <button

@@ -9,6 +9,15 @@ import { useEffect, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { copyText } from '../../shared/clipboard'
 import { menuPortalHost, useMenuPosition } from '../../shared/menu-position'
+import { IconCopy, IconFolder, IconRename, IconTrash } from '../../../shared/icons/index'
+
+function MenuIcon({ children }: { children: ReactElement }): ReactElement {
+  return (
+    <span className="task-menu-icon" aria-hidden="true">
+      {children}
+    </span>
+  )
+}
 
 export type TaskMenu =
   | { kind: 'task'; taskId: string; x: number; y: number }
@@ -70,6 +79,9 @@ export default function TaskContextMenu({
               onClose()
             }}
           >
+            <MenuIcon>
+              <IconFolder />
+            </MenuIcon>
             开启新任务
           </button>
           <div className="task-menu-sep" aria-hidden="true" />
@@ -78,6 +90,9 @@ export default function TaskContextMenu({
             className="task-menu-item"
             onClick={() => onDeleteTask(menu.taskId)}
           >
+            <MenuIcon>
+              <IconTrash />
+            </MenuIcon>
             删除任务
           </button>
         </>
@@ -91,6 +106,9 @@ export default function TaskContextMenu({
               onClose()
             }}
           >
+            <MenuIcon>
+              <IconRename />
+            </MenuIcon>
             重命名草稿
           </button>
           <button
@@ -101,6 +119,9 @@ export default function TaskContextMenu({
               onClose()
             }}
           >
+            <MenuIcon>
+              <IconTrash />
+            </MenuIcon>
             删除草稿
           </button>
         </>
@@ -115,6 +136,9 @@ export default function TaskContextMenu({
               onClose()
             }}
           >
+            <MenuIcon>
+              <IconCopy />
+            </MenuIcon>
             复制选中
           </button>
           <button
@@ -125,6 +149,9 @@ export default function TaskContextMenu({
               onClose()
             }}
           >
+            <MenuIcon>
+              <IconCopy />
+            </MenuIcon>
             复制全文
           </button>
         </>
@@ -137,6 +164,9 @@ export default function TaskContextMenu({
             onClose()
           }}
         >
+          <MenuIcon>
+            <IconCopy />
+          </MenuIcon>
           复制命令
         </button>
       ) : (
@@ -148,6 +178,9 @@ export default function TaskContextMenu({
             onClose()
           }}
         >
+          <MenuIcon>
+            <IconCopy />
+          </MenuIcon>
           复制
         </button>
       )}

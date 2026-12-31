@@ -168,3 +168,32 @@ export interface WorkspaceTrashResult {
   failed?: WorkspaceTrashFailedItem[]
 }
 export type WorkspaceCreateKind = 'file' | 'dir'
+
+/**
+ * 版本库改动（2026-12-31）：文件标签「版本库改动」模式——只读查询工作区的 SVN / Git 状态。
+ * 自动识别工作区所属版本库（只识别工作区，工作区外的浏览不做识别）。
+ */
+export type VcsType = 'git' | 'svn'
+
+export interface VcsEntry {
+  /** 相对工作区路径（正斜杠） */
+  path: string
+  /** 统一状态码：M 修改 / A 新增 / D 删除 / C 冲突 / R 替换 / ! 缺失 / ~ 类型变更 / ? 未跟踪 / I 忽略 / X 外部 */
+  code: string
+  isDir: boolean
+  /** git 重命名的原路径（相对工作区） */
+  origPath?: string
+  /** 文件最后修改时间（ms；目录角标点击定位「最近」排序用；磁盘上不存在时为 0；2026-12-31） */
+  mtime?: number
+}
+
+/** agent:vcs-info 结果：type=null 表示工作区不是 Git / SVN 工作副本 */
+export type VcsInfoResult = { ok: true; type: VcsType | null } | { ok: false; error: string }
+
+/** agent:vcs-status 结果（shallow=超大工作副本降级为只扫当前目录） */
+export type VcsStatusResult =
+  | { ok: true; type: VcsType; entries: VcsEntry[]; shallow?: boolean }
+  | { ok: false; error: string }
+
+/** agent:vcs-diff 结果（单文件版本库 diff 文本） */
+export type VcsDiffResult = { ok: true; output: string } | { ok: false; error: string }

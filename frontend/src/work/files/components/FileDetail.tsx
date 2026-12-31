@@ -3,16 +3,31 @@
  * 展示该文件在本任务里的全部改动步骤（复刻任务面板的 TaskDiff：路径、+/- 行、diff 行）。
  */
 import type { ReactElement } from 'react'
+import type { VcsType } from '../../../../electron/ipc/channels'
 import TaskDiff from '../../task/agent-flow/TaskDiff'
 import RoundInputTip from '../../shared/RoundInputTip'
 import { MiniIcon } from './FileIcons'
+import { VcsBadge } from './FileViews'
 import {
   baseName,
   fileChangeLabel,
   fileChangeLetter,
+  vcsCodeLabel,
+  vcsCodeToStatus,
   type FileChangeEntry,
   type FileChangeRound
 } from '../lib/file-changes'
+import { parseUnifiedDiff } from '../lib/vcs-diff'
+
+/** 版本库改动详情（2026-12-31）：「版本库改动」模式点选文件后展示状态与版本库 diff */
+export interface FileDetailVcs {
+  type: VcsType
+  /** 统一状态码：M/A/D/C/R/! */
+  code: string
+  loading: boolean
+  output: string
+  error: string | null
+}
 
 function clock(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return ''
@@ -25,6 +40,7 @@ export default function FileDetail({
   path,
   change,
   rounds = [],
+  vcs,
   onClose,
   onShowInTask
 }: {
@@ -33,6 +49,8 @@ export default function FileDetail({
   change?: FileChangeEntry
   /** 全部轮次（步骤按轮显示「第 N 轮」标签，悬浮看该轮完整输入；2026-12-29） */
   rounds?: readonly FileChangeRound[]
+  /** 版本库改动详情（传入时按版本库模式渲染：状态 + svn/git diff；2026-12-31） */
+  vcs?: FileDetailVcs
   onClose: () => void
   /** 任务/文件联动：切回任务标签并定位到该步骤（2026-12-27） */
   onShowInTask?: (stepId: string) => void
@@ -47,7 +65,17 @@ export default function FileDetail({
         <span className="work-files-detail-name" title={path}>
           {name}
         </span>
-        {change ? (
+        {vcs ? (
+          <>
+            <VcsBadge codes={vcs.code ? [vcs.code] : []} />
+            <span className="work-files-detail-kind">
+              {vcs.code ? vcsCodeLabel(vcs.code) : '无改动'}
+            </span>
+            <span className="work-files-detail-origin" title="只读查询自工作区版本库状态">
+              {vcs.type === 'git' ? 'Git' : 'SVN'}
+            </span>
+          </>
+        ) : change ? (
           <>
             <span className={`work-files-badge work-files-badge-${change.change}`}>
               {fileChangeLetter(change.change)}
@@ -80,7 +108,32 @@ export default function FileDetail({
         {path}
       </div>
       <div className="work-files-detail-body pui-scroll">
-        {!change ? (
+        {vcs ? (
+          vcs.code === '' ? (
+            <div className="work-files-detail-note">没有版本库改动（干净）。</div>
+          ) : vcs.code === '?' ? (
+            <div className="work-files-detail-note">未跟踪文件（不在版本库中），没有版本库差异。</div>
+          ) : vcs.code === 'I' ? (
+            <div className="work-files-detail-note">已忽略文件（不在版本库中），没有版本库差异。</div>
+          ) : vcs.code === 'X' ? (
+            <div className="work-files-detail-note">外部引用（不在当前工作副本内），没有版本库差异。</div>
+          ) : vcs.loading ? (
+            <div className="work-files-detail-note">正在读取版本库差异…</div>
+          ) : vcs.error ? (
+            <div className="work-files-detail-note">{vcs.error}</div>
+          ) : vcs.output.trim().length === 0 ? (
+            <div className="work-files-detail-note">
+              没有可显示的差异（删除/二进制/仅属性变更的文件可能没有 diff 文本）。
+            </div>
+          ) : (() => {
+            const diff = parseUnifiedDiff(vcs.output, path)
+            return diff ? (
+              <TaskDiff diff={diff} hidePath />
+            ) : (
+              <pre className="work-files-vcs-raw pui-scroll">{vcs.output.slice(0, 4000)}</pre>
+            )
+          })()
+        ) : !change ? (
           <div className="work-files-detail-note">本任务没有改动这个文件（只看改动请点上方「变更」筛选）。</div>
         ) : change.steps.length === 0 ? (
           <div className="work-files-detail-note">没有记录到具体改动。</div>

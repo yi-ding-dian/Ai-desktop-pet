@@ -8,6 +8,7 @@
  *  - 只读：readdir + stat，不读文件内容；
  *  - 单目录条目上限 MAX_DIR_ENTRIES，超出截断并标 truncated。
  */
+import { execFileSync } from 'node:child_process'
 import {
   lstatSync,
   promises as fsp,
@@ -19,6 +20,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { isInsideRoot, resolveWorkspace, WorkspaceError } from './workspace'
+import { detectRepo } from './vcs/detect'
 import type {
   LineOperator,
   WorkspaceContentHit,
@@ -40,6 +42,8 @@ const CONTENT_TIME_BUDGET_MS = 3000
 /** 行数筛选：命中上限 / 单文件大小上限 / 时间上限 */
 export const MAX_LINE_MATCHES = 200
 const MAX_LINE_FILE_BYTES = 2 * 1024 * 1024
+/** 行数扫描候选文件上限（防极端目录把内存拉爆；svn-git collectCandidates 同口径） */
+const MAX_LINE_CANDIDATES = 100_000
 const LINE_TIME_BUDGET_MS = 3000
 /** 搜索最多访问的条目数（防超大目录卡死） */
 const MAX_SEARCH_VISITED = 30000
@@ -349,6 +353,73 @@ export function searchWorkspaceContent(
  *  - 跳过规则同内容搜索（隐藏/依赖目录、符号链接、空文件、>2MB、二进制）；
  *  - 最多返回 200 个文件、耗时上限 3 秒，触顶标 truncated；scanned = 实际统计过的文本文件数。
  */
+/**
+ * 行数扫描候选文件（2026-12-31 移植 svn-git collectCandidates 口径）：
+ *  - git 工作区：`git ls-files -co --exclude-standard`（受控 + 未忽略的未跟踪文件），
+ *    天然排除 .gitignore / 嵌套 .gitignore 命中的构建产物（out、dist、release、node_modules…）；
+ *  - 其它（svn / 普通目录 / git 失败）：目录遍历，跳过隐藏段、node_modules、符号链接，深度 ≤ 12；
+ *  - 两种来源都再跳过隐藏段与 node_modules（svn-git skipRel 同款）。
+ */
+function collectLineCandidates(root: string): {
+  files: Array<{ rel: string; abs: string }>
+  capped: boolean
+} {
+  const files: Array<{ rel: string; abs: string }> = []
+  let capped = false
+  const skipRel = (rel: string): boolean =>
+    rel.split('/').some((seg) => seg === 'node_modules' || seg.startsWith('.'))
+  const repo = detectRepo(root)
+  if (repo?.type === 'git') {
+    try {
+      const out = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
+        cwd: root,
+        timeout: 15_000,
+        maxBuffer: 64 * 1024 * 1024
+      }).toString('utf8')
+      for (const rel of out.split('\0')) {
+        if (!rel || skipRel(rel)) continue
+        if (files.length >= MAX_LINE_CANDIDATES) {
+          capped = true
+          break
+        }
+        files.push({ rel, abs: join(root, ...rel.split('/')) })
+      }
+      return { files, capped }
+    } catch {
+      /* 回退目录遍历 */
+    }
+  }
+  const queue: Array<{ absDir: string; relDir: string; depth: number }> = [
+    { absDir: root, relDir: '', depth: 0 }
+  ]
+  while (queue.length > 0) {
+    const current = queue.shift() as { absDir: string; relDir: string; depth: number }
+    if (current.depth > 12) continue
+    let names: Dirent[]
+    try {
+      names = readdirSync(current.absDir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of names) {
+      const name = entry.name
+      if (name.startsWith('.') || name === 'node_modules' || entry.isSymbolicLink()) continue
+      const rel = current.relDir ? `${current.relDir}/${name}` : name
+      if (entry.isDirectory()) {
+        queue.push({ absDir: join(current.absDir, name), relDir: rel, depth: current.depth + 1 })
+      } else if (entry.isFile()) {
+        if (files.length >= MAX_LINE_CANDIDATES) {
+          capped = true
+          break
+        }
+        files.push({ rel, abs: join(current.absDir, name) })
+      }
+    }
+    if (capped) break
+  }
+  return { files, capped }
+}
+
 export function searchWorkspaceLines(
   rawWorkspace: unknown,
   rawOperator: unknown,
@@ -363,71 +434,47 @@ export function searchWorkspaceLines(
   const root = resolveWorkspace(rawWorkspace)
 
   const items: WorkspaceLineMatch[] = []
-  const queue: string[] = ['']
-  let visited = 0
   let scanned = 0
-  let truncated = false
   const deadline = Date.now() + LINE_TIME_BUDGET_MS
-
-  outer: while (queue.length > 0) {
-    const relDir = queue.shift() as string
-    const absDir = relDir ? join(root, ...relDir.split('/')) : root
-    let names: Dirent[]
+  const { files: candidates, capped } = collectLineCandidates(root)
+  let truncated = capped
+  for (const candidate of candidates) {
+    if (Date.now() > deadline) {
+      truncated = true
+      break
+    }
+    let info: ReturnType<typeof statSync>
+    let buf: Buffer
     try {
-      names = readdirSync(absDir, { withFileTypes: true })
+      info = statSync(candidate.abs)
+      if (!info.isFile() || info.size === 0 || info.size > MAX_LINE_FILE_BYTES) continue
+      buf = readFileSync(candidate.abs)
     } catch {
       continue
     }
-    for (const dirent of names) {
-      visited += 1
-      if (visited > MAX_SEARCH_VISITED || Date.now() > deadline) {
+    if (buf.includes(0)) continue
+    const normalized = buf.toString('utf8').replace(/\r\n/g, '\n')
+    let lines = normalized.split('\n').length
+    if (normalized.endsWith('\n')) lines -= 1
+    scanned += 1
+    const matched =
+      operator === 'gt' ? lines > value : operator === 'lt' ? lines < value : lines >= value
+    if (matched) {
+      const slash = candidate.rel.lastIndexOf('/')
+      items.push({
+        rel: candidate.rel,
+        name: slash >= 0 ? candidate.rel.slice(slash + 1) : candidate.rel,
+        lines,
+        size: info.size,
+        mtime: Math.round(info.mtimeMs)
+      })
+      if (items.length >= MAX_LINE_MATCHES) {
         truncated = true
-        break outer
-      }
-      const name = dirent.name
-      const rel = relDir ? `${relDir}/${name}` : name
-      if (dirent.isDirectory()) {
-        if (name.startsWith('.') || SEARCH_SKIP_DIRS.has(name)) continue
-        queue.push(rel)
-        continue
-      }
-      if (dirent.isSymbolicLink()) continue
-      const abs = join(absDir, name)
-      let info: ReturnType<typeof statSync>
-      let buf: Buffer
-      try {
-        info = statSync(abs)
-        if (!info.isFile() || info.size === 0 || info.size > MAX_LINE_FILE_BYTES) continue
-        buf = readFileSync(abs)
-      } catch {
-        continue
-      }
-      if (buf.includes(0)) continue
-      const normalized = buf.toString('utf8').replace(/\r\n/g, '\n')
-      let lines = normalized.split('\n').length
-      if (normalized.endsWith('\n')) lines -= 1
-      scanned += 1
-      const matched =
-        operator === 'gt' ? lines > value : operator === 'lt' ? lines < value : lines >= value
-      if (matched) {
-        items.push({
-          rel,
-          name,
-          lines,
-          size: info.size,
-          mtime: Math.round(info.mtimeMs)
-        })
-        if (items.length >= MAX_LINE_MATCHES) {
-          truncated = true
-          break outer
-        }
+        break
       }
     }
   }
-
-  items.sort((a, b) =>
-    a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' })
-  )
+  items.sort((a, b) => a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' }))
   return { items, scanned, truncated }
 }
 

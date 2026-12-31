@@ -22,6 +22,8 @@ import {
 } from 'react'
 import type {
   AgentTaskSegment,
+  VcsEntry,
+  VcsType,
   WorkspaceConflictMode,
   WorkspaceContentHit,
   WorkspaceLineMatch,
@@ -44,6 +46,7 @@ import {
 } from '../../../shared/icons/index'
 import { getPetBridge } from '../../../shared/pet-bridge'
 import { showConfirm } from '../../../shared/ui'
+import { copyText } from '../../shared/clipboard'
 import { agentBridge } from '../../task/agent-bridge'
 import { errorText } from '../../task/error-text'
 import TaskSidebar from '../../task/list/TaskSidebar'
@@ -64,7 +67,7 @@ import {
   type FileViewHandlers
 } from './FileViews'
 import FilePreview from '../preview/FilePreview'
-import { ContentHitsView, LineResultsView } from './SearchViews'
+import { ContentHitsView } from './SearchViews'
 import TaskContextBar from '../../shared/TaskContextBar'
 import RoundInputTip from '../../shared/RoundInputTip'
 import {
@@ -80,6 +83,7 @@ import {
   pendingRounds,
   roundText,
   toAbsPath,
+  vcsCodeToStatus,
   type FileChangeEntry,
   type FileChangeMap,
   type FileChangeStatus
@@ -103,6 +107,8 @@ import {
   searchModePlaceholder,
   type FileSearchMode
 } from '../lib/search-utils'
+import { buildVcsBadgeIndex, vcsCodesForItem, vcsCountForItem } from '../lib/vcs-badges'
+import { nextLocateIndex, vcsLocateCandidates } from '../lib/vcs-locate'
 import { useDirSizes } from '../hooks/useDirSizes'
 import { formatSegmentTime } from '../../shared/time'
 import { useWorkspaceFiles } from '../hooks/useWorkspaceFiles'
@@ -117,11 +123,12 @@ const SHOW_HIDDEN_KEY = 'pet.work.files.showHidden'
 /** 改动详情框最小高度（px） */
 const DETAIL_MIN_HEIGHT = 110
 /** 改动详情框最多占文件区的比例 */
-const DETAIL_MAX_RATIO = 0.75
+const DETAIL_MAX_RATIO = 0.6
 /** 搜索输入防抖（ms） */
 const SEARCH_DEBOUNCE_MS = 220
 /** 行数扫描防抖（ms，扫描比文件名搜索重一些） */
-const LINE_DEBOUNCE_MS = 350
+/** 行数模式：输入有效条件但未回车时的提示（2026-12-31 对齐 svn-git：回车才扫描） */
+const LINE_ENTER_HINT = '按回车搜索：只显示满足行数条件的文件（如 1000 → ≥1000 行；不输符号表示 ≥，可用 > 或 <）'
 
 function loadSearchMode(): FileSearchMode {
   try {
@@ -323,6 +330,30 @@ export default function FileBrowser({
   const [filters, setFilters] = useState<Set<FileChangeStatus>>(() => new Set())
   /** 「仅看改动」：平铺列出本任务全部改动文件（不选具体类型时用；2026-12-27） */
   const [onlyChanges, setOnlyChanges] = useState(false)
+  /** 改动来源（2026-12-31）：task = 本任务 AI 改动（原逻辑）；vcs = 工作区版本库（Git/SVN）改动 */
+  const [changeSource, setChangeSource] = useState<'task' | 'vcs'>('task')
+  /** 工作区所属版本库类型（null = 不是版本库 / 未探测 → 不显示「版本库改动」按钮） */
+  const [vcsType, setVcsType] = useState<VcsType | null>(null)
+  const [vcsEntries, setVcsEntries] = useState<VcsEntry[] | null>(null)
+  const [vcsLoading, setVcsLoading] = useState(false)
+  const [vcsError, setVcsError] = useState<string | null>(null)
+  const [vcsShallow, setVcsShallow] = useState(false)
+  const [vcsTick, setVcsTick] = useState(0)
+  /** 版本库模式选中文件的 diff（2026-12-31） */
+  const [vcsDiff, setVcsDiff] = useState<{
+    rel: string
+    loading: boolean
+    output: string
+    error: string | null
+  } | null>(null)
+  /** 目录角标点击定位：连续点击同一角标轮转下标 + 定位脉冲高亮（2026-12-31） */
+  const locateIdxRef = useRef<Map<string, number>>(new Map())
+  const [locateFlash, setLocateFlash] = useState<string | null>(null)
+  const locateFlashTimerRef = useRef<number | null>(null)
+  /** 版本库改动可用：工作区内（非工作区外浏览）且工作区是 Git / SVN 工作副本 */
+  const vcsAvailable = vcsType !== null && browseRoot === null
+  /** 生效的改动来源：版本库不可用时回退本任务改动（避免卡在版本库模式） */
+  const effectiveSource: 'task' | 'vcs' = changeSource === 'vcs' && vcsAvailable ? 'vcs' : 'task'
   /**
    * 轮次选择（2026-12-29/30）：'latest' = 自动跟随最新未处理有改动轮次；'pending' = 本轮次（所有未处理
    * 轮次合并，与任务页横幅「本轮次改动 N 个文件」同口径）；'all' = 全部轮次累计；
@@ -333,7 +364,22 @@ export default function FileBrowser({
   >('latest')
   const [roundMenuOpen, setRoundMenuOpen] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
+  /** 底部改动详情面板显示的文件（与选中解耦：右键/多选不弹面板，左键单击才弹；2026-12-31） */
+  const [detailRel, setDetailRel] = useState<string | null>(null)
+  /** 多选集合（Ctrl/Cmd 点击切换、Shift 范围选；>1 项时右键菜单作用于整批；2026-12-31） */
+  const [multiSelected, setMultiSelected] = useState<Set<string>>(() => new Set())
+  /** 多选项元信息（name/isDir/deleted；批量复制/删除/菜单用；2026-12-31） */
+  const multiMetaRef = useRef<Map<string, { name: string; isDir: boolean; deleted?: boolean }>>(
+    new Map()
+  )
+  /** Shift 范围选择的锚点（最近一次普通/Ctrl 点击项；2026-12-31） */
+  const lastClickedRef = useRef<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  /** 选中并展开底部改动详情（左键单击文件 / 搜索与改动列表 / 定位 / 粘贴新建等；2026-12-31） */
+  const selectWithDetail = useCallback((rel: string): void => {
+    setSelected(rel)
+    setDetailRel(rel)
+  }, [])
   /** 树视图重挂载用（刷新时让已展开的目录重新取数据） */
   const [treeKey, setTreeKey] = useState(0)
   /** 正在预览/编辑的文件（相对工作区路径；null = 浏览列表；2026-12-27） */
@@ -402,6 +448,7 @@ export default function FileBrowser({
         setOnlyChanges(true)
         setFilters(new Set())
         setSelected(null)
+        setDetailRel(null)
         setRel('')
         return
       }
@@ -416,6 +463,7 @@ export default function FileBrowser({
         setView('tree')
         setFilters(new Set())
         setSelected(null)
+        setDetailRel(null)
         setRel('')
       } finally {
         setSegmentLoading(false)
@@ -498,10 +546,46 @@ export default function FileBrowser({
     if (selectedBatch) return selectedBatch.changes
     return selectedRound ? selectedRound.changes : EMPTY_CHANGES
   }, [showingAllRounds, showingPendingRounds, pendingChangesMap, allChanges, selectedBatch, selectedRound])
+  /** 版本库全部状态条目索引（含未跟踪 ?）+ 目录聚合：浏览角标与详情用（2026-12-31） */
+  const vcsBadgeIndex = useMemo(() => buildVcsBadgeIndex(vcsEntries ?? []), [vcsEntries])
+  const vcsByPath = vcsBadgeIndex.byPath
+  /** 版本库改动 → 现有改动模型（版本库模式复用列表/筛选/计数渲染；未跟踪 ? 不计入；2026-12-31） */
+  const vcsChanges = useMemo<FileChangeMap>(() => {
+    const map = new Map<string, FileChangeEntry>()
+    for (const entry of vcsEntries ?? []) {
+      // 未跟踪 ? / 已忽略 I / 外部 X 不是版本库改动：不计入计数、不进仅看改动列表（2026-12-31）
+      if (entry.code === '?' || entry.code === 'I' || entry.code === 'X') continue
+      map.set(entry.path, {
+        path: entry.path,
+        change: vcsCodeToStatus(entry.code),
+        added: 0,
+        deleted: 0,
+        steps: [],
+        vcsCode: entry.code
+      })
+    }
+    return map
+  }, [vcsEntries])
+  /** 给目录浏览条目补版本库角标（2026-12-31）：空数组 = 干净 ✓；目录聚合多码；? 未跟踪 */
+  const applyVcsBadges = useCallback(
+    (items: FileItem[]): FileItem[] => {
+      if (effectiveSource !== 'vcs' || vcsEntries === null || vcsError) return items
+      return items.map((item) => ({
+        ...item,
+        vcsCodes: vcsCodesForItem(vcsBadgeIndex, item.rel, item.isDir),
+        ...(item.isDir ? { vcsCount: vcsCountForItem(vcsBadgeIndex, item.rel, true) } : {})
+      }))
+    },
+    [effectiveSource, vcsEntries, vcsError, vcsBadgeIndex]
+  )
+  /** 当前生效的改动集合：版本库模式 = 版本库改动；否则 = 本任务改动（2026-12-31） */
+  const activeChanges = effectiveSource === 'vcs' ? vcsChanges : changes
+  /** 版本库改动总数（「版本库改动」按钮上的数字；不含 ?/I/X；2026-12-31） */
+  const vcsTotal = useMemo(() => fileChangeCounts(vcsChanges).total, [vcsChanges])
   /** 工作区外浏览目录不显示任务改动角标（改动是任务工作区口径；2026-12-31） */
   const viewChanges = useMemo<FileChangeMap>(
-    () => (browseRoot ? EMPTY_CHANGES : changes),
-    [browseRoot, changes]
+    () => (effectiveSource === 'vcs' ? vcsChanges : browseRoot ? EMPTY_CHANGES : changes),
+    [effectiveSource, vcsChanges, browseRoot, changes]
   )
   /** 标记已处理的目标轮次：显示某轮就标记该轮；本轮次/全部轮次 → 最后一个有改动的轮次 */
   const ackTargetRound = showingAllRounds
@@ -529,6 +613,10 @@ export default function FileBrowser({
 
   // ---- 搜索（2026-12-27）：文件 / 内容 / 行数 三种模式 ----
   const [searchMode, setSearchMode] = useState<FileSearchMode>(loadSearchMode)
+  /** 上一个文本搜索模式（文件/内容；行数退出时切回它，对齐 svn-git；2026-12-31） */
+  const textSearchModeRef = useRef<Exclude<FileSearchMode, 'line'>>(
+    searchMode === 'line' ? 'file' : searchMode
+  )
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const modeWrapRef = useRef<HTMLDivElement | null>(null)
   /** 文件名 / 内容模式共用的关键词输入 */
@@ -537,6 +625,19 @@ export default function FileBrowser({
   /** 行数模式单独存阈值输入（清洗后只含开头的 >/< 和数字） */
   const [lineQuery, setLineQuery] = useState('')
   const lineCondition = useMemo(() => parseLineCondition(lineQuery), [lineQuery])
+  /** 已提交的行数条件（回车确认才更新；at 仅用于重复回车也触发重扫；2026-12-31） */
+  const [lineSubmitted, setLineSubmitted] = useState<{ raw: string; at: number } | null>(null)
+  const submittedCondition = useMemo(
+    () => (lineSubmitted ? parseLineCondition(lineSubmitted.raw) : null),
+    [lineSubmitted]
+  )
+  /** 输入条件已改动、但还没回车（结果仍为旧条件；提示重新搜索） */
+  const lineStale = Boolean(
+    submittedCondition &&
+      lineCondition &&
+      (submittedCondition.operator !== lineCondition.operator ||
+        submittedCondition.value !== lineCondition.value)
+  )
   const [search, setSearch] = useState<{ items: WorkspaceSearchItem[]; truncated: boolean } | null>(
     null
   )
@@ -552,6 +653,11 @@ export default function FileBrowser({
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
   const searchSeqRef = useRef(0)
+  // 多选只针对当前展示的条目：切目录/切视图源/改搜索条件时清空（2026-12-31）
+  useEffect(() => {
+    setMultiSelected(new Set())
+    multiMetaRef.current.clear()
+  }, [rel, root, searchMode, query, lineQuery, effectiveSource])
 
   // ---- 改动详情框拖动高度（2026-12-27） ----
   const filesRef = useRef<HTMLDivElement | null>(null)
@@ -571,11 +677,16 @@ export default function FileBrowser({
   useEffect(() => {
     searchSeqRef.current += 1
     setSelected(null)
+    setDetailRel(null)
+    setMultiSelected(new Set())
+    multiMetaRef.current.clear()
+    lastClickedRef.current = null
     setFilters(new Set())
     setOnlyChanges(false)
     setNotice(null)
     setQuery('')
     setLineQuery('')
+    setLineSubmitted(null)
     setSearch(null)
     setContentSearch(null)
     setLineSearch(null)
@@ -599,11 +710,147 @@ export default function FileBrowser({
     setPathEditing(false)
     prevAbsRef.current = ''
     prevSessionRef.current = ''
+    setChangeSource('task')
+    setVcsEntries(null)
+    setVcsError(null)
+    setVcsLoading(false)
+    setVcsShallow(false)
+    setVcsDiff(null)
+    setLocateFlash(null)
+    locateIdxRef.current.clear()
+    if (locateFlashTimerRef.current !== null) {
+      window.clearTimeout(locateFlashTimerRef.current)
+      locateFlashTimerRef.current = null
+    }
     setConflictAsk((current) => {
       current?.resolve(null)
       return null
     })
   }, [workspace, activeTaskId])
+
+  // 版本库类型识别（2026-12-31）：只识别工作区（默认工作区 / 任务工作区）；工作区外浏览不识别
+  useEffect(() => {
+    const api = agentBridge()
+    if (!workspace || !api?.vcsInfo) {
+      setVcsType(null)
+      return
+    }
+    let alive = true
+    const applyType = (type: VcsType | null): void => {
+      setVcsType(type)
+      if (type === null) {
+        // 不是版本库：清掉版本库数据，避免切换工作区后残留（2026-12-31）
+        setVcsEntries(null)
+        setVcsError(null)
+        setVcsShallow(false)
+        setVcsLoading(false)
+      }
+    }
+    void api
+      .vcsInfo(workspace)
+      .then((result) => {
+        if (alive) applyType(result.ok ? result.type : null)
+      })
+      .catch(() => {
+        if (alive) applyType(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [workspace])
+
+  useEffect(() => {
+    if (!vcsAvailable && changeSource === 'vcs') setChangeSource('task')
+  }, [vcsAvailable, changeSource])
+
+  // 版本库改动列表（2026-12-31）：工作区属于版本库就提前拉一次（「版本库改动」按钮显示数量）；
+  // 刷新 / 切到版本库模式 / 再次点击按钮时重拉（只读、不联网）
+  useEffect(() => {
+    if (!vcsAvailable || !workspace) return
+    const api = agentBridge()
+    if (!api?.vcsStatus) return
+    let alive = true
+    setVcsLoading(true)
+    setVcsError(null)
+    void api
+      .vcsStatus(workspace)
+      .then((result) => {
+        if (!alive) return
+        if (result.ok) {
+          setVcsEntries(result.entries)
+          setVcsShallow(Boolean(result.shallow))
+          setVcsError(null)
+        } else {
+          setVcsEntries([])
+          setVcsError(result.error || '读取版本库改动失败')
+        }
+      })
+      .catch((err) => {
+        if (!alive) return
+        setVcsEntries([])
+        setVcsError(errorText(err))
+      })
+      .finally(() => {
+        if (alive) setVcsLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [vcsAvailable, workspace, vcsTick])
+
+  // 版本库模式详情面板文件的 diff（2026-12-31；用 detailRel：右键选中不弹面板不请求）
+  useEffect(() => {
+    if (effectiveSource !== 'vcs' || !detailRel || !workspace) {
+      setVcsDiff(null)
+      return
+    }
+    // 未跟踪 ? / 已忽略 I / 外部 X 不在版本库中，没有 diff（不调版本库命令，避免报错）
+    const selectedCode = vcsByPath.get(detailRel)?.code
+    if (selectedCode === '?' || selectedCode === 'I' || selectedCode === 'X') {
+      setVcsDiff({ rel: detailRel, loading: false, output: '', error: null })
+      return
+    }
+    const api = agentBridge()
+    if (!api?.vcsDiff) return
+    let alive = true
+    setVcsDiff({ rel: detailRel, loading: true, output: '', error: null })
+    void api
+      .vcsDiff(workspace, detailRel)
+      .then((result) => {
+        if (!alive) return
+        setVcsDiff(
+          result.ok
+            ? { rel: detailRel, loading: false, output: result.output, error: null }
+            : {
+                rel: detailRel,
+                loading: false,
+                output: '',
+                error: result.error || '获取版本库差异失败'
+              }
+        )
+      })
+      .catch((err) => {
+        if (!alive) return
+        setVcsDiff({ rel: detailRel, loading: false, output: '', error: errorText(err) })
+      })
+    return () => {
+      alive = false
+    }
+  }, [effectiveSource, detailRel, workspace, vcsTick, vcsByPath])
+
+  // 详情面板弹出后把被点击的文件滚到可见区域，避免被底部面板挡住（2026-12-31）
+  useEffect(() => {
+    if (!detailRel) return
+    let raf = window.requestAnimationFrame(() => {
+      raf = window.requestAnimationFrame(() => {
+        const el = filesRef.current?.querySelector<HTMLElement>(
+          `[data-rel="${CSS.escape(detailRel)}"]`
+        )
+        el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      })
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [detailRel, rel, entries])
 
   // 上次路径跟踪（只保留当前页面停留期间；切任务/重启清空）
   useEffect(() => {
@@ -653,10 +900,12 @@ export default function FileBrowser({
     focusAppliedRef.current = key
     setBrowseRoot(null)
     setPathEditing(false)
+    setChangeSource('task')
     searchSeqRef.current += 1
     setNotice(null)
     setQuery('')
     setLineQuery('')
+    setLineSubmitted(null)
     setSearch(null)
     setContentSearch(null)
     setLineSearch(null)
@@ -672,6 +921,7 @@ export default function FileBrowser({
       setView('tree')
       setFilters(new Set())
       setSelected(null)
+      setDetailRel(null)
       setRel('')
       onFocusFileHandled?.(focus.tick)
       return
@@ -684,6 +934,7 @@ export default function FileBrowser({
       setView('tree')
       setFilters(new Set())
       setSelected(null)
+      setDetailRel(null)
       setRel('')
       onFocusFileHandled?.(focus.tick)
       return
@@ -706,7 +957,7 @@ export default function FileBrowser({
     }
     if (foundRound !== null) setRoundSel(foundRound)
     setRel(parentRel(target) ?? '')
-    setSelected(target)
+    selectWithDetail(target)
     setOnlyChanges(false)
     // 已删除的文件不在目录里：切到「删除」改动筛选（平铺列表）才能选中并显示详情
     setFilters(new Set<FileChangeStatus>(entry?.change === 'deleted' ? ['deleted'] : []))
@@ -755,6 +1006,7 @@ export default function FileBrowser({
     setFilters(new Set())
     setOnlyChanges(true)
     setSelected(null)
+    setDetailRel(null)
   }, [])
 
   /** 查看某个已处理批次（2026-12-29）：平铺该批次合并的改动文件 */
@@ -764,16 +1016,20 @@ export default function FileBrowser({
     setFilters(new Set())
     setOnlyChanges(true)
     setSelected(null)
+    setDetailRel(null)
   }, [])
 
   // 默认跟随最新未处理轮次：该轮被标记已处理（或新改动消失）→ 自动退出「仅看改动」回到目录
+  // 版本库模式不适用：仅看改动由用户手动开关（2026-12-31）
   useEffect(() => {
+    if (effectiveSource === 'vcs') return
     if (!taskActive || roundSel !== 'latest' || latestPendingRound) return
     if (!onlyChanges) return
     setOnlyChanges(false)
     setSelected(null)
+    setDetailRel(null)
     setFilters(new Set())
-  }, [taskActive, roundSel, latestPendingRound, onlyChanges])
+  }, [taskActive, roundSel, latestPendingRound, onlyChanges, effectiveSource])
 
   /** 切回任务标签前：预览有未保存修改时先确认（2026-12-27） */
   const confirmLeavePreview = useCallback(async (): Promise<boolean> => {
@@ -802,27 +1058,64 @@ export default function FileBrowser({
     [confirmLeavePreview, onShowTaskAtStep, viewingSegment]
   )
 
-  const chooseView = useCallback((next: ViewMode): void => {
-    setView(next)
+  /** 退出行数搜索（2026-12-31，对齐 svn-git exitLineMode）：清阈值、切回上一个文本搜索模式、恢复偏好视图 */
+  const exitLineMode = useCallback((): void => {
+    setLineQuery('')
+    setLineSubmitted(null)
+    setLineSearch(null)
+    setSearchError(null)
+    setSearchLoading(false)
+    setSearchMode(textSearchModeRef.current)
     try {
-      localStorage.setItem(VIEW_KEY, next)
+      localStorage.setItem(SEARCH_MODE_KEY, textSearchModeRef.current)
     } catch {
       /* 忽略存储异常 */
     }
+    setView(loadView())
   }, [])
+
+  const chooseView = useCallback(
+    (next: ViewMode): void => {
+      // 行数搜索模式（对齐 svn-git）：点「列表/树/浏览」= 退出行数搜索并切到所点视图（2026-12-31）
+      if (searchMode === 'line' && (lineQuery.trim().length > 0 || lineSubmitted !== null)) {
+        setLineQuery('')
+        setLineSubmitted(null)
+        setLineSearch(null)
+        setSearchError(null)
+        setSearchLoading(false)
+        setSearchMode(textSearchModeRef.current)
+        try {
+          localStorage.setItem(SEARCH_MODE_KEY, textSearchModeRef.current)
+        } catch {
+          /* 忽略存储异常 */
+        }
+      }
+      setView(next)
+      try {
+        localStorage.setItem(VIEW_KEY, next)
+      } catch {
+        /* 忽略存储异常 */
+      }
+    },
+    [searchMode, lineQuery, lineSubmitted]
+  )
 
   const onRefresh = useCallback((): void => {
     setNotice(null)
     refresh()
     setTreeKey((value) => value + 1)
+    // 版本库模式：同时重拉版本库改动（2026-12-31）
+    setVcsTick((value) => value + 1)
   }, [refresh])
 
   /** 目录切换时清掉临时视图状态（选中/提示/搜索/预览/路径编辑） */
   const resetBrowseTransient = useCallback((): void => {
     setSelected(null)
+    setDetailRel(null)
     setNotice(null)
     setQuery('')
     setLineQuery('')
+    setLineSubmitted(null)
     setPreviewRel(null)
     setPathEditing(false)
   }, [])
@@ -907,6 +1200,7 @@ export default function FileBrowser({
   const openPreview = useCallback(
     (path: string): void => {
       setSelected(null)
+      setDetailRel(null)
       setNotice(null)
       // 绝对路径（如任务「工作区外」改动文件）：切到它所在目录再预览
       if (isAbsolutePathText(path)) {
@@ -1014,7 +1308,7 @@ export default function FileBrowser({
         if (skipped > 0) parts.push(`跳过 ${skipped} 项`)
         if (failed.length > 0) parts.push(`${failed.length} 项失败：${failed[0]?.error ?? ''}`)
         setNotice(parts.length > 0 ? parts.join('，') : `${actionLabel}完成`)
-        if (okCount === 1 && items[0]?.targetRel) setSelected(items[0].targetRel)
+        if (okCount === 1 && items[0]?.targetRel) selectWithDetail(items[0].targetRel)
       } catch (err) {
         setNotice(`${actionLabel}失败：${errorText(err)}`)
       }
@@ -1041,6 +1335,7 @@ export default function FileBrowser({
       if (!confirmed) return
       const finishDeleted = (text: string): void => {
         if (selected === relToDelete) setSelected(null)
+        if (detailRel === relToDelete) setDetailRel(null)
         if (previewRel === relToDelete) setPreviewRel(null)
         refreshFiles()
         setNotice(text)
@@ -1074,7 +1369,72 @@ export default function FileBrowser({
         setNotice(`删除失败：${errorText(err)}`)
       }
     },
-    [root, selected, previewRel, refreshFiles]
+    [root, selected, detailRel, previewRel, refreshFiles]
+  )
+
+  /** 批量删除（多选菜单；2026-12-31）：回收站不可用时二次确认后彻底删除（逻辑同 deleteEntry） */
+  const deleteEntries = useCallback(
+    async (
+      rels: string[],
+      names: string[],
+      anchorX: number,
+      anchorY: number
+    ): Promise<void> => {
+      if (!root || rels.length === 0) return
+      const api = agentBridge()
+      if (!api?.trashWorkspaceEntries) {
+        setNotice('当前版本不支持删除文件，请重启应用')
+        return
+      }
+      const label =
+        rels.length === 1 ? `「${names[0]}」` : `选中的 ${rels.length} 项`
+      const confirmed = await showConfirm({
+        anchor: { x: anchorX, y: anchorY },
+        title: `删除${label}？`,
+        message: '将移到系统回收站，可在回收站中恢复。',
+        confirmText: '移到回收站',
+        danger: true
+      })
+      if (!confirmed) return
+      const finishDeleted = (text: string): void => {
+        if (selected && rels.includes(selected)) setSelected(null)
+        if (detailRel && rels.includes(detailRel)) setDetailRel(null)
+        if (previewRel && rels.includes(previewRel)) setPreviewRel(null)
+        setMultiSelected(new Set())
+        multiMetaRef.current.clear()
+        refreshFiles()
+        setNotice(text)
+      }
+      try {
+        const result = await api.trashWorkspaceEntries(root, rels, false)
+        if (result.ok) {
+          finishDeleted(rels.length === 1 ? `已把${label}移到回收站` : `已把 ${rels.length} 项移到回收站`)
+          return
+        }
+        if (result.trashUnavailable) {
+          const reason = result.failed?.[0]?.error ? `（${result.failed[0].error}）` : ''
+          const sure = await showConfirm({
+            anchor: { x: anchorX, y: anchorY },
+            title: '回收站不可用，永久删除？',
+            message: `${label}未能移入回收站${reason}。确认后将直接从磁盘删除，不可恢复。`,
+            confirmText: '永久删除',
+            danger: true
+          })
+          if (!sure) return
+          const forced = await api.trashWorkspaceEntries(root, rels, true)
+          if (!forced.ok) {
+            setNotice(forced.error ?? '删除失败')
+            return
+          }
+          finishDeleted(rels.length === 1 ? `已永久删除${label}` : `已永久删除 ${rels.length} 项`)
+          return
+        }
+        setNotice(result.error ?? '删除失败')
+      } catch (err) {
+        setNotice(`删除失败：${errorText(err)}`)
+      }
+    },
+    [root, selected, detailRel, previewRel, refreshFiles]
   )
 
   /** 名称弹窗确认：重命名 / 新建文件 / 新建文件夹 */
@@ -1099,6 +1459,7 @@ export default function FileBrowser({
           const newRel = result.rel ?? name
           setNameDialog(null)
           if (selected === prev) setSelected(newRel)
+          setDetailRel((current) => (current === prev ? newRel : current))
           if (previewRel === prev) setPreviewRel(newRel)
           refreshFiles()
           setNotice(`已重命名为「${name}」`)
@@ -1116,7 +1477,7 @@ export default function FileBrowser({
         }
         setNameDialog(null)
         refreshFiles()
-        if (result.rel) setSelected(result.rel)
+        if (result.rel) selectWithDetail(result.rel)
         setNotice(kind === 'dir' ? `已新建文件夹「${name}」` : `已新建文件「${name}」`)
       } catch (err) {
         setNameError(`${dialog.kind === 'rename' ? '重命名' : '新建'}失败：${errorText(err)}`)
@@ -1205,6 +1566,9 @@ export default function FileBrowser({
       setModeMenuOpen(false)
       if (next === searchMode) return
       searchSeqRef.current += 1
+      if (next !== 'line') textSearchModeRef.current = next
+      // 从行数模式切到别的搜索模式：恢复用户偏好视图（行数模式自动切过树视图；2026-12-31）
+      if (searchMode === 'line' && next !== 'line') setView(loadView())
       setSearchMode(next)
       try {
         localStorage.setItem(SEARCH_MODE_KEY, next)
@@ -1213,6 +1577,7 @@ export default function FileBrowser({
       }
       setQuery('')
       setLineQuery('')
+      setLineSubmitted(null)
       setSearch(null)
       setContentSearch(null)
       setLineSearch(null)
@@ -1307,10 +1672,10 @@ export default function FileBrowser({
     return () => window.clearTimeout(timer)
   }, [searchMode, trimmedQuery, root])
 
-  // 搜索（行数）：合法的行数条件防抖后扫描
+  // 搜索（行数）：回车确认条件后才扫描（2026-12-31，对齐 svn-git：输入中间态不自动扫）
   useEffect(() => {
     if (searchMode !== 'line') return
-    const condition = parseLineCondition(lineQuery)
+    const condition = lineSubmitted ? parseLineCondition(lineSubmitted.raw) : null
     if (!root || !condition) {
       searchSeqRef.current += 1
       setLineSearch(null)
@@ -1326,33 +1691,30 @@ export default function FileBrowser({
     const seq = ++searchSeqRef.current
     setSearchLoading(true)
     setSearchError(null)
-    const timer = window.setTimeout(() => {
-      api
-        .searchLines(root, condition.operator, condition.value)
-        .then((result) => {
-          if (seq !== searchSeqRef.current) return
-          if (result.ok) {
-            setLineSearch({
-              items: result.items,
-              scanned: result.scanned,
-              truncated: Boolean(result.truncated)
-            })
-          } else {
-            setLineSearch(null)
-            setSearchError(result.error)
-          }
-        })
-        .catch((err) => {
-          if (seq !== searchSeqRef.current) return
+    api
+      .searchLines(root, condition.operator, condition.value)
+      .then((result) => {
+        if (seq !== searchSeqRef.current) return
+        if (result.ok) {
+          setLineSearch({
+            items: result.items,
+            scanned: result.scanned,
+            truncated: Boolean(result.truncated)
+          })
+        } else {
           setLineSearch(null)
-          setSearchError(errorText(err))
-        })
-        .finally(() => {
-          if (seq === searchSeqRef.current) setSearchLoading(false)
-        })
-    }, LINE_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [searchMode, lineQuery, root])
+          setSearchError(result.error)
+        }
+      })
+      .catch((err) => {
+        if (seq !== searchSeqRef.current) return
+        setLineSearch(null)
+        setSearchError(errorText(err))
+      })
+      .finally(() => {
+        if (seq === searchSeqRef.current) setSearchLoading(false)
+      })
+  }, [searchMode, lineSubmitted, root])
 
   // 详情框拖动清理
   useEffect(() => {
@@ -1451,7 +1813,7 @@ export default function FileBrowser({
     saveDetailHeight(null)
   }
 
-  const counts = useMemo(() => fileChangeCounts(changes), [changes])
+  const counts = useMemo(() => fileChangeCounts(activeChanges), [activeChanges])
   /**
    * 文件页上下文条统一参数（2026-12-29）：
    * 轮次标签只放在工具栏的轮次选择器里（不在这里重复显示）；这里保留改动计数/累计/标记已处理。
@@ -1470,8 +1832,15 @@ export default function FileBrowser({
     title: taskTitle,
     status: taskStatus,
     counts,
-    totalCount: allCounts.total,
-    ...(viewingSegment ? { changeLabel: '压缩前改动' } : {}),
+    totalCount: effectiveSource === 'vcs' ? undefined : allCounts.total,
+    ...(effectiveSource === 'vcs'
+      ? {
+          changeLabel: '版本库改动',
+          countsScopeTitle: `版本库改动（${vcsType === 'git' ? 'Git' : 'SVN'} 工作副本状态）：新增 ${counts.created} · 修改 ${counts.modified} · 删除 ${counts.deleted}（只读、不含未跟踪文件）`
+        }
+      : viewingSegment
+        ? { changeLabel: '压缩前改动' }
+        : {}),
     // 横幅关闭后的重开入口（2026-12-31）
     extraAction:
       segmentBarHidden && segmentSummaries.length > 0 ? (
@@ -1486,23 +1855,23 @@ export default function FileBrowser({
       ) : undefined,
     // 压缩前对话只读：不提供标记/取消操作（保留已处理 ✓ 状态展示；2026-12-30）
     onAck:
-      taskActive && !viewingSegment && ackTargetRound > 0
+      effectiveSource === 'task' && taskActive && !viewingSegment && ackTargetRound > 0
         ? (): void => {
             if (activeTaskId) {
               void agentBridge()?.ackChanges?.({ id: activeTaskId, round: ackTargetRound })
             }
           }
         : undefined,
-    acked: ackDone,
-    outsideCount: changeOutsideCount,
+    acked: effectiveSource === 'task' && ackDone,
+    outsideCount: effectiveSource === 'vcs' ? undefined : changeOutsideCount,
     // 已处理态按钮可点击取消最近一次处理（2026-12-30）
     onUnack:
-      taskActive && !viewingSegment && ackDone && activeTaskId
+      effectiveSource === 'task' && taskActive && !viewingSegment && ackDone && activeTaskId
         ? (): void => {
             void agentBridge()?.unackChanges?.({ id: activeTaskId })
           }
         : undefined,
-    onShowTask: showTask
+    onShowTask: effectiveSource === 'vcs' ? undefined : showTask
   }
   const segmentBar =
     segmentSummaries.length > 0 && (!segmentBarHidden || viewingSegment) ? (
@@ -1547,19 +1916,21 @@ export default function FileBrowser({
   const filtering = filters.size > 0
   /** 「仅看改动」生效：没选具体类型时平铺列出全部改动 */
   const showingChangesAll = onlyChanges && !filtering
-  /** 改动平铺视图（选中具体改动类型 或 仅看改动） */
+  /** 改动平铺视图（选中具体改动类型 或 仅看改动）；版本库模式默认目录浏览，筛选/仅看改动才列改动（2026-12-31） */
   const changesView = filtering || showingChangesAll
   const lineActive = searchMode === 'line'
   const searching = !lineActive && trimmedQuery.length > 0
-  const matched = useMemo(() => listChangedFiles(changes, filters), [changes, filters])
+  const matched = useMemo(() => listChangedFiles(activeChanges, filters), [activeChanges, filters])
   // 仅看改动时按工作区拆两段（2026-12-30）：工作区内正常展示，工作区外单独分区并标「工作区外」
+  // 版本库改动只识别工作区范围，不拆（2026-12-31）
   const outsidePaths = useMemo(() => {
     const set = new Set<string>()
+    if (effectiveSource === 'vcs') return set
     for (const entry of matched) {
       if (isOutsideWorkspace(entry.path, workspace)) set.add(entry.path)
     }
     return set
-  }, [matched, workspace])
+  }, [matched, workspace, effectiveSource])
   const insideMatched = useMemo(
     () => matched.filter((entry) => !outsidePaths.has(entry.path)),
     [matched, outsidePaths]
@@ -1573,8 +1944,13 @@ export default function FileBrowser({
   const dirItems = useMemo(() => {
     // 隐藏文件开关关闭（默认）：不显示 . 开头的文件和目录（对齐 svn-git）
     const visible = showHidden ? entries : entries.filter((entry) => !entry.name.startsWith('.'))
-    return itemsFromEntries(visible, rel, viewChanges)
-  }, [entries, rel, viewChanges, showHidden])
+    // 版本库模式：不用任务改动角标，改用版本库状态角标（含干净 ✓；2026-12-31）
+    const base =
+      effectiveSource === 'vcs'
+        ? itemsFromEntries(visible, rel, EMPTY_CHANGES)
+        : itemsFromEntries(visible, rel, viewChanges)
+    return applyVcsBadges(base)
+  }, [entries, rel, viewChanges, showHidden, effectiveSource, applyVcsBadges])
   // 文件夹大小（2026-12-27，对齐 svn-git）：浏览目录时对当前目录里的文件夹异步统计（树视图不显示）
   const dirSizeActive = !changesView && !searching && !(lineActive && lineQuery.trim().length > 0)
   const dirPaths = useMemo(
@@ -1597,6 +1973,29 @@ export default function FileBrowser({
     [search, viewChanges]
   )
   const searchTree = useMemo(() => buildItemTree(searchItems), [searchItems])
+  /** 行数搜索结果 → 树（2026-12-31，对齐 svn-git：行数结果固定树视图，行尾显示「N 行」） */
+  const lineItems = useMemo<FileItem[]>(() => {
+    if (!lineSearch) return []
+    return lineSearch.items.map((item) => {
+      const index = item.rel.lastIndexOf('/')
+      const change = viewChanges.get(item.rel)
+      return {
+        rel: item.rel,
+        name: item.name,
+        dir: index >= 0 ? item.rel.slice(0, index) : '',
+        isDir: false,
+        size: item.size,
+        mtime: item.mtime,
+        lineCount: item.lines,
+        ...(change ? { change } : {})
+      }
+    })
+  }, [lineSearch, viewChanges])
+  const lineTree = useMemo(() => buildItemTree(lineItems), [lineItems])
+  // 行数条件提交后自动切树视图（对齐 svn-git；不写 localStorage，不覆盖用户视图偏好；2026-12-31）
+  useEffect(() => {
+    if (lineActive && lineSubmitted && submittedCondition) setView('tree')
+  }, [lineActive, lineSubmitted, submittedCondition])
   /** 当前路径面包屑（2026-12-31）：始终显示当前目录的完整绝对路径分段（工作区内外一致） */
   const absPathInfo = useMemo(() => {
     if (!currentAbs) {
@@ -1656,25 +2055,168 @@ export default function FileBrowser({
     setOnlyChanges(true)
   }, [showingChangesAll])
 
+  /** 目录角标点击定位（2026-12-31，对齐 svn-git locateBadge）：跳到该目录子树里最近修改的该状态条目，
+   *  连续点击同一角标轮转到下一个；进入所在目录并选中（展开详情） */
+  const handleVcsBadgeClick = useCallback(
+    (item: FileItem, code: string): void => {
+      if (!item.isDir || code === 'I') return
+      const candidates = vcsLocateCandidates(vcsEntries ?? [], item.rel, code)
+      if (candidates.length === 0) {
+        setNotice(`目录里没有找到状态为 ${code} 的改动文件`)
+        return
+      }
+      const index = nextLocateIndex(locateIdxRef.current, `${item.rel}::${code}`, candidates.length)
+      const target = candidates[index]
+      if (!target) return
+      const parent = target.path.includes('/') ? target.path.slice(0, target.path.lastIndexOf('/')) : ''
+      setFilters(new Set())
+      setOnlyChanges(false)
+      setNotice(null)
+      setMultiSelected(new Set())
+      multiMetaRef.current.clear()
+      lastClickedRef.current = target.path
+      setRel(parent)
+      selectWithDetail(target.path)
+      setLocateFlash(target.path)
+      if (locateFlashTimerRef.current !== null) window.clearTimeout(locateFlashTimerRef.current)
+      locateFlashTimerRef.current = window.setTimeout(() => {
+        locateFlashTimerRef.current = null
+        setLocateFlash(null)
+      }, 1600)
+    },
+    [vcsEntries, setRel]
+  )
+
+  // 定位后把目标条目滚到视野中间（等待所在目录渲染出来；2026-12-31）
+  useEffect(() => {
+    if (!locateFlash || changesView) return
+    const el = filesRef.current?.querySelector(`[data-rel="${CSS.escape(locateFlash)}"]`)
+    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [locateFlash, rel, entries, changesView])
+
+  /** 点击选择（2026-12-31）：普通点击=单选；Ctrl/Cmd 点击=切换多选；Shift 点击=范围选（按当前视图顺序） */
+  const handleSelectWithEvent = useCallback(
+    (item: FileItem, event: ReactMouseEvent, ordered: FileItem[]): void => {
+      const modifier = event.ctrlKey || event.metaKey
+      if (event.shiftKey && ordered.length > 0) {
+        const anchorRel = lastClickedRef.current ?? selected
+        const anchorIndex = anchorRel ? ordered.findIndex((entry) => entry.rel === anchorRel) : -1
+        const currentIndex = ordered.findIndex((entry) => entry.rel === item.rel)
+        if (anchorIndex >= 0 && currentIndex >= 0) {
+          const from = Math.min(anchorIndex, currentIndex)
+          const to = Math.max(anchorIndex, currentIndex)
+          const picked = ordered.slice(from, to + 1)
+          const next = new Set<string>()
+          for (const entry of picked) {
+            next.add(entry.rel)
+            multiMetaRef.current.set(entry.rel, {
+              name: entry.name,
+              isDir: entry.isDir,
+              ...(entry.deleted ? { deleted: true } : {})
+            })
+          }
+          setMultiSelected(next)
+          setSelected(item.rel)
+          setDetailRel(null)
+          if (!lastClickedRef.current) lastClickedRef.current = item.rel
+          return
+        }
+      }
+      if (modifier || (event.shiftKey && ordered.length === 0)) {
+        // Ctrl/Cmd 点击（树视图无顺序信息时 Shift 也按切换处理）：切换该项多选状态
+        const next = new Set(multiSelected)
+        // 之前是一次普通单击（selected 有值、多选集合还空）：把当前单选一并并入多选
+        // （普通点 A 再 Ctrl 点 B → A、B 两项都选中；2026-12-31）
+        if (next.size === 0 && selected && selected !== item.rel) {
+          next.add(selected)
+          const selectedItem = ordered.find((entry) => entry.rel === selected)
+          multiMetaRef.current.set(
+            selected,
+            selectedItem
+              ? {
+                  name: selectedItem.name,
+                  isDir: selectedItem.isDir,
+                  ...(selectedItem.deleted ? { deleted: true } : {})
+                }
+              : { name: selected.slice(selected.lastIndexOf('/') + 1), isDir: false }
+          )
+        }
+        if (next.has(item.rel)) {
+          next.delete(item.rel)
+          multiMetaRef.current.delete(item.rel)
+        } else {
+          next.add(item.rel)
+          multiMetaRef.current.set(item.rel, {
+            name: item.name,
+            isDir: item.isDir,
+            ...(item.deleted ? { deleted: true } : {})
+          })
+          lastClickedRef.current = item.rel
+        }
+        setMultiSelected(next)
+        setDetailRel(null)
+        if (next.has(item.rel)) setSelected(item.rel)
+        else if (selected === item.rel) setSelected(Array.from(next)[0] ?? null)
+        return
+      }
+      // 普通点击：清多选，保持原选择逻辑
+      setMultiSelected(new Set())
+      multiMetaRef.current.clear()
+      lastClickedRef.current = item.rel
+      if (item.isDir) {
+        if (item.change) selectWithDetail(item.rel)
+        return
+      }
+      selectWithDetail(item.rel)
+    },
+    [selected, multiSelected, selectWithDetail]
+  )
+
   const handlers: FileViewHandlers = {
     selected,
-    onSelect: (item: FileItem) => setSelected(item.rel),
+    multiSelected,
+    onSelectWithEvent: handleSelectWithEvent,
+    onVcsBadgeClick: handleVcsBadgeClick,
+    onSelect: (item: FileItem) => selectWithDetail(item.rel),
     onOpenDir: (item: FileItem) => {
       setSelected(null)
+      setDetailRel(null)
       setNotice(null)
       setRel(item.rel)
     },
     onOpenFile: (item: FileItem) => openPreview(item.rel),
-    onContextMenu: (item: FileItem, x: number, y: number) =>
+    onContextMenu: (item: FileItem, x: number, y: number) => {
+      // 多选（2026-12-31，对齐 svn-git）：右键已选中的某项且 >1 项 → 菜单作用于整个集合；
+      // 右键集合外的项 → 清空多选、只作用该项
+      let multi: Array<{ rel: string; name: string; isDir: boolean }> | undefined
+      if (multiSelected.size > 1 && multiSelected.has(item.rel)) {
+        multi = Array.from(multiSelected).map((rel) => {
+          const meta = multiMetaRef.current.get(rel)
+          return {
+            rel,
+            name: meta?.name ?? rel.slice(rel.lastIndexOf('/') + 1),
+            isDir: meta?.isDir ?? false
+          }
+        })
+      } else if (multiSelected.size > 0) {
+        setMultiSelected(new Set())
+        multiMetaRef.current.clear()
+      }
+      // 右键即选中该项（多选集合内右键保留整批高亮；右键不弹详情面板、已有面板收起；2026-12-31）
+      setSelected(item.rel)
+      setDetailRel(null)
+      lastClickedRef.current = item.rel
       setFileMenu({
         kind: 'item',
         rel: item.rel,
         name: item.name,
         isDir: item.isDir,
         disabled: Boolean(item.deleted),
+        ...(multi ? { multi } : {}),
         x,
         y
       })
+    }
   }
 
   let body: ReactElement
@@ -1686,8 +2228,11 @@ export default function FileBrowser({
     body = <div className="work-files-state">还没有可浏览的工作区。</div>
   } else if (lineActive && lineQuery.trim().length > 0) {
     // 行数模式：输入了阈值才接管主列表区；空输入时照常浏览当前目录（2026-12-27）
+    // 输入有效条件后还要按回车才扫描（2026-12-31 对齐 svn-git）
     if (!lineCondition) {
       body = <div className="work-files-state">{LINE_INPUT_HINT}</div>
+    } else if (!lineSubmitted) {
+      body = <div className="work-files-state">{LINE_ENTER_HINT}</div>
     } else if (searchError) {
       body = <div className="work-files-state error">{searchError}</div>
     } else if (searchLoading && !lineSearch) {
@@ -1700,12 +2245,12 @@ export default function FileBrowser({
       )
     } else {
       body = (
-        <LineResultsView
-          items={lineSearch.items}
+        <ItemTree
+          nodes={lineTree}
+          workspace={root}
           selected={selected}
-          changes={viewChanges}
-          onSelect={setSelected}
-          onOpen={openPreview}
+          onSelectFile={(item) => selectWithDetail(item.rel)}
+          onOpenFile={(item) => openPreview(item.rel)}
         />
       )
     }
@@ -1732,7 +2277,7 @@ export default function FileBrowser({
             nodes={searchTree}
             workspace={root}
             selected={selected}
-            onSelectFile={(item) => setSelected(item.rel)}
+            onSelectFile={(item) => selectWithDetail(item.rel)}
             onOpenFile={(item) => openPreview(item.rel)}
           />
         )
@@ -1750,18 +2295,40 @@ export default function FileBrowser({
           query={trimmedQuery}
           selected={selected}
           changes={changes}
-          onSelect={setSelected}
+          onSelect={selectWithDetail}
           onOpen={openPreview}
         />
       )
     }
   } else if (changesView) {
-    if (matched.length === 0) {
+    if (effectiveSource === 'vcs' && vcsLoading && vcsEntries === null) {
+      body = <div className="work-files-state">正在读取版本库改动…</div>
+    } else if (effectiveSource === 'vcs' && vcsError) {
+      body = (
+        <div className="work-files-state error">
+          <span>{vcsError}</span>
+          <button type="button" className="work-files-tool" onClick={() => setVcsTick((v) => v + 1)}>
+            重试
+          </button>
+        </div>
+      )
+    } else if (matched.length === 0) {
       body = (
         <div className="work-files-state">
           {filters.size > 0
             ? '没有符合筛选条件的改动文件。'
-            : '本任务没有改动任何文件（点「全部」浏览工作区）。'}
+            : effectiveSource === 'vcs'
+              ? vcsLoading
+                ? '正在读取版本库改动…'
+                : (
+                    <span className="work-files-clean-state">
+                      <span className="work-files-clean-mark" aria-hidden="true">
+                        ✓
+                      </span>
+                      工作区没有改动
+                    </span>
+                  )
+              : '本任务没有改动任何文件（点「全部」浏览工作区）。'}
         </div>
       )
     } else if (outsideMatched.length === 0) {
@@ -1791,7 +2358,7 @@ export default function FileBrowser({
           <ChangeTree
             nodes={changeTree}
             selected={selected}
-            onSelectFile={setSelected}
+            onSelectFile={selectWithDetail}
             onOpenFile={openTaskChangeFile}
           />
         )
@@ -1828,7 +2395,7 @@ export default function FileBrowser({
           <ChangeTree
             nodes={tree}
             selected={selected}
-            onSelectFile={setSelected}
+            onSelectFile={selectWithDetail}
             onOpenFile={openTaskChangeFile}
           />
         )
@@ -1880,18 +2447,36 @@ export default function FileBrowser({
   } else if (dirItems.length === 0) {
     body = <div className="work-files-state">这个文件夹是空的。</div>
   } else if (view === 'grid') {
-    body = <FileGrid items={dirItems} workspace={root} dirSizes={dirSizes} {...handlers} />
+    body = (
+      <FileGrid
+        items={dirItems}
+        workspace={root}
+        dirSizes={dirSizes}
+        flashRel={locateFlash}
+        {...handlers}
+      />
+    )
   } else if (view === 'list') {
-    body = <FileList items={dirItems} workspace={root} dirSizes={dirSizes} {...handlers} />
+    body = (
+      <FileList
+        items={dirItems}
+        workspace={root}
+        dirSizes={dirSizes}
+        flashRel={locateFlash}
+        {...handlers}
+      />
+    )
   } else {
     body = (
       <DirTree
         key={`${root}|${treeKey}|${showHidden ? 'h' : 'n'}`}
         items={dirItems}
         workspace={root}
-        changes={viewChanges}
+        changes={effectiveSource === 'vcs' ? EMPTY_CHANGES : viewChanges}
         showHidden={showHidden}
         handlers={handlers}
+        decorate={effectiveSource === 'vcs' ? applyVcsBadges : undefined}
+        flashRel={locateFlash}
       />
     )
   }
@@ -1979,7 +2564,7 @@ export default function FileBrowser({
                   隐藏文件
                 </button>
               </div>
-              {taskActive && rounds.length > 0 ? (
+              {taskActive && effectiveSource === 'task' && rounds.length > 0 ? (
                 <div className="work-files-group work-files-round-group" role="group" aria-label="轮次">
                   <div className="work-files-round-wrap">
                     <button
@@ -2177,46 +2762,114 @@ export default function FileBrowser({
                   </div>
                 </div>
               ) : null}
-              {taskActive ? (
+              {taskActive || vcsAvailable ? (
                 <div className="work-files-group" role="group" aria-label="变更筛选">
-                  {FILTER_DEFS.map((def) => {
-                    const count =
-                      def.key === 'all'
-                        ? counts.total
-                        : def.key === 'modified'
-                          ? counts.modified
-                          : def.key === 'created'
-                            ? counts.created
-                            : counts.deleted
-                    const active = def.key === 'all' ? !changesView : filters.has(def.key)
-                    return (
+                  {vcsAvailable ? (
+                    <>
+                      {taskActive ? (
+                        <button
+                          type="button"
+                          className={`work-files-tool${effectiveSource === 'task' ? ' active' : ''}`}
+                          title="AI 改动：仅统计本任务里 edit_file / write_file / delete_path 成功执行的改动"
+                          onClick={() => setChangeSource('task')}
+                        >
+                          AI 改动
+                        </button>
+                      ) : null}
                       <button
-                        key={def.key}
                         type="button"
-                        className={`work-files-tool${active ? ' active' : ''}`}
-                        title={`${def.label}：${count} 个文件（可多选；仅统计本任务里 edit_file / write_file / delete_path 成功执行的改动）`}
-                        onClick={() => toggleChip(def.key)}
+                        className={`work-files-tool${effectiveSource === 'vcs' ? ' active' : ''}`}
+                        title={`版本库改动（${vcsType === 'git' ? 'Git' : 'SVN'}）：只读查询工作区工作副本的修改文件（不联网、不含未跟踪/忽略文件）${
+                          vcsLoading ? ' · 正在读取…' : ''
+                        }`}
+                        onClick={() => {
+                          if (effectiveSource === 'vcs') {
+                            if (!taskActive) {
+                              setChangeSource('task')
+                              return
+                            }
+                            // 再次点击：重新读取版本库状态（2026-12-31）
+                            setVcsTick((value) => value + 1)
+                            return
+                          }
+                          setFilters(new Set())
+                          setOnlyChanges(false)
+                          setChangeSource('vcs')
+                          // 切入版本库模式时刷新一次，保证拿到最新工作副本状态（2026-12-31）
+                          setVcsTick((value) => value + 1)
+                        }}
                       >
-                        {def.key === 'modified' ? (
-                          <IconDiff />
-                        ) : def.key === 'created' ? (
-                          <IconPlus />
-                        ) : def.key === 'deleted' ? (
-                          <IconClean />
-                        ) : null}
-                        {def.label}
-                        <span className="work-files-tool-num">{count}</span>
+                        版本库改动
+                        <span className="work-files-tool-num">
+                          {vcsType === 'git' ? 'Git' : 'SVN'}
+                        </span>
+                        {vcsLoading ? (
+                          <span
+                            className="work-files-tool-spinner"
+                            title="正在读取版本库状态"
+                            aria-label="正在读取版本库状态"
+                          />
+                        ) : (
+                          <span
+                            className="work-files-tool-num"
+                            title={`版本库改动 ${vcsTotal} 个文件（不含未跟踪/忽略文件）`}
+                          >
+                            {vcsTotal}
+                          </span>
+                        )}
                       </button>
-                    )
-                  })}
-                  <button
-                    type="button"
-                    className={`work-files-tool${showingChangesAll ? ' active' : ''}`}
-                    title={`仅看改动：平铺列出本任务改动的全部文件（新增 ${counts.created} · 修改 ${counts.modified} · 删除 ${counts.deleted}）；再点一次回到目录浏览`}
-                    onClick={toggleOnlyChanges}
-                  >
-                    仅看改动
-                  </button>
+                    </>
+                  ) : null}
+                  {taskActive || effectiveSource === 'vcs' ? (
+                    <>
+                      {FILTER_DEFS.map((def) => {
+                        const count =
+                          def.key === 'all'
+                            ? counts.total
+                            : def.key === 'modified'
+                              ? counts.modified
+                              : def.key === 'created'
+                                ? counts.created
+                                : counts.deleted
+                        const active = def.key === 'all' ? !changesView : filters.has(def.key)
+                        const filterTitle =
+                          effectiveSource === 'vcs'
+                            ? `${def.label}：${count} 个文件（可多选；当前为版本库改动，不含未跟踪文件）`
+                            : `${def.label}：${count} 个文件（可多选；仅统计本任务里 edit_file / write_file / delete_path 成功执行的改动）`
+                        return (
+                          <button
+                            key={def.key}
+                            type="button"
+                            className={`work-files-tool${active ? ' active' : ''}`}
+                            title={filterTitle}
+                            onClick={() => toggleChip(def.key)}
+                          >
+                            {def.key === 'modified' ? (
+                              <IconDiff />
+                            ) : def.key === 'created' ? (
+                              <IconPlus />
+                            ) : def.key === 'deleted' ? (
+                              <IconClean />
+                            ) : null}
+                            {def.label}
+                            <span className="work-files-tool-num">{count}</span>
+                          </button>
+                        )
+                      })}
+                      <button
+                        type="button"
+                        className={`work-files-tool${showingChangesAll ? ' active' : ''}`}
+                        title={
+                          effectiveSource === 'vcs'
+                            ? `仅看改动：平铺列出工作区的版本库改动文件（修改 ${counts.modified} · 新增 ${counts.created} · 删除 ${counts.deleted}，不含未跟踪/未版本化）；再点一次回到目录浏览`
+                            : `仅看改动：平铺列出本任务改动的全部文件（新增 ${counts.created} · 修改 ${counts.modified} · 删除 ${counts.deleted}）；再点一次回到目录浏览`
+                        }
+                        onClick={toggleOnlyChanges}
+                      >
+                        仅看改动
+                      </button>
+                    </>
+                  ) : null}
                 </div>
               ) : null}
               <div className="work-files-group" role="group" aria-label="视图切换">
@@ -2289,10 +2942,21 @@ export default function FileBrowser({
                   value={lineActive ? lineQuery : query}
                   onChange={(event) => {
                     if (lineActive) {
-                      setLineQuery(sanitizeLineQuery(event.target.value))
+                      const next = sanitizeLineQuery(event.target.value)
+                      setLineQuery(next)
+                      // 清空输入 → 退出行数结果（回到目录浏览）；其它输入改动要回车才重新扫描（2026-12-31）
+                      if (next.trim() === '') setLineSubmitted(null)
                       return
                     }
                     setQuery(event.target.value)
+                  }}
+                  onKeyDown={(event) => {
+                    if (!lineActive) return
+                    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                    event.preventDefault()
+                    const condition = parseLineCondition(lineQuery)
+                    // 每次回车都提交新对象（相同条件也重新扫描）；无效条件不搜索（上方显示输入提示）
+                    setLineSubmitted(condition ? { raw: lineQuery, at: Date.now() } : null)
                   }}
                 />
                 {(lineActive ? lineQuery : query) ? (
@@ -2302,8 +2966,12 @@ export default function FileBrowser({
                     aria-label="清空搜索"
                     title="清空搜索"
                     onClick={() => {
-                      if (lineActive) setLineQuery('')
-                      else setQuery('')
+                      if (lineActive) {
+                        setLineQuery('')
+                        setLineSubmitted(null)
+                      } else {
+                        setQuery('')
+                      }
                     }}
                   >
                     ×
@@ -2424,11 +3092,20 @@ export default function FileBrowser({
               </button>
             </div>
           ) : null}
-          {lineActive && lineCondition && lineSearch && !searchLoading ? (
+          {lineActive && submittedCondition && lineSearch && !searchLoading ? (
             <div className="work-files-search-info">
-              {lineConditionText(lineCondition)} · 共 {lineSearch.items.length} 个文件 · 扫描{' '}
+              {lineConditionText(submittedCondition)} · 共 {lineSearch.items.length} 个文件 · 扫描{' '}
               {lineSearch.scanned} 个
               {lineSearch.truncated ? '（结果过多或超时，结果可能不完整）' : ''}
+              {lineStale ? '（条件已改，按回车重新搜索）' : ''}
+              <button
+                type="button"
+                className="work-files-search-exit"
+                title="退出行数搜索（恢复上一个搜索模式与视图）"
+                onClick={exitLineMode}
+              >
+                全部
+              </button>
             </div>
           ) : null}
           {searching && searchMode === 'content' && contentSearch && !searchLoading ? (
@@ -2443,9 +3120,42 @@ export default function FileBrowser({
           {truncated && !changesView && !searching && !lineActive ? (
             <div className="work-files-notice">条目太多，只显示前 2000 项。</div>
           ) : null}
+          {effectiveSource === 'vcs' && vcsShallow && !vcsLoading ? (
+            <div className="work-files-notice">
+              工作副本改动过多，只列出当前目录的直接改动（已降级为浅扫描）。
+            </div>
+          ) : null}
+          {effectiveSource === 'vcs' && vcsError && !changesView ? (
+            <div className="work-files-notice">
+              <span>版本库状态读取失败：{vcsError}</span>
+              <button
+                type="button"
+                className="work-files-tool"
+                onClick={() => setVcsTick((value) => value + 1)}
+              >
+                重试
+              </button>
+            </div>
+          ) : null}
 
           <div
             className="work-files-body"
+            onClick={(event: ReactMouseEvent<HTMLDivElement>) => {
+              // 点空白处清空选中与多选（2026-12-31）
+              const target = event.target as HTMLElement | null
+              if (!target) return
+              const isBlank =
+                target === event.currentTarget ||
+                target.classList.contains('work-files-grid') ||
+                target.classList.contains('work-files-list') ||
+                target.classList.contains('work-files-tree')
+              if (!isBlank) return
+              setSelected(null)
+              setDetailRel(null)
+              setMultiSelected(new Set())
+              multiMetaRef.current.clear()
+              lastClickedRef.current = null
+            }}
             onContextMenu={(event: ReactMouseEvent<HTMLDivElement>) => {
               if (!root) return
               event.preventDefault()
@@ -2455,7 +3165,7 @@ export default function FileBrowser({
             {body}
           </div>
 
-          {taskActive && selected ? (
+          {(taskActive || effectiveSource === 'vcs') && detailRel ? (
             <div
               ref={detailRef}
               className={`work-files-detail-wrap${detailResizing ? ' resizing' : ''}`}
@@ -2471,11 +3181,25 @@ export default function FileBrowser({
                 onDoubleClick={resetDetailHeight}
               />
               <FileDetail
-                path={selected}
-                change={viewChanges.get(selected)}
+                path={detailRel}
+                change={viewChanges.get(detailRel)}
                 rounds={rounds}
-                onClose={() => setSelected(null)}
-                onShowInTask={showTaskAtStep}
+                vcs={
+                  effectiveSource === 'vcs' && vcsType
+                    ? {
+                        type: vcsType,
+                        code: vcsByPath.get(detailRel)?.code ?? '',
+                        loading: vcsDiff?.rel === detailRel ? vcsDiff.loading : true,
+                        output: vcsDiff?.rel === detailRel ? vcsDiff.output : '',
+                        error: vcsDiff?.rel === detailRel ? vcsDiff.error : null
+                      }
+                    : undefined
+                }
+                onClose={() => {
+                  setSelected(null)
+                  setDetailRel(null)
+                }}
+                onShowInTask={effectiveSource === 'vcs' ? undefined : showTaskAtStep}
               />
             </div>
           ) : null}
@@ -2488,6 +3212,25 @@ export default function FileBrowser({
           onClose={() => setFileMenu(null)}
           onCopy={() => {
             if (!root || fileMenu.kind !== 'item') return
+            if (fileMenu.multi && fileMenu.multi.length > 1) {
+              // 多选批量放入应用内剪贴板（已删除的条目没有磁盘实体，跳过；2026-12-31）
+              const items: FileClipItem[] = []
+              for (const entry of fileMenu.multi) {
+                if (multiMetaRef.current.get(entry.rel)?.deleted) continue
+                items.push({
+                  abs: toAbsPath(root, entry.rel),
+                  name: entry.name,
+                  isDir: entry.isDir
+                })
+              }
+              if (items.length === 0) {
+                setNotice('选中的都是已删除文件，无法复制')
+                return
+              }
+              setClipboard(items)
+              saveFileClipboard(items)
+              return
+            }
             const item: FileClipItem = {
               abs: toAbsPath(root, fileMenu.rel),
               name: fileMenu.name,
@@ -2496,7 +3239,19 @@ export default function FileBrowser({
             const next = [item]
             setClipboard(next)
             saveFileClipboard(next)
-            setNotice(`已复制「${item.name}」，到目标目录右键粘贴`)
+          }}
+          onCopyPath={(rels) => {
+            if (!root) return
+            const paths = rels.map((rel) => toAbsPath(root, rel))
+            copyText(paths.join('\n'))
+          }}
+          onCopyCurrentPath={() => {
+            if (!root) return
+            copyText(toAbsPath(root, rel))
+          }}
+          onOpenFileManager={() => {
+            if (!root) return
+            void openPath(toAbsPath(root, rel))
           }}
           onPaste={(destRel) => {
             if (clipboard.length === 0) {
@@ -2517,6 +3272,21 @@ export default function FileBrowser({
           }}
           onDelete={() => {
             if (fileMenu.kind !== 'item') return
+            if (fileMenu.multi && fileMenu.multi.length > 1) {
+              // 多选批量删除：跳过已删除条目（2026-12-31）
+              const entries = fileMenu.multi.filter((entry) => !multiMetaRef.current.get(entry.rel)?.deleted)
+              if (entries.length === 0) {
+                setNotice('选中的都是已删除文件，无法删除')
+                return
+              }
+              void deleteEntries(
+                entries.map((entry) => entry.rel),
+                entries.map((entry) => entry.name),
+                fileMenu.x,
+                fileMenu.y
+              )
+              return
+            }
             void deleteEntry(fileMenu.rel, fileMenu.name, fileMenu.x, fileMenu.y)
           }}
           onNew={(kind) => {

@@ -57,7 +57,12 @@ export type {
   WorkspaceEntryResult,
   WorkspaceTrashFailedItem,
   WorkspaceTrashResult,
-  WorkspaceCreateKind
+  WorkspaceCreateKind,
+  VcsType,
+  VcsEntry,
+  VcsInfoResult,
+  VcsStatusResult,
+  VcsDiffResult
 } from '../../agent/types'
 export type {
   AgentMemoryGroup,

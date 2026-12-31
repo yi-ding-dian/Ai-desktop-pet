@@ -53,7 +53,8 @@
     "test:mcp": "esbuild electron/mcp/mcp.test.ts --bundle --platform=node --format=esm --outfile=out/tests/mcp.test.mjs && node out/tests/mcp.test.mjs",
     "test:work-files": "esbuild src/work/files/lib/file-changes.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-files.test.mjs && esbuild src/work/files/lib/search-utils.test.ts --bundle --platform=node --format=esm --outfile=out/tests/work-files-search.test.mjs && node out/tests/work-files.test.mjs && node out/tests/work-files-search.test.mjs",
     "test:agent-files": "esbuild electron/agent/workspace/workspace-files.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-files.test.mjs && node out/tests/agent-files.test.mjs",
-    "test:agent-runtime": "esbuild electron/agent/runtime/active-timer.test.ts --bundle --platform=node --format=esm --outfile=out/tests/active-timer.test.mjs && esbuild electron/agent/runtime/session-skills.test.ts --bundle --platform=node --format=esm --outfile=out/tests/session-skills.test.mjs && esbuild electron/agent/runtime/reminders-bridge.test.ts --bundle --platform=node --format=esm --outfile=out/tests/reminders-bridge.test.mjs && esbuild electron/agent/runtime/reflection-runner.test.ts --bundle --platform=node --format=esm --outfile=out/tests/reflection-runner.test.mjs && node out/tests/active-timer.test.mjs && node out/tests/session-skills.test.mjs && node out/tests/reminders-bridge.test.mjs && node out/tests/reflection-runner.test.mjs"
+    "test:agent-runtime": "esbuild electron/agent/runtime/active-timer.test.ts --bundle --platform=node --format=esm --outfile=out/tests/active-timer.test.mjs && esbuild electron/agent/runtime/session-skills.test.ts --bundle --platform=node --format=esm --outfile=out/tests/session-skills.test.mjs && esbuild electron/agent/runtime/reminders-bridge.test.ts --bundle --platform=node --format=esm --outfile=out/tests/reminders-bridge.test.mjs && esbuild electron/agent/runtime/reflection-runner.test.ts --bundle --platform=node --format=esm --outfile=out/tests/reflection-runner.test.mjs && node out/tests/active-timer.test.mjs && node out/tests/session-skills.test.mjs && node out/tests/reminders-bridge.test.mjs && node out/tests/reflection-runner.test.mjs",
+    "test:vcs": "esbuild electron/agent/workspace/vcs/vcs.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-vcs.test.mjs && esbuild src/work/files/lib/vcs-badges.test.ts --bundle --platform=node --format=esm --outfile=out/tests/vcs-badges.test.mjs && esbuild src/work/files/lib/vcs-locate.test.ts --bundle --platform=node --format=esm --outfile=out/tests/vcs-locate.test.mjs && node out/tests/agent-vcs.test.mjs && node out/tests/vcs-badges.test.mjs && node out/tests/vcs-locate.test.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "^1.12.0",
@@ -74,6 +75,7 @@
   },
   "dependencies": {
     "@types/three": "^0.186.0",
+    "fast-xml-parser": "^5.12.2",
     "highlight.js": "^11.12.0",
     "markdown-it": "^15.0.2",
     "react": "^18.3.1",

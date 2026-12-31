@@ -605,3 +605,86 @@ export function IconRename({ size = 14, className }: PetIconProps): ReactElement
     </svg>
   )
 }
+
+/** 复制：双页（移植自 svn-git ui/icons.tsx；右键菜单「复制 / 复制完整路径」用） */
+export function IconCopy({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={className}
+      aria-hidden="true"
+      style={{ verticalAlign: 'middle', flexShrink: 0 }}
+    >
+      <rect x="8" y="8" width="12" height="12" rx="2" fill="#6e7681" />
+      <rect x="4.5" y="4.5" width="11.5" height="11.5" rx="2" fill="#dbeafe" stroke="#58a6ff" strokeWidth="1.6" />
+    </svg>
+  )
+}
+
+/** 粘贴：剪贴板（浅蓝板 + 琥珀夹子 + 蓝线条；移植自 svn-git ui/icons.tsx） */
+export function IconPaste({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={className}
+      aria-hidden="true"
+      style={{ verticalAlign: 'middle', flexShrink: 0 }}
+    >
+      <path
+        d="M9 4H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"
+        fill="#dbeafe"
+        stroke="#58a6ff"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path d="M9 12.5h6M9 16h4" stroke="#58a6ff" strokeWidth="1.6" strokeLinecap="round" />
+      <rect x="9" y="2" width="6" height="4" rx="1.2" fill="#e0b25c" />
+    </svg>
+  )
+}
+
+/** 新建文件：蓝色文件页（移植自 svn-git ui/icons.tsx） */
+export function IconFile({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={className}
+      aria-hidden="true"
+      style={{ verticalAlign: 'middle', flexShrink: 0 }}
+    >
+      <path d="M6 3.5h8l4 4V20a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 20V5a1.5 1.5 0 0 1 1-1.5z" fill="#58a6ff" />
+      <path d="M14 3.5l4 4h-4z" fill="#dbeafe" />
+      <path d="M8.5 12h7M8.5 15.5h7" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 删除：红色垃圾桶（移植自 svn-git ui/icons.tsx；危险操作统一红色） */
+export function IconTrash({ size = 14, className }: PetIconProps): ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={className}
+      aria-hidden="true"
+      style={{ verticalAlign: 'middle', flexShrink: 0 }}
+    >
+      <defs>
+        <linearGradient id="pet-ic-trash" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f85149" />
+          <stop offset="1" stopColor="#da3633" />
+        </linearGradient>
+      </defs>
+      <path d="M8.5 3h7l.8 2H20v2H4V5h3.7z" fill="url(#pet-ic-trash)" />
+      <path d="M6 8.2h12l-1 12A1.9 1.9 0 0 1 15.1 22H8.9A1.9 1.9 0 0 1 7 20.2z" fill="url(#pet-ic-trash)" />
+      <path d="M10.2 11.5v7M13.8 11.5v7" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" opacity=".9" />
+    </svg>
+  )
+}

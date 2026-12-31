@@ -67,6 +67,7 @@ export function ContentHitsView({
         return (
           <div
             key={`${hit.path}:${hit.line}`}
+            data-rel={hit.path}
             role="listitem"
             className={`work-files-hit${selected === hit.path ? ' selected' : ''}`}
             title={`${hit.path}:${hit.line}`}

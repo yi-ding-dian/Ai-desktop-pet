@@ -39,7 +39,10 @@ import type {
   WorkspaceCopyConflictResult,
   WorkspaceEntryResult,
   WorkspaceTrashResult,
-  WorkspaceCreateKind
+  WorkspaceCreateKind,
+  VcsInfoResult,
+  VcsStatusResult,
+  VcsDiffResult
 } from './agent'
 import type {
   BallAnimationCommand,
@@ -482,6 +485,12 @@ export interface PetBridgeApi {
     getMcpStatus(connect?: boolean, serverId?: string): Promise<McpServerStatus[]>
     /** 工作区目录只读列表（文件标签浏览用；rel 为相对工作区的路径，根目录传 ''） */
     listDir(workspace: string, rel?: string): Promise<WorkspaceDirResult>
+    /** 工作区所属版本库类型（Git/SVN 自动识别；null = 不是版本库；2026-12-31） */
+    vcsInfo(workspace: string): Promise<VcsInfoResult>
+    /** 工作区版本库改动列表（SVN/Git 自动识别；只读、不联网、不含未跟踪文件；2026-12-31） */
+    vcsStatus(workspace: string): Promise<VcsStatusResult>
+    /** 单文件版本库 diff（SVN/Git 自动识别；2026-12-31） */
+    vcsDiff(workspace: string, rel: string): Promise<VcsDiffResult>
     /** 工作区文件夹总大小（网格/列表异步显示；force=true 跳过主进程 30 秒缓存重新扫描） */
     dirSize(workspace: string, rel?: string, force?: boolean): Promise<WorkspaceDirSizeResult>
     /** 工作区文件名搜索（只搜文件不搜目录；跳过依赖/隐藏目录；最多 200 条） */

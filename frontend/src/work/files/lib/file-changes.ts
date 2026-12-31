@@ -42,6 +42,8 @@ export interface FileChangeEntry {
   deleted: number
   /** 涉及步骤（按发生顺序） */
   steps: FileChangeStepRef[]
+  /** 版本库改动的原始状态码（仅「版本库改动」模式有值：M/A/D/C/R/!；2026-12-31） */
+  vcsCode?: string
 }
 
 export type FileChangeMap = Map<string, FileChangeEntry>
@@ -126,6 +128,41 @@ export function fileChangeLetter(kind: FileChangeStatus): string {
   if (kind === 'created') return 'A'
   if (kind === 'deleted') return 'D'
   return 'M'
+}
+
+/** 版本库统一状态码 → 现有三类改动状态（M 修改 / A·R 新增 / D·! 删除 / C·~ 归修改） */
+export function vcsCodeToStatus(code: string): FileChangeStatus {
+  if (code === 'A' || code === 'R') return 'created'
+  if (code === 'D' || code === '!') return 'deleted'
+  return 'modified'
+}
+
+/** 版本库统一状态码中文名 */
+export function vcsCodeLabel(code: string): string {
+  switch (code) {
+    case 'M':
+      return '修改'
+    case 'A':
+      return '新增'
+    case 'D':
+      return '删除'
+    case 'C':
+      return '冲突'
+    case 'R':
+      return '替换'
+    case '!':
+      return '缺失'
+    case '~':
+      return '类型变更'
+    case '?':
+      return '未跟踪'
+    case 'I':
+      return '已忽略'
+    case 'X':
+      return '外部引用'
+    default:
+      return '变更'
+  }
 }
 
 /** 状态中文名 */
