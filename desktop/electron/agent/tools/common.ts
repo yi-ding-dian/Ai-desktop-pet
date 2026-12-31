@@ -11,9 +11,11 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
-import type { AgentSourceItem, ExecutionMode } from '../types'
+import type { ExecutionMode } from '../types'
 import type { SandboxState } from '../sandbox/plan'
 import type { SandboxSpawn } from './shell'
+import type { SearchToolResult } from '../../local-server/shared/types'
+import type { ExtractedDocument } from '../conversation/file-extract'
 
 /** 单文件读取上限（字节） */
 export const READ_LIMIT_BYTES = 1024 * 1024
@@ -50,35 +52,6 @@ export const SKIP_DIRS = new Set([
   '.cache'
 ])
 
-/** 内部端点返回的单个文件（文本正文或图片 data URL，二选一） */
-export interface InternalFilePayload {
-  name: string
-  text: string
-  chars: number
-  imageUrl: string | null
-  mime: string | null
-}
-
-/** 内部端点统一回执（联网搜索 / 抓取 / 文件抽取 / 任务配置；蛇形结果由后端转成驼峰） */
-export interface InternalResult {
-  ok: boolean
-  code?: string
-  message?: string
-  modelContent?: string
-  /** 结构化来源（引用悬浮卡片用；搜索失败时为空） */
-  sources?: AgentSourceItem[]
-  /** 文件抽取端点返回的文件列表（成功时） */
-  files?: InternalFilePayload[]
-  /** 任务配置端点的默认工作区（空串 = 平台默认） */
-  defaultWorkspace?: string
-  /** 任务配置端点的思考强度（low / high / max） */
-  thinkingLevel?: string
-  /** 任务配置端点的自动压缩开关（2026-12-25；缺省 true） */
-  autoCompact?: boolean
-  /** 配置读取/校验失败（任务配置端点）；此时 defaultWorkspace 不可信 */
-  configError?: boolean
-}
-
 export interface ToolContext {
   /** 工作区 realpath（已校验） */
   workspace: string
@@ -86,8 +59,12 @@ export interface ToolContext {
   extraReadPaths?: string[]
   /** 模型维护的待办清单回调 */
   onTodo: (items: Array<{ text: string; status: 'pending' | 'active' | 'done' }>) => void
-  /** 调后端内部端点（主进程注入；离线自测不提供） */
-  callInternal?: (path: string, body: Record<string, unknown>) => Promise<InternalResult>
+  /** 联网搜索（主进程注入 local-server 实现；离线自测不提供） */
+  webSearch?: (query: string) => Promise<SearchToolResult>
+  /** 网页抓取（主进程注入 local-server 实现） */
+  webFetch?: (url: string) => Promise<SearchToolResult>
+  /** 抽取 PDF/Word/Excel 文档正文（主进程注入 local-server 实现） */
+  extractDocument?: (filePath: string, pages?: string) => Promise<ExtractedDocument>
   /** 向用户提问（ask_user；主进程注入，返回 null 表示没答/被取消） */
   askUser?: (question: string, options: string[]) => Promise<string | null>
   /** 移入系统回收站（delete_path；主进程注入，离线测试用桩） */

@@ -24,6 +24,8 @@ function check(name: string, fn: () => void | Promise<void>): Promise<void> {
 async function main(): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'pet-restore-'))
   process.env.PET_TEST_USER_DATA = dir
+  process.env.PET_DATA_DIR = dir
+  delete process.env.PET_LLM_KEY
   // 只有 import 成功后才赋值；finally 里按可能为空处理
   let agentService!: (typeof import('../service'))['agentService']
   try {
@@ -92,27 +94,8 @@ async function main(): Promise<void> {
     })
 
     await check('重启恢复：按 transcript 重建的上下文里有旧消息', async () => {
-      const { backendManager } = await import('../../backend-process')
-      const manager = backendManager as unknown as {
-        internalToken?: string
-        port?: number
-        state?: string
-      }
-      manager.internalToken = 'test-token'
-      manager.port = 9
-      manager.state = 'ready'
-      const realFetch = globalThis.fetch
-      // 只替身「取 Key」这一步，buildAgent 本身不联网
-      globalThis.fetch = (async () =>
-        new Response(
-          JSON.stringify({
-            configured: true,
-            key: 'test-key',
-            baseUrl: '',
-            model: 'deepseek-chat'
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        )) as typeof fetch
+      // local-server 的读取链：环境变量 PET_LLM_KEY 提供 key（不联网、不读真实 keyring）
+      process.env.PET_LLM_KEY = 'test-key'
       try {
         const service = agentService as unknown as {
           sessions: Map<
@@ -131,18 +114,23 @@ async function main(): Promise<void> {
         // 清掉已挂载的 Agent，下一步继续走「没有 Agent → 尝试恢复」
         session.agent = null
       } finally {
-        globalThis.fetch = realFetch
-        manager.internalToken = undefined
-        manager.port = undefined
-        manager.state = 'starting'
+        delete process.env.PET_LLM_KEY
       }
     })
 
     await check('重启恢复：追问会尝试重建 Agent（不是「上下文已释放」）', async () => {
-      const result = await agentService.followUp({ text: '继续' })
-      assert.equal(result.ok, false)
-      assert.ok(result.error)
-      assert.equal(result.error?.includes('上下文已释放'), false, result.error)
+      // 无 key 场景：把 D-Bus 指向不存在的总线，keyring 读取失败且无兜底文件 → fetchLlmKey 抛未配置
+      const prevBus = process.env.DBUS_SESSION_BUS_ADDRESS
+      process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/nonexistent-pet-test-bus'
+      try {
+        const result = await agentService.followUp({ text: '继续' })
+        assert.equal(result.ok, false)
+        assert.ok(result.error)
+        assert.equal(result.error?.includes('上下文已释放'), false, result.error)
+      } finally {
+        if (prevBus === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS
+        else process.env.DBUS_SESSION_BUS_ADDRESS = prevBus
+      }
     })
 
     await check('没有 transcript 的旧任务：只能回看', () => {

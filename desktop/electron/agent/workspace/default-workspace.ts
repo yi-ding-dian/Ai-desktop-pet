@@ -13,7 +13,7 @@
 import { app } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { callInternal, callInternalGet } from '../model/internal-api'
+import { getAgentConfig, setAgentConfig } from '../../local-server/modules/config'
 import {
   DEFAULT_WORKSPACE_DIR_NAME,
   defaultWorkspaceBase,
@@ -45,7 +45,7 @@ function hostPaths(): DefaultWorkspaceHost {
  * - 后端明确说配置坏了（configError）→ 标记 invalid，由调用方报错，不静默换目录。
  */
 async function configuredWorkspace(): Promise<{ value: string; invalid: boolean }> {
-  const result = await callInternalGet('/internal/agent-config')
+  const result = getAgentConfig()
   if (result.configError) return { value: '', invalid: true }
   return { value: (result.defaultWorkspace ?? '').trim(), invalid: false }
 }
@@ -86,7 +86,7 @@ export async function saveDefaultWorkspace(
 ): Promise<{ ok: boolean; error?: string }> {
   const text = (path ?? '').trim()
   try {
-    const result = await callInternal('/internal/agent-config', { defaultWorkspace: text })
+    const result = setAgentConfig({ defaultWorkspace: text })
     if (!result.ok) return { ok: false, error: result.message || '保存默认工作区失败' }
     return { ok: true }
   } catch (err) {

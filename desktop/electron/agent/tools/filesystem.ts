@@ -123,8 +123,8 @@ export function createReadFile(root: string, ctx: ToolContext): AgentTool {
 
       // PDF / Office：统一交给后端抽取（同一套解析与文案）；文本仍走本地快路径
       if (isDocumentPath(abs) || looksLikePdf(abs)) {
-        if (!ctx.callInternal) throw new Error('当前环境不支持读取 PDF/Office 文件')
-        const document = await extractDocument(abs, ctx.callInternal, p.pages)
+        if (!ctx.extractDocument) throw new Error('当前环境不支持读取 PDF/Office 文件')
+        const document = await extractDocument(abs, ctx.extractDocument, p.pages)
         const header = `文档「${document.name}」已提取 ${document.chars} 字：\n\n`
         const budgetBytes = READ_MAX_OUTPUT_TOKENS * APPROX_BYTES_PER_TOKEN
         const full = header + document.text

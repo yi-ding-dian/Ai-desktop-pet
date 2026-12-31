@@ -7,7 +7,8 @@
  *  - 刷新失败保留上一次成功的余额，界面不会突然变成 —。
  */
 import type { AgentLlmStatus } from '../types'
-import { internalEndpoint } from './internal-api'
+import { getLlmStatusPayload, switchLlm } from '../../local-server/modules/llm'
+import { setAgentConfig } from '../../local-server/modules/config'
 import { normalizeThinkingLevel, thinkingLevelsForModel } from '../core/pi'
 
 /** 自动刷新间隔：10 分钟 */
@@ -20,7 +21,6 @@ export const LLM_STATUS_REFRESH_MS = 10 * 60 * 1000
 const RETRY_AFTER_ERROR_MS = 15 * 1000
 /** 两次请求的最小间隔（防连点） */
 const MIN_REQUEST_GAP_MS = 5 * 1000
-const REQUEST_TIMEOUT_MS = 15 * 1000
 
 export type LlmStatusListener = (status: AgentLlmStatus) => void
 
@@ -175,18 +175,12 @@ export class LlmStatusMonitor {
   private async doRefresh(): Promise<AgentLlmStatus> {
     this.lastAttempt = Date.now()
     try {
-      const { url, token } = internalEndpoint('/internal/llm-status')
-      const response = await fetch(url, {
-        headers: { 'X-Pet-Internal-Token': token },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-      })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const payload = (await response.json()) as Partial<AgentLlmStatus>
-      const merged = mergeLlmStatus(this.status, payload, Date.now())
+      const payload = await getLlmStatusPayload()
+      const merged = mergeLlmStatus(this.status, payload as unknown as Partial<AgentLlmStatus>, Date.now())
       this.status = { ...merged, thinkingLevels: thinkingLevelsForModel(merged.model) }
       this.clearRetry()
     } catch (err) {
-      // 后端未就绪/网络错误：保留上次余额，只记录原因
+      // 配置/网络异常：保留上次余额，只记录原因
       this.status = {
         ...this.status,
         code: 'unreachable',
@@ -203,22 +197,7 @@ export class LlmStatusMonitor {
   async setThinkingLevel(level: string): Promise<{ ok: boolean; error?: string }> {
     const normalized = normalizeThinkingLevel(level)
     try {
-      const { url, token } = internalEndpoint('/internal/agent-config')
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Pet-Internal-Token': token
-        },
-        body: JSON.stringify({ thinkingLevel: normalized }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-      })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const data = (await response.json()) as {
-        ok?: boolean
-        message?: string
-        thinkingLevel?: string
-      }
+      const data = setAgentConfig({ thinkingLevel: normalized })
       if (!data.ok) throw new Error(data.message || '保存思考强度失败')
       this.status = {
         ...this.status,
@@ -247,31 +226,13 @@ export class LlmStatusMonitor {
     return this.postLlmSwitch({ profileId: id })
   }
 
-  /** 内部端点 /internal/llm-switch：校验 + 写盘 + 后端热更（含对话/搜索的 runtime）。 */
+  /** 切模型 / 切档案：校验 + 写 config.toml（Python 对话进程监听文件热更 runtime）。 */
   private async postLlmSwitch(
     body: Record<string, string>
   ): Promise<{ ok: boolean; error?: string }> {
     try {
-      const { url, token } = internalEndpoint('/internal/llm-switch')
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Pet-Internal-Token': token
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-      })
-      const data = (await response.json().catch(() => ({}))) as {
-        ok?: boolean
-        error?: string
-        message?: string
-        model?: string
-        activeProfile?: string
-      }
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || data.message || `HTTP ${response.status}`)
-      }
+      const data = await switchLlm(body)
+      if (!data.ok) throw new Error(data.error || '切换失败')
       // 立即反映模型/档案（余额等由随后 refresh 校准）
       if (data.model) {
         const model = data.model

@@ -12,6 +12,7 @@ import { IPC, IPC_EVENTS, type PetScaleApplyResult } from './ipc/channels'
 import { createClickThrough, type ClickThrough } from './window/click-through'
 import { resolveCursorSource } from './window/platform/cursor-source'
 import { backendManager } from './backend-process'
+import { configureDataDir } from './local-server/shared/paths'
 import { createTray, destroyTrayMenu } from './tray'
 import {
   runHideAnimation,
@@ -356,6 +357,8 @@ if (!app.requestSingleInstanceLock()) {
     // 确认气泡依赖 bubble 域，故放在 initBubble 之后）
     initLauncher(petWin)
     // 后端子进程与窗口并行启动（design §3.4）；就绪后经 IPC 下发 port/token
+    // local-server 本地模块（配置/密钥读写）与 Python 后端共用同一 userData 目录
+    configureDataDir(app.getPath('userData'))
     backendManager.start()
 
     // dev/排障逃生门：PET_TEACHING_AUTOSTART=1 → ready 3s 后自动进入教学模式

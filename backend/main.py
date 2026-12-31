@@ -25,6 +25,7 @@ from loguru import logger
 
 from backend import __version__
 from backend.application.chat_pipeline import ChatPipeline
+from backend.application.config_watcher import ConfigWatcher
 from backend.application.memory_service import MemoryService
 from backend.application.memory_book_service import MemoryBookService
 from backend.application.runtime import Runtime
@@ -224,12 +225,19 @@ async def _serve(
         await asyncio.sleep(0.02)
 
     port = _bound_port(server)
+    watcher: ConfigWatcher | None = None
     if runtime is not None:
         runtime.start_services()
+        # 2026-12-31（阶段 1 过渡）：主进程 Node local-server 直接写 config.toml，
+        # 监听文件变化并对运行时热重装配（阶段 4 删除 Python 后一并移除）
+        watcher = ConfigWatcher(runtime)
+        watcher.start()
     emit_ready(port, token=token if dev_mode else None)
     try:
         await serve_task
     finally:
+        if watcher is not None:
+            await watcher.stop()
         if runtime is not None:
             await runtime.stop_services()
 

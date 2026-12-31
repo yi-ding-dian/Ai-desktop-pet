@@ -108,22 +108,17 @@ async function main(): Promise<void> {
     await assert.rejects(() => run('read_file', { path: '../secret.txt' }))
   })
 
-  await check('read_file 对 PDF 走后端端点并透传页范围', async () => {
+  await check('read_file 对 PDF 走文档抽取并透传页范围', async () => {
     const pdfPath = path.join(root, 'doc.pdf')
     fs.writeFileSync(pdfPath, 'stub')
-    const calls: Array<{ path: string; body: Record<string, unknown> }> = []
+    const calls: Array<{ path: string; pages?: string }> = []
     const pdfTools = new Map(
       createTools({
         workspace: root,
         onTodo: () => undefined,
-        callInternal: async (endpoint, body) => {
-          calls.push({ path: endpoint, body })
-          return {
-            ok: true,
-            files: [
-              { name: 'doc.pdf', text: '— 第 3 页 —\n你好', chars: 9, imageUrl: null, mime: null }
-            ]
-          }
+        extractDocument: async (filePath, pages) => {
+          calls.push({ path: filePath, pages })
+          return { name: 'doc.pdf', text: '— 第 3 页 —\n你好', chars: 9 }
         }
       }).map((tool) => [tool.name, tool])
     )
@@ -136,9 +131,7 @@ async function main(): Promise<void> {
       .join('\n')
     assert.match(text, /文档「doc\.pdf」已提取 9 字/)
     assert.match(text, /你好/)
-    assert.deepEqual(calls, [
-      { path: '/internal/files/extract', body: { paths: [pdfPath], pages: '3' } }
-    ])
+    assert.deepEqual(calls, [{ path: pdfPath, pages: '3' }])
     fs.unlinkSync(pdfPath)
   })
 
@@ -558,20 +551,26 @@ async function main(): Promise<void> {
     assert.match(describeToolCall('web_fetch', { url: 'https://example.com' }, root).title, /example\.com/)
   })
 
-  await check('联网工具：经注入的内部端点调用并回传资料', async () => {
-    const calls: Array<{ path: string; body: Record<string, unknown> }> = []
+  await check('联网工具：经注入的搜索/抓取能力调用并回传资料', async () => {
+    const searchCalls: string[] = []
+    const fetchCalls: string[] = []
+    const stubResult = {
+      ok: true,
+      code: 'search_ok',
+      message: '已联网搜索：1 条结果',
+      modelContent: '[联网搜索结果] 示例'
+    }
     const webTools = new Map(
       createTools({
         workspace: root,
         onTodo: () => undefined,
-        callInternal: async (path, body) => {
-          calls.push({ path, body })
-          return {
-            ok: true,
-            code: 'search_ok',
-            message: '已联网搜索：1 条结果',
-            modelContent: '[联网搜索结果] 示例'
-          }
+        webSearch: async (query) => {
+          searchCalls.push(query)
+          return stubResult
+        },
+        webFetch: async (url) => {
+          fetchCalls.push(url)
+          return stubResult
         }
       }).map((tool) => [tool.name, tool])
     )
@@ -583,12 +582,12 @@ async function main(): Promise<void> {
       .map((block) => block.text)
       .join('\n')
     assert.equal(text, '[联网搜索结果] 示例')
-    assert.deepEqual(calls, [{ path: '/internal/search', body: { query: '天气' } }])
+    assert.deepEqual(searchCalls, ['天气'])
 
     const fetch = webTools.get('web_fetch')
     assert.ok(fetch)
     await fetch.execute('test', { url: 'https://example.com' }, undefined, undefined)
-    assert.deepEqual(calls[1], { path: '/internal/fetch', body: { url: 'https://example.com' } })
+    assert.deepEqual(fetchCalls, ['https://example.com'])
   })
 
   await check('ask_user：经注入回调返回选择 / 未回答', async () => {

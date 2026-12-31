@@ -7,7 +7,7 @@ import {
   extractDocument,
   isDocumentPath,
   looksLikePdf,
-  type InternalCaller
+  type DocumentExtractor
 } from './file-extract'
 import {
   IMAGE_MIME,
@@ -48,12 +48,12 @@ export function normalizeAttachments(
  *  - 文本/代码 → 读取内容内联（单文件 2 万字上限）
  *  - 其它 → 只给路径（模型读不了）
  *
- * ``callInternal`` 由主进程注入；离线自测没有后端时，文档走"读不了"的提示。
+ * ``extractDoc`` 由主进程注入（local-server 抽取能力）；离线自测没有它时，文档走"读不了"的提示。
  */
 export async function buildPrompt(
   text: string,
   attachments: AgentAttachment[],
-  callInternal?: InternalCaller
+  extractDoc?: DocumentExtractor
 ): Promise<{ text: string; images: ImageContent[] }> {
   const parts: string[] = [text]
   const images: ImageContent[] = []
@@ -85,12 +85,12 @@ export async function buildPrompt(
         continue
       }
       if (isDocumentPath(item.path) || looksLikePdf(item.path)) {
-        if (!callInternal) {
+        if (!extractDoc) {
           parts.push(`（附件 ${label(item)} 是 PDF/Office 文档，当前环境读不了内容）`)
           continue
         }
         try {
-          const document = await extractDocument(item.path, callInternal)
+          const document = await extractDocument(item.path, extractDoc)
           parts.push(
             `<附件 ${attachTag(item)}>\n${clipText(document.text, MAX_INLINE_TEXT)}\n</附件>`
           )

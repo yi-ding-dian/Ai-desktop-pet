@@ -170,7 +170,7 @@ backend/                       阶段性保留，阶段 4 删除
    （pet.db / pet.db-wal / config.toml / logs / agent-* / mcp / 记忆与 transcripts）。
 3. 分支 `feat/backend-to-node`；每阶段完成提交一次；验收结果记入 `record.md`。
 
-### 阶段 1：`/internal/*` 迁到 Node（让任务模式彻底脱离 Python）★优先
+### 阶段 1：`/internal/*` 迁到 Node（让任务模式彻底脱离 Python）★优先 · 已完成（2026-12-31）
 
 范围（Python 源 → Node 目标 `desktop/electron/local-server/` 下按业务域归位）：
 
@@ -196,6 +196,27 @@ backend/                       阶段性保留，阶段 4 删除
   样本断言对照）；`npm run typecheck`；现有 `test:agent*` 全过
 - 跑一轮任务模式（含 web_search 工具、附件抽取、切换模型），不依赖 Python 的 /internal；日志无 502/连接错误
 - Python 后端保留继续服务对话/宠物（阶段 1 不改 WS）
+
+实施结果（2026-12-31）：
+
+- 新增 `desktop/electron/local-server/`（按业务域）：`shared/{paths,config,secrets,types}.ts`、
+  `modules/llm/{key,status,switch,index}.ts`、`modules/config/index.ts`、`modules/search/{provider,format,index}.ts`、
+  `modules/files/{reader,docx,excel,pdf,zip,xml,index}.ts`；`internal-api.ts` 已删除，
+  `ToolContext` 改为注入具名能力 `webSearch/webFetch/extractDocument`，各调用点直接 import。
+- keyring 读取：`gdbus` 每次调用是独立 D-Bus 连接，OpenSession 会随进程退出失效（GetSecret 报 `NoSession`），
+  改为 **`dbus-next`**（纯 JS，无原生编译）在单连接内完成 OpenSession→SearchItems→GetSecret；加 2.5s 超时与
+  bus error 监听兜底（D-Bus 不可用时回退 `llm_secret.json`/`PET_LLM_KEY`，不阻塞任务）。macOS 用 `security` 命令，
+  Windows 暂回退文件/环境变量。
+- 文档抽取：docx 自写 OOXML 解析（`fast-xml-parser` + 自写 ZIP 读取）、xlsx 值用 SheetJS + OOXML 元数据自解析、
+  pdf 用 `pdfjs-dist`（legacy ESM，运行时动态 `import()`，避免打进主进程 CJS bundle）。新增依赖：
+  `smol-toml / xlsx / pdfjs-dist / dbus-next`（另 `fflate` 仅测试构造样本用，但已在依赖里）。
+- 与 Python 对拍：用 python-docx/openpyxl/pypdf 现场生成样本（docx 段落/标题/合并/宽表/长表、xlsx 日期/百分比/
+  隐藏表/合并/正式表格/公式、pdf 多页/加密/空白），Node `extractFiles` 与 Python `read_attachments` 输出逐字一致。
+- Python 侧新增 `backend/application/config_watcher.py`（`main.py` 启动）：轮询 config.toml 签名，外部写盘后
+  `load_config()` + `runtime.apply()` 热重装配（Node 写 llm-switch / agent-config 后对话/语音等下一轮生效）。
+- 测试：`test:internal`（34 项）+ 现有全部 `test:*` 回归；`backend pytest` 689 全过；
+  CDP 端到端实测：三档案 keyring key 均 `configured:true`、切换模型写盘保留注释、Python 日志出现
+  「检测到 config.toml 外部变更，已热重装配」且还原后 config.toml 与备份一致。
 
 ### 阶段 2：Node 本地 WS 服务 + 对话核心
 
@@ -263,7 +284,7 @@ backend/                       阶段性保留，阶段 4 删除
 | FastAPI + uvicorn + /ws | Electron 主进程内 `ws` WebSocketServer（127.0.0.1 动态端口 + hello token） | 协议 v1 不变；保留 role=pet/settings 路由 |
 | pydantic 模型 | 已有 TS 类型 `src/shared/protocol/index.ts` + typebox（已有依赖） | 校验手动写 |
 | sqlite3（pet.db） | `better-sqlite3`（同文件同 schema，`CREATE TABLE IF NOT EXISTS`） | 原生模块需 electron rebuild；备选 `node:sqlite`（Electron 内置 Node 版本不够则不用） |
-| keyring + llm_secret.json（600） | 继续读 `PET_DATA_DIR/llm_secret.json` + `PET_LLM_KEY` 优先；写入用 Electron `safeStorage` 或 600 文件；首次迁移从旧 keyring 读一次 | keyring 兼容点见风险 |
+| keyring + llm_secret.json（600） | Linux：`dbus-next` 经 Secret Service 协议直接读同名条目（`service=ai-desktop-pet`, `username=llm_api_key[:<id>]`，2.5s 超时兜底）；macOS：`security` 命令；Windows：暂回退 `llm_secret.json` / `PET_LLM_KEY`。写入仍走 600 文件兜底（阶段 2 设置窗迁 Node 后由 Node 写） | `gdbus` 一次性调用无法保持 session（已验证 NoSession），故用 `dbus-next` |
 | config.toml（tomlkit 保留注释写回） | 读：smol-toml/自己解析；写回：保留注释的行级更新器（可参照 tomlkit 的行为） | 需要写单元测试覆盖“保存不破坏注释/其它字段” |
 | httpx | `fetch` / `undici` | 已有 |
 | edge-tts（Python pyproject: edge-tts） | npm `edge-tts-universal`（TS 移植自 rany2/edge-tts，Node 18.17+，支持 stream()/rate/volume/pitch/timeout/AbortController；备选 `@travisvn/edge-tts`）；或自行用 `ws` 实现同协议（约 150 行） | 输出同样是 audio-24khz-48kbitrate-mono-mp3（与协议头 sample_rate 24000 一致）；默认音色 zh-CN-XiaoxiaoNeural；非官方接口，库更新需跟进，失败降级为不语音+notice |
@@ -281,8 +302,9 @@ backend/                       阶段性保留，阶段 4 删除
 2. **提示词模板**（`backend/modules/llm/prompts/*`）要逐字迁移（多行文本/标点），diff 对比原文件。
 3. **数据兼容**：绝不重建/迁移表结构导致旧数据不可读；先备份真实 userData 再跑验证；测试用临时 PET_DATA_DIR。
 4. **密钥迁移**：Linux 上 Python `keyring` 走 Secret Service（DBus）；Node/Electron `safeStorage` 是另一套加密。
-   方案：保留 `llm_secret.json` 兜底；迁移时若 keyring 有旧 key（`service=ai-desktop-pet`, `username=llm_api_key`
-   或 `llm_api_key:<profile>`），用 `secret-tool`/DBus 读取一次写入新存储；无桌面环境不允许阻塞启动。
+   阶段 1 已实现：`dbus-next` 直接按同名条目读取（无需迁移，Python 设置窗写 keyring 后 Node 立即可读，1.5s 短缓存）；
+   保留 `llm_secret.json` 兜底；无桌面/D-Bus 环境 2.5s 超时后回退文件，不阻塞启动。Windows 的 Credential Manager
+   读取尚未实现（回退文件/环境变量），阶段 4 前需补。
 5. **better-sqlite3 原生模块**打包（electron-builder 的 `npmRebuild` / `asarUnpack`）需在 Linux 与 Windows 两个构建验证。
 6. **behavior / reminders / proactive** 依赖定时器与窗口生命周期（`env_update`、`behavior_done` 来自主进程），
    迁移要核对 Electron 主进程给 Python 发的这些消息/事件在 Node 版里如何触发（同进程更简单：直接事件发射）。
@@ -303,7 +325,7 @@ backend/                       阶段性保留，阶段 4 删除
 3. 提交节奏：每阶段完成提交一次；工作分支 `feat/backend-to-node`。
 4. 迁移期间阶段 2 完成前 `PET_SERVER` 默认仍用 Python，阶段 2 完成后切 Node。
 5. 语音 Edge TTS 保留，Node 侧用 `edge-tts-universal`（见 §5）；失败降级为不语音 + notice。
-6. 执行顺序：阶段 0（改名/备份，已完成）→ 阶段 1（`/internal/*` 迁 Node）→ 阶段 2 → 阶段 3 → 阶段 4。
+6. 执行顺序：阶段 0（改名/备份，已完成）→ 阶段 1（`/internal/*` 迁 Node，已完成）→ 阶段 2 → 阶段 3 → 阶段 4。
 
 ---
 

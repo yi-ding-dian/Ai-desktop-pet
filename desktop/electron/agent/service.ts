@@ -75,7 +75,9 @@ import {
 } from './memory/memory'
 import { AgentEventTranslator } from './core/events'
 import { fetchLlmKey } from './model/llm-key'
-import { callInternal, callInternalGet } from './model/internal-api'
+import { getAgentConfig } from '../local-server/modules/config'
+import { extractDocument as extractDocumentLocal } from '../local-server/modules/files'
+import { fetchFromTool, searchFromTool } from '../local-server/modules/search'
 import { deletePastedImages } from '../file-picker'
 import {
   appendCurrentTimeNote,
@@ -488,7 +490,7 @@ export class AgentService {
     let prompt: { text: string; images: ImageContent[] }
     this.preparingFollowUps.add(sessionId)
     try {
-      prompt = await buildPrompt(trimmed, attachments, callInternal)
+      prompt = await buildPrompt(trimmed, attachments, extractDocumentLocal)
       // 重启/超出保留数/被释放后没有 Agent：按 transcript 懒重建上下文再继续
       if (!session.agent) {
         const resumed = await this.attachAgent(session)
@@ -971,18 +973,22 @@ export class AgentService {
     // Key 与任务配置并行取；配置失败只影响思考强度（回退 high），不阻断任务
     const [key, agentConfig] = await Promise.all([
       fetchLlmKey(),
-      callInternalGet('/internal/agent-config').catch((err) => {
-        console.warn('[agent] 读取任务配置失败，思考强度按 high：', (err as Error).message)
-        return null
-      })
+      Promise.resolve()
+        .then(() => getAgentConfig())
+        .catch((err) => {
+          console.warn('[agent] 读取任务配置失败，思考强度按 high：', (err as Error).message)
+          return null
+        })
     ])
     const tools = createTools({
       workspace,
       // 数组原地追加：后续追问附上的文件也能被 read_file 读到
       extraReadPaths: session.attachmentPaths,
       onTodo: (items) => this.translator.applyTodo(session, items),
-      // 联网搜索/抓取：开关与格式化都在后端（设置 → 搜索）
-      callInternal,
+      // 联网搜索/抓取与文档抽取：由 local-server 本地模块承载（设置 → 搜索 / 文件限额统一口径）
+      webSearch: (query) => searchFromTool({ query }),
+      webFetch: (url) => fetchFromTool({ url }),
+      extractDocument: (filePath, pages) => extractDocumentLocal(filePath, pages),
       askUser: (question, options) => this.askQuestion(session, question, options),
       trashPath: (abs) => shell.trashItem(abs),
       memoryBaseDir,
@@ -1245,7 +1251,7 @@ export class AgentService {
             ? session.attachmentPaths.map((path) => basename(path))
             : undefined
       })
-      const prompt = await buildPrompt(session.state.task, attachments, callInternal)
+      const prompt = await buildPrompt(session.state.task, attachments, extractDocumentLocal)
       const autoSkills = this.sessionSkills.collectAutoForSession(
         session.state.id,
         session.state.workspace,

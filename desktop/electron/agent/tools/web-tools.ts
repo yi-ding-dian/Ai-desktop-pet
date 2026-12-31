@@ -1,9 +1,9 @@
 /**
  * 联网搜索 / 网页抓取两个只读工具（2026-10-24）。
  *
- * 开关、结果条数、超时、5 QPS 节流、错误翻译与结果格式化全部在后端
- * （SearchService / DeepSeek Search）。这里只经主进程注入的 `callInternal`
- * 走内部端点，保证「设置 → 搜索」是唯一口径，不另立一份配置。
+ * 开关、结果条数、超时、5 QPS 节流、错误翻译与结果格式化全部在 local-server
+ * （modules/search）。这里只调主进程注入的 `webSearch` / `webFetch`，
+ * 保证「设置 → 搜索」是唯一口径，不另立一份配置。
  *
  * 只读、免确认：与会话模式的联网搜索一致。
  */
@@ -20,8 +20,14 @@ function okWithSources(
   return { content: [{ type: 'text', text }], details: { sources: sources ?? [] } }
 }
 
-function requireInternal(ctx: ToolContext): NonNullable<ToolContext['callInternal']> {
-  const call = ctx.callInternal
+function requireWebSearch(ctx: ToolContext): NonNullable<ToolContext['webSearch']> {
+  const call = ctx.webSearch
+  if (!call) throw new Error('当前环境不支持联网搜索')
+  return call
+}
+
+function requireWebFetch(ctx: ToolContext): NonNullable<ToolContext['webFetch']> {
+  const call = ctx.webFetch
   if (!call) throw new Error('当前环境不支持联网搜索')
   return call
 }
@@ -38,7 +44,7 @@ export function createWebSearch(ctx: ToolContext): AgentTool {
     execute: async (_id, params) => {
       const query = String((params as { query?: string }).query ?? '').trim()
       if (!query) throw new Error('搜索词不能为空')
-      const result = await requireInternal(ctx)('/internal/search', { query })
+      const result = await requireWebSearch(ctx)(query)
       // 失败（含「设置 → 搜索」未开启）抛出去：步骤标红，说明原样回给模型
       if (!result.ok) throw new Error(result.modelContent || result.message || '联网搜索失败')
       return okWithSources(
@@ -62,7 +68,7 @@ export function createWebFetch(ctx: ToolContext): AgentTool {
     execute: async (_id, params) => {
       const url = String((params as { url?: string }).url ?? '').trim()
       if (!/^https?:\/\//i.test(url)) throw new Error('只支持 http/https 链接')
-      const result = await requireInternal(ctx)('/internal/fetch', { url })
+      const result = await requireWebFetch(ctx)(url)
       if (!result.ok) throw new Error(result.modelContent || result.message || '网页抓取失败')
       return okWithSources(
         result.modelContent || result.message || '没有抓到可用的网页内容',

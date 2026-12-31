@@ -1,13 +1,12 @@
 /**
- * 任务模式的文档抽取桥（2026-10-25）。
+ * 任务模式的文档抽取桥（2026-10-25；2026-12-31 改为调用 local-server 本地模块）。
  *
- * PDF / Word / Excel 都是二进制容器，主进程不自己解析——统一调后端内部端点，
- * 与对话附件共用同一套解析、限额和中文错误文案，避免两套实现行为分叉。
- * 图片仍由主进程本地转 base64（更快，也不占后端线程）。
+ * PDF / Word / Excel 都是二进制容器，主进程不自己解析——由主进程注入
+ * local-server 的文件抽取能力（与对话附件同一套解析、限额和中文错误文案）。
+ * 图片仍由主进程本地转 base64（更快）。
  */
 import { closeSync, openSync, readSync } from 'node:fs'
 import { extname } from 'node:path'
-import type { InternalResult } from '../tools/common'
 
 /** 交给后端抽取的文档扩展名（.doc/.xls 也路由过去，好让后端给出"另存为新格式"的提示） */
 export const DOCUMENT_EXTENSIONS = new Set([
@@ -20,10 +19,11 @@ export const DOCUMENT_EXTENSIONS = new Set([
   'xlsm'
 ])
 
-export type InternalCaller = (
-  path: string,
-  body: Record<string, unknown>
-) => Promise<InternalResult>
+/** 文档抽取能力（主进程注入 local-server 的 extractDocument；离线自测注入桩） */
+export type DocumentExtractor = (
+  filePath: string,
+  pages?: string
+) => Promise<ExtractedDocument>
 
 export interface ExtractedDocument {
   name: string
@@ -61,18 +61,14 @@ export function looksLikePdf(filePath: string): boolean {
  * 抽取单个文档的正文。
  *
  * ``pages`` 只对 PDF 有意义（如 "1-20"）；Office 文件忽略该参数。
- * 失败时抛出后端给出的中文原因（已脱敏，可直接展示/回给模型）。
+ * 失败时抛出抽取器给出的可读中文原因（可直接展示/回给模型）。
  */
 export async function extractDocument(
   filePath: string,
-  callInternal: InternalCaller,
+  extract: DocumentExtractor,
   pages?: string
 ): Promise<ExtractedDocument> {
-  const body: Record<string, unknown> = { paths: [filePath] }
-  if (pages && pages.trim()) body.pages = pages.trim()
-  const result = await callInternal('/internal/files/extract', body)
-  if (!result.ok) throw new Error(result.message || '读取文件失败')
-  const file = result.files?.[0]
-  if (!file || !file.text) throw new Error('没有提取到可以阅读的文字')
-  return { name: file.name, text: file.text, chars: file.chars }
+  const document = await extract(filePath, pages && pages.trim() ? pages.trim() : undefined)
+  if (!document || !document.text) throw new Error('没有提取到可以阅读的文字')
+  return { name: document.name, text: document.text, chars: document.chars }
 }

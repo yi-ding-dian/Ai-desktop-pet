@@ -29,38 +29,26 @@ function check(name: string, fn: () => void | Promise<void>): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  await check('文档调内部端点，文本本地内联', async () => {
-    const calls: Array<{ path: string; body: Record<string, unknown> }> = []
-    const prompt = await buildPrompt('看看', [pdfAttachment, textAttachment], async (endpoint, body) => {
-      calls.push({ path: endpoint, body })
-      return {
-        ok: true,
-        files: [
-          {
-            name: 'report.pdf',
-            text: '— 第 1 页 —\nPDF 正文',
-            chars: 12,
-            imageUrl: null,
-            mime: null
-          }
-        ]
-      }
+  await check('文档走注入的抽取能力，文本本地内联', async () => {
+    const calls: Array<{ path: string; pages?: string }> = []
+    const prompt = await buildPrompt('看看', [pdfAttachment, textAttachment], async (filePath, pages) => {
+      calls.push({ path: filePath, pages })
+      return { name: 'report.pdf', text: '— 第 1 页 —\nPDF 正文', chars: 12 }
     })
 
     assert.match(prompt.text, /PDF 正文/)
     assert.match(prompt.text, /hello note/)
-    assert.deepEqual(calls, [{ path: '/internal/files/extract', body: { paths: [pdfPath] } }])
+    assert.deepEqual(calls, [{ path: pdfPath, pages: undefined }])
   })
 
   await check('文档读取失败给出可读提示，不抛异常', async () => {
-    const prompt = await buildPrompt('看看', [pdfAttachment], async () => ({
-      ok: false,
-      message: '有密码保护'
-    }))
+    const prompt = await buildPrompt('看看', [pdfAttachment], async () => {
+      throw new Error('有密码保护')
+    })
     assert.match(prompt.text, /report\.pdf 读取失败：有密码保护/)
   })
 
-  await check('没有后端时文档走"读不了"提示', async () => {
+  await check('没有抽取能力时文档走"读不了"提示', async () => {
     const prompt = await buildPrompt('看看', [pdfAttachment])
     assert.match(prompt.text, /PDF\/Office 文档，当前环境读不了内容/)
     assert.match(prompt.text, /看看/)
