@@ -165,6 +165,70 @@ function formatBatchTime(ms: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/** 是否为绝对路径文本（/... 或 C:\ / C:/；2026-12-31 工作区外浏览） */
+function isAbsolutePathText(raw: string): boolean {
+  const text = raw.trim()
+  return text.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(text)
+}
+
+/** 绝对路径归一化：统一 /、折叠 . / .. / 多余斜杠；非绝对或 UNC 返回 null */
+function normalizeAbsPath(raw: string): string | null {
+  const text = raw.trim().replace(/\\/g, '/')
+  if (!text) return null
+  if (text.startsWith('//')) return null
+  const drive = /^[a-zA-Z]:/.test(text) ? text.slice(0, 2) : ''
+  if (!drive && !text.startsWith('/')) return null
+  const rest = drive ? text.slice(2) : text
+  const parts: string[] = []
+  for (const seg of rest.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      parts.pop()
+      continue
+    }
+    parts.push(seg)
+  }
+  if (drive) return parts.length > 0 ? `${drive}/${parts.join('/')}` : `${drive}/`
+  return `/${parts.join('/')}`
+}
+
+function isDiskRootPath(abs: string): boolean {
+  return abs === '/' || /^[a-zA-Z]:\/$/.test(abs)
+}
+
+/** child 是否在 parent 之内（含相等）；两边均为归一化绝对路径 */
+function isPathInside(parentAbs: string, childAbs: string): boolean {
+  if (parentAbs === childAbs) return true
+  if (parentAbs === '/') return childAbs.startsWith('/')
+  const prefix = parentAbs.endsWith('/') ? parentAbs : `${parentAbs}/`
+  return childAbs.startsWith(prefix)
+}
+
+function joinAbsPath(rootAbs: string, rel: string): string {
+  if (!rel) return rootAbs
+  return rootAbs.endsWith('/') ? `${rootAbs}${rel}` : `${rootAbs}/${rel}`
+}
+
+/** parent 之内的相对路径（不在其内返回 ''） */
+function relativeInside(parentAbs: string, childAbs: string): string {
+  if (parentAbs === childAbs) return ''
+  const prefix = parentAbs.endsWith('/') ? parentAbs : `${parentAbs}/`
+  return childAbs.startsWith(prefix) ? childAbs.slice(prefix.length) : ''
+}
+
+function dirnameAbs(abs: string): string {
+  const index = abs.lastIndexOf('/')
+  if (index < 0) return abs
+  if (index === 0) return '/'
+  if (/^[a-zA-Z]:$/.test(abs.slice(0, index))) return `${abs.slice(0, index)}/`
+  return abs.slice(0, index)
+}
+
+function basenameAbs(abs: string): string {
+  const index = abs.lastIndexOf('/')
+  return index >= 0 ? abs.slice(index + 1) : abs
+}
+
 /** 批次轮次范围文字：单个轮次显示「第 1 轮」，多轮显示「第 2–4 轮」 */
 function batchRangeText(fromRound: number, toRound: number): string {
   return fromRound === toRound ? `第 ${fromRound} 轮` : `第 ${fromRound}–${toRound} 轮`
@@ -230,12 +294,15 @@ export default function FileBrowser({
   /** 右键任务「开启新任务」（2026-12-28）：切回任务标签，用该任务文件夹开全新草稿 */
   onNewTaskWithWorkspace?: (workspace: string) => void
 } = {}): ReactElement {
+  /** 浏览根覆盖（工作区外目录的绝对路径；null = 任务工作区；2026-12-31） */
+  const [browseRoot, setBrowseRoot] = useState<string | null>(null)
   const {
     activeTaskId,
     taskActive,
     taskTitle,
     taskStatus,
     workspace,
+    root,
     workspaceLoading,
     workspaceError,
     rel,
@@ -250,7 +317,7 @@ export default function FileBrowser({
     ackedBatches: baseAckedBatches,
     segmentIndex: currentSegmentIndex,
     segments: segmentSummaries
-  } = useWorkspaceFiles()
+  } = useWorkspaceFiles(browseRoot)
 
   const [view, setView] = useState<ViewMode>(loadView)
   const [filters, setFilters] = useState<Set<FileChangeStatus>>(() => new Set())
@@ -272,6 +339,20 @@ export default function FileBrowser({
   /** 正在预览/编辑的文件（相对工作区路径；null = 浏览列表；2026-12-27） */
   const [previewRel, setPreviewRel] = useState<string | null>(null)
   const previewDirtyRef = useRef(false)
+  /** 路径栏编辑态（✎ / 双击路径行进入；2026-12-31） */
+  const [pathEditing, setPathEditing] = useState(false)
+  const [pathInput, setPathInput] = useState('')
+  const pathInputRef = useRef<HTMLInputElement | null>(null)
+  /** 上次离开的目录绝对路径（仅当前页面停留期间保留；淡色显示在下级时可直接点回；2026-12-31） */
+  const [previousAbs, setPreviousAbs] = useState<string | null>(null)
+  const prevAbsRef = useRef('')
+  const prevSessionRef = useRef('')
+  /** 当前浏览目录的绝对路径 */
+  const currentAbs = useMemo(() => {
+    const base = root ? normalizeAbsPath(root) : null
+    if (!base) return ''
+    return joinAbsPath(base, rel)
+  }, [root, rel])
 
   // ---- 文件操作（2026-12-28）：右键菜单 / 应用内剪贴板 / 重命名新建弹窗 / 冲突弹窗 / 系统拖入 ----
   const [fileMenu, setFileMenu] = useState<FileMenuState | null>(null)
@@ -417,6 +498,11 @@ export default function FileBrowser({
     if (selectedBatch) return selectedBatch.changes
     return selectedRound ? selectedRound.changes : EMPTY_CHANGES
   }, [showingAllRounds, showingPendingRounds, pendingChangesMap, allChanges, selectedBatch, selectedRound])
+  /** 工作区外浏览目录不显示任务改动角标（改动是任务工作区口径；2026-12-31） */
+  const viewChanges = useMemo<FileChangeMap>(
+    () => (browseRoot ? EMPTY_CHANGES : changes),
+    [browseRoot, changes]
+  )
   /** 标记已处理的目标轮次：显示某轮就标记该轮；本轮次/全部轮次 → 最后一个有改动的轮次 */
   const ackTargetRound = showingAllRounds
     ? (lastChangedRound?.round ?? rounds[rounds.length - 1]?.round ?? 0)
@@ -508,11 +594,37 @@ export default function FileBrowser({
     setSegmentView(null)
     setSegmentCache({})
     setSegmentBarHidden(false)
+    setBrowseRoot(null)
+    setPreviousAbs(null)
+    setPathEditing(false)
+    prevAbsRef.current = ''
+    prevSessionRef.current = ''
     setConflictAsk((current) => {
       current?.resolve(null)
       return null
     })
   }, [workspace, activeTaskId])
+
+  // 上次路径跟踪（只保留当前页面停留期间；切任务/重启清空）
+  useEffect(() => {
+    if (!currentAbs) return
+    const session = `${activeTaskId}|${workspace}`
+    if (prevSessionRef.current !== session) {
+      prevSessionRef.current = session
+      prevAbsRef.current = currentAbs
+      setPreviousAbs(null)
+      return
+    }
+    if (prevAbsRef.current && prevAbsRef.current !== currentAbs) {
+      const lastCurrent = prevAbsRef.current
+      setPreviousAbs((prev) => {
+        // 点淡色段往深处走（新位置仍是上次路径的祖先）→ 继续记住原来那条更深路径
+        if (prev && prev !== currentAbs && isPathInside(currentAbs, prev)) return prev
+        return lastCurrent
+      })
+    }
+    prevAbsRef.current = currentAbs
+  }, [currentAbs, activeTaskId, workspace])
 
   // 任务页「查看文件 →」跳转过来：定位到该文件并展开底部改动详情（2026-12-27）；
   // 或带 round（任务页上下文条）：直接展示该轮次改动（2026-12-30）。
@@ -539,6 +651,8 @@ export default function FileBrowser({
     const key = `${focus.tick}|${workspace}`
     if (focusAppliedRef.current === key) return
     focusAppliedRef.current = key
+    setBrowseRoot(null)
+    setPathEditing(false)
     searchSeqRef.current += 1
     setNotice(null)
     setQuery('')
@@ -703,6 +817,74 @@ export default function FileBrowser({
     setTreeKey((value) => value + 1)
   }, [refresh])
 
+  /** 目录切换时清掉临时视图状态（选中/提示/搜索/预览/路径编辑） */
+  const resetBrowseTransient = useCallback((): void => {
+    setSelected(null)
+    setNotice(null)
+    setQuery('')
+    setLineQuery('')
+    setPreviewRel(null)
+    setPathEditing(false)
+  }, [])
+
+  /** 「工作区」按钮：回到任务工作区根目录（2026-12-31） */
+  const goWorkspace = useCallback((): void => {
+    resetBrowseTransient()
+    setBrowseRoot(null)
+    setRel('')
+  }, [resetBrowseTransient, setRel])
+
+  /** 跳转到绝对路径目录：在工作区内 → 回工作区模式相对路径；工作区外 → 作为临时浏览根（2026-12-31） */
+  const navigateAbsolute = useCallback(
+    (raw: string): boolean => {
+      const abs = normalizeAbsPath(raw)
+      if (!abs) {
+        setNotice('请输入有效的绝对路径')
+        return false
+      }
+      const baseAbs = workspace ? normalizeAbsPath(workspace) : null
+      if (!baseAbs) {
+        setNotice('工作区尚未就绪')
+        return false
+      }
+      if (isDiskRootPath(abs) && !isPathInside(baseAbs, abs)) {
+        setNotice('不能把磁盘根目录作为浏览目录')
+        return false
+      }
+      if (isPathInside(baseAbs, abs)) {
+        setBrowseRoot(null)
+        setRel(relativeInside(baseAbs, abs))
+      } else {
+        setBrowseRoot(abs)
+        setRel('')
+      }
+      resetBrowseTransient()
+      return true
+    },
+    [workspace, setRel, resetBrowseTransient]
+  )
+
+  /** 进入路径编辑：输入框初始为当前目录绝对路径 */
+  const beginEditPath = useCallback((): void => {
+    setPathInput(currentAbs || workspace || '')
+    setPathEditing(true)
+  }, [currentAbs, workspace])
+
+  /** 提交路径编辑：绝对路径直接跳；相对路径相对当前目录解析 */
+  const commitPathInput = useCallback((): void => {
+    const value = pathInput.trim()
+    if (!value) {
+      setPathEditing(false)
+      return
+    }
+    let target = value
+    if (!isAbsolutePathText(target)) {
+      const base = currentAbs || (workspace ? normalizeAbsPath(workspace) : null) || '/'
+      target = joinAbsPath(base, target)
+    }
+    if (navigateAbsolute(target)) setPathEditing(false)
+  }, [pathInput, currentAbs, workspace, navigateAbsolute])
+
   const openPath = useCallback(async (target: string): Promise<void> => {
     try {
       const result = await getPetBridge().system.openPath(target)
@@ -714,26 +896,61 @@ export default function FileBrowser({
 
   const openFile = useCallback(
     (path: string): void => {
-      if (!workspace) return
+      if (!root) return
       setNotice(null)
-      void openPath(toAbsPath(workspace, path))
+      void openPath(toAbsPath(root, path))
     },
-    [openPath, workspace]
+    [openPath, root]
   )
 
-  /** 双击文件：打开预览/编辑（替换右侧文件区；2026-12-27） */
+  /** 双击文件：打开预览/编辑（替换右侧文件区；2026-12-27；支持工作区外文件，2026-12-31） */
   const openPreview = useCallback(
     (path: string): void => {
-      // 工作区外改动（绝对路径）：后端读取限制在工作区内，这里给明确提示（2026-12-30）
-      if (isOutsideWorkspace(path, workspace)) {
-        setNotice('工作区外文件不支持在文件页预览（可在任务页查看改动 diff）')
-        return
-      }
       setSelected(null)
       setNotice(null)
+      // 绝对路径（如任务「工作区外」改动文件）：切到它所在目录再预览
+      if (isAbsolutePathText(path)) {
+        const abs = normalizeAbsPath(path)
+        if (!abs) {
+          setNotice('文件路径无效')
+          return
+        }
+        const dir = dirnameAbs(abs)
+        const name = basenameAbs(abs)
+        const baseAbs = workspace ? normalizeAbsPath(workspace) : null
+        if (baseAbs && isPathInside(baseAbs, dir)) {
+          setBrowseRoot(null)
+          setRel(relativeInside(baseAbs, dir))
+        } else if (isDiskRootPath(dir)) {
+          setNotice('磁盘根目录下的文件暂不支持在文件页预览')
+          return
+        } else {
+          setBrowseRoot(dir)
+          setRel('')
+        }
+        setPreviewRel(name)
+        return
+      }
       setPreviewRel(path)
     },
-    [workspace]
+    [workspace, setRel]
+  )
+
+  /** 改动列表里的文件：相对路径按任务工作区解析（外部目录浏览时也不会错位；2026-12-31） */
+  const openTaskChangeFile = useCallback(
+    (path: string): void => {
+      if (isAbsolutePathText(path)) {
+        openPreview(path)
+        return
+      }
+      const base = workspace ? normalizeAbsPath(workspace) : null
+      if (!base) {
+        openPreview(path)
+        return
+      }
+      openPreview(joinAbsPath(base, path))
+    },
+    [openPreview, workspace]
   )
 
   const handlePreviewDirty = useCallback((dirty: boolean): void => {
@@ -764,13 +981,13 @@ export default function FileBrowser({
   const copySourcesTo = useCallback(
     async (sources: string[], destRel: string, actionLabel: string): Promise<void> => {
       const api = agentBridge()
-      if (!workspace || sources.length === 0) return
+      if (!root || sources.length === 0) return
       if (!api?.getWorkspaceCopyConflicts || !api?.copyIntoWorkspace) {
         setNotice('当前版本不支持文件操作，请重启应用')
         return
       }
       try {
-        const pre = await api.getWorkspaceCopyConflicts(workspace, destRel, sources)
+        const pre = await api.getWorkspaceCopyConflicts(root, destRel, sources)
         if (!pre.ok) {
           setNotice(pre.error ?? '无法检查目标目录')
           return
@@ -782,7 +999,7 @@ export default function FileBrowser({
           if (choice === null) return
           mode = choice
         }
-        const result = await api.copyIntoWorkspace(workspace, destRel, sources, mode)
+        const result = await api.copyIntoWorkspace(root, destRel, sources, mode)
         if (!result.ok) {
           setNotice(result.error ?? `${actionLabel}失败`)
           return
@@ -802,13 +1019,13 @@ export default function FileBrowser({
         setNotice(`${actionLabel}失败：${errorText(err)}`)
       }
     },
-    [workspace, askConflict, refreshFiles]
+    [root, askConflict, refreshFiles]
   )
 
   /** 删除条目：确认 → 移回收站；回收站不可用二次确认后彻底删除 */
   const deleteEntry = useCallback(
     async (relToDelete: string, name: string, anchorX: number, anchorY: number): Promise<void> => {
-      if (!workspace) return
+      if (!root) return
       const api = agentBridge()
       if (!api?.trashWorkspaceEntries) {
         setNotice('当前版本不支持删除文件，请重启应用')
@@ -829,7 +1046,7 @@ export default function FileBrowser({
         setNotice(text)
       }
       try {
-        const result = await api.trashWorkspaceEntries(workspace, [relToDelete], false)
+        const result = await api.trashWorkspaceEntries(root, [relToDelete], false)
         if (result.ok) {
           finishDeleted(`已把「${name}」移到回收站`)
           return
@@ -844,7 +1061,7 @@ export default function FileBrowser({
             danger: true
           })
           if (!sure) return
-          const forced = await api.trashWorkspaceEntries(workspace, [relToDelete], true)
+          const forced = await api.trashWorkspaceEntries(root, [relToDelete], true)
           if (!forced.ok) {
             setNotice(forced.error ?? '删除失败')
             return
@@ -857,7 +1074,7 @@ export default function FileBrowser({
         setNotice(`删除失败：${errorText(err)}`)
       }
     },
-    [workspace, selected, previewRel, refreshFiles]
+    [root, selected, previewRel, refreshFiles]
   )
 
   /** 名称弹窗确认：重命名 / 新建文件 / 新建文件夹 */
@@ -865,7 +1082,7 @@ export default function FileBrowser({
     async (name: string): Promise<void> => {
       const dialog = nameDialog
       const api = agentBridge()
-      if (!dialog || !workspace || !api) return
+      if (!dialog || !root || !api) return
       setNameError(null)
       try {
         if (dialog.kind === 'rename') {
@@ -874,7 +1091,7 @@ export default function FileBrowser({
             return
           }
           const prev = dialog.rel ?? ''
-          const result = await api.renameWorkspaceEntry(workspace, prev, name)
+          const result = await api.renameWorkspaceEntry(root, prev, name)
           if (!result.ok) {
             setNameError(result.error ?? '重命名失败')
             return
@@ -892,7 +1109,7 @@ export default function FileBrowser({
           setNameError('当前版本不支持新建，请重启应用')
           return
         }
-        const result = await api.createWorkspaceEntry(workspace, rel, name, kind)
+        const result = await api.createWorkspaceEntry(root, rel, name, kind)
         if (!result.ok) {
           setNameError(result.error ?? '新建失败')
           return
@@ -905,7 +1122,7 @@ export default function FileBrowser({
         setNameError(`${dialog.kind === 'rename' ? '重命名' : '新建'}失败：${errorText(err)}`)
       }
     },
-    [nameDialog, workspace, rel, selected, previewRel, refreshFiles]
+    [nameDialog, root, rel, selected, previewRel, refreshFiles]
   )
 
   /** 系统文件管理器拖入：只接受 Files 类型（文件页内部拖拽走自定义 MIME，不在此处理） */
@@ -914,36 +1131,36 @@ export default function FileBrowser({
 
   const onFilesDragEnter = useCallback(
     (event: DragEvent<HTMLDivElement>): void => {
-      if (!workspace || !dragHasLocalFiles(event.dataTransfer)) return
+      if (!root || !dragHasLocalFiles(event.dataTransfer)) return
       event.preventDefault()
       dropDepthRef.current += 1
       setDropActive(true)
     },
-    [workspace]
+    [root]
   )
 
   const onFilesDragOver = useCallback(
     (event: DragEvent<HTMLDivElement>): void => {
-      if (!workspace || !dragHasLocalFiles(event.dataTransfer)) return
+      if (!root || !dragHasLocalFiles(event.dataTransfer)) return
       event.preventDefault()
       event.dataTransfer.dropEffect = 'copy'
     },
-    [workspace]
+    [root]
   )
 
   const onFilesDragLeave = useCallback(
     (event: DragEvent<HTMLDivElement>): void => {
-      if (!workspace || !dragHasLocalFiles(event.dataTransfer)) return
+      if (!root || !dragHasLocalFiles(event.dataTransfer)) return
       event.preventDefault()
       dropDepthRef.current = Math.max(0, dropDepthRef.current - 1)
       if (dropDepthRef.current === 0) setDropActive(false)
     },
-    [workspace]
+    [root]
   )
 
   const onFilesDrop = useCallback(
     (event: DragEvent<HTMLDivElement>): void => {
-      if (!workspace || !dragHasLocalFiles(event.dataTransfer)) return
+      if (!root || !dragHasLocalFiles(event.dataTransfer)) return
       event.preventDefault()
       dropDepthRef.current = 0
       setDropActive(false)
@@ -957,7 +1174,7 @@ export default function FileBrowser({
       }
       void copySourcesTo(paths, rel, '复制')
     },
-    [workspace, rel, copySourcesTo]
+    [root, rel, copySourcesTo]
   )
 
   /** 左栏点会话：切换当前任务（主进程会推送新状态 → 本视图跟着切到该任务的工作区文件夹） */
@@ -1029,7 +1246,7 @@ export default function FileBrowser({
   // 搜索（文件 / 内容）：输入防抖 + 请求序号防串结果
   useEffect(() => {
     if (searchMode === 'line') return
-    if (!trimmedQuery || !workspace) {
+    if (!trimmedQuery || !root) {
       searchSeqRef.current += 1
       setSearch(null)
       setContentSearch(null)
@@ -1048,7 +1265,7 @@ export default function FileBrowser({
     const timer = window.setTimeout(() => {
       if (searchMode === 'file') {
         api
-          .searchFiles(workspace, trimmedQuery)
+          .searchFiles(root, trimmedQuery)
           .then((result) => {
             if (seq !== searchSeqRef.current) return
             if (result.ok) setSearch({ items: result.items, truncated: Boolean(result.truncated) })
@@ -1067,7 +1284,7 @@ export default function FileBrowser({
           })
       } else {
         api
-          .searchContent(workspace, trimmedQuery)
+          .searchContent(root, trimmedQuery)
           .then((result) => {
             if (seq !== searchSeqRef.current) return
             if (result.ok) {
@@ -1088,13 +1305,13 @@ export default function FileBrowser({
       }
     }, SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [searchMode, trimmedQuery, workspace])
+  }, [searchMode, trimmedQuery, root])
 
   // 搜索（行数）：合法的行数条件防抖后扫描
   useEffect(() => {
     if (searchMode !== 'line') return
     const condition = parseLineCondition(lineQuery)
-    if (!workspace || !condition) {
+    if (!root || !condition) {
       searchSeqRef.current += 1
       setLineSearch(null)
       setSearchLoading(false)
@@ -1111,7 +1328,7 @@ export default function FileBrowser({
     setSearchError(null)
     const timer = window.setTimeout(() => {
       api
-        .searchLines(workspace, condition.operator, condition.value)
+        .searchLines(root, condition.operator, condition.value)
         .then((result) => {
           if (seq !== searchSeqRef.current) return
           if (result.ok) {
@@ -1135,7 +1352,7 @@ export default function FileBrowser({
         })
     }, LINE_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [searchMode, lineQuery, workspace])
+  }, [searchMode, lineQuery, root])
 
   // 详情框拖动清理
   useEffect(() => {
@@ -1356,8 +1573,8 @@ export default function FileBrowser({
   const dirItems = useMemo(() => {
     // 隐藏文件开关关闭（默认）：不显示 . 开头的文件和目录（对齐 svn-git）
     const visible = showHidden ? entries : entries.filter((entry) => !entry.name.startsWith('.'))
-    return itemsFromEntries(visible, rel, changes)
-  }, [entries, rel, changes, showHidden])
+    return itemsFromEntries(visible, rel, viewChanges)
+  }, [entries, rel, viewChanges, showHidden])
   // 文件夹大小（2026-12-27，对齐 svn-git）：浏览目录时对当前目录里的文件夹异步统计（树视图不显示）
   const dirSizeActive = !changesView && !searching && !(lineActive && lineQuery.trim().length > 0)
   const dirPaths = useMemo(
@@ -1368,19 +1585,47 @@ export default function FileBrowser({
     [dirItems, dirSizeActive]
   )
   const dirSizes = useDirSizes({
-    workspace,
+    workspace: root,
     dirs: dirPaths,
-    resetKey: `${workspace}|${rel}|${showHidden ? 'h' : 'n'}`,
+    resetKey: `${root}|${rel}|${showHidden ? 'h' : 'n'}`,
     forceKey: treeKey
   })
   const changeTree = useMemo(() => buildChangeTree(insideMatched), [insideMatched])
   const outsideTree = useMemo(() => buildChangeTree(outsideMatched), [outsideMatched])
   const searchItems = useMemo(
-    () => itemsFromSearch(search?.items ?? [], changes),
-    [search, changes]
+    () => itemsFromSearch(search?.items ?? [], viewChanges),
+    [search, viewChanges]
   )
   const searchTree = useMemo(() => buildItemTree(searchItems), [searchItems])
-  const crumbs = useMemo(() => buildCrumbs(workspace, rel), [workspace, rel])
+  /** 当前路径面包屑（2026-12-31）：始终显示当前目录的完整绝对路径分段（工作区内外一致） */
+  const absPathInfo = useMemo(() => {
+    if (!currentAbs) {
+      return { rootLabel: '', items: [] as Array<{ label: string; abs: string }> }
+    }
+    const drive = /^[a-zA-Z]:/.test(currentAbs) ? currentAbs.slice(0, 2) : ''
+    const rest = drive ? currentAbs.slice(2) : currentAbs
+    const items: Array<{ label: string; abs: string }> = []
+    let acc = drive ? `${drive}/` : '/'
+    for (const seg of rest.split('/').filter(Boolean)) {
+      acc = joinAbsPath(acc, seg)
+      items.push({ label: seg, abs: acc })
+    }
+    return { rootLabel: drive ? `${drive}/` : '/', items }
+  }, [browseRoot, currentAbs])
+  /** 淡色「上次路径」：仅当上次路径是当前路径的下级时接在后面（可点切回；2026-12-31） */
+  const fadedCrumbs = useMemo(() => {
+    if (!previousAbs || !currentAbs) return [] as Array<{ label: string; abs: string }>
+    if (previousAbs === currentAbs || !isPathInside(currentAbs, previousAbs)) return []
+    const suffix = relativeInside(currentAbs, previousAbs)
+    if (!suffix) return []
+    const out: Array<{ label: string; abs: string }> = []
+    let acc = currentAbs
+    for (const seg of suffix.split('/').filter(Boolean)) {
+      acc = joinAbsPath(acc, seg)
+      out.push({ label: seg, abs: acc })
+    }
+    return out
+  }, [previousAbs, currentAbs])
 
   const toggleChip = useCallback((key: string): void => {
     if (key === 'all') {
@@ -1458,7 +1703,7 @@ export default function FileBrowser({
         <LineResultsView
           items={lineSearch.items}
           selected={selected}
-          changes={changes}
+          changes={viewChanges}
           onSelect={setSelected}
           onOpen={openPreview}
         />
@@ -1478,14 +1723,14 @@ export default function FileBrowser({
           </div>
         )
       } else if (view === 'grid') {
-        body = <FileGrid items={searchItems} flat workspace={workspace} {...handlers} />
+        body = <FileGrid items={searchItems} flat workspace={root} {...handlers} />
       } else if (view === 'list') {
-        body = <FileList items={searchItems} flat workspace={workspace} {...handlers} />
+        body = <FileList items={searchItems} flat workspace={root} {...handlers} />
       } else {
         body = (
           <ItemTree
             nodes={searchTree}
-            workspace={workspace}
+            workspace={root}
             selected={selected}
             onSelectFile={(item) => setSelected(item.rel)}
             onOpenFile={(item) => openPreview(item.rel)}
@@ -1528,6 +1773,7 @@ export default function FileBrowser({
             flat
             workspace={workspace}
             {...handlers}
+            onOpenFile={(item) => openTaskChangeFile(item.rel)}
           />
         )
       } else if (view === 'list') {
@@ -1537,6 +1783,7 @@ export default function FileBrowser({
             flat
             workspace={workspace}
             {...handlers}
+            onOpenFile={(item) => openTaskChangeFile(item.rel)}
           />
         )
       } else {
@@ -1545,7 +1792,7 @@ export default function FileBrowser({
             nodes={changeTree}
             selected={selected}
             onSelectFile={setSelected}
-            onOpenFile={openPreview}
+            onOpenFile={openTaskChangeFile}
           />
         )
       }
@@ -1562,6 +1809,7 @@ export default function FileBrowser({
               flat
               workspace={workspace}
               {...handlers}
+              onOpenFile={(item) => openTaskChangeFile(item.rel)}
               />
           )
         }
@@ -1572,6 +1820,7 @@ export default function FileBrowser({
               flat
               workspace={workspace}
               {...handlers}
+              onOpenFile={(item) => openTaskChangeFile(item.rel)}
               />
           )
         }
@@ -1580,7 +1829,7 @@ export default function FileBrowser({
             nodes={tree}
             selected={selected}
             onSelectFile={setSelected}
-            onOpenFile={openPreview}
+            onOpenFile={openTaskChangeFile}
           />
         )
       }
@@ -1631,16 +1880,16 @@ export default function FileBrowser({
   } else if (dirItems.length === 0) {
     body = <div className="work-files-state">这个文件夹是空的。</div>
   } else if (view === 'grid') {
-    body = <FileGrid items={dirItems} workspace={workspace} dirSizes={dirSizes} {...handlers} />
+    body = <FileGrid items={dirItems} workspace={root} dirSizes={dirSizes} {...handlers} />
   } else if (view === 'list') {
-    body = <FileList items={dirItems} workspace={workspace} dirSizes={dirSizes} {...handlers} />
+    body = <FileList items={dirItems} workspace={root} dirSizes={dirSizes} {...handlers} />
   } else {
     body = (
       <DirTree
-        key={`${workspace}|${treeKey}|${showHidden ? 'h' : 'n'}`}
+        key={`${root}|${treeKey}|${showHidden ? 'h' : 'n'}`}
         items={dirItems}
-        workspace={workspace}
-        changes={changes}
+        workspace={root}
+        changes={viewChanges}
         showHidden={showHidden}
         handlers={handlers}
       />
@@ -1663,7 +1912,7 @@ export default function FileBrowser({
   )
 
   // 预览 / 编辑模式：替换右侧文件区（左侧会话区保留；返回按钮在预览顶栏右上角）
-  if (previewRel && workspace) {
+  if (previewRel && root) {
     return (
       <div className="task-layout">
         {sidebar}
@@ -1672,10 +1921,10 @@ export default function FileBrowser({
             <TaskContextBar {...contextBarProps} />
             {segmentBar}
             <FilePreview
-              key={`${workspace}|${previewRel}`}
-              workspace={workspace}
+              key={`${root}|${previewRel}`}
+              workspace={root}
               rel={previewRel}
-              change={changes.get(previewRel)}
+              change={viewChanges.get(previewRel)}
               onClose={() => setPreviewRel(null)}
               onSaved={handlePreviewSaved}
               onDirtyChange={handlePreviewDirty}
@@ -1712,19 +1961,13 @@ export default function FileBrowser({
               <div className="work-files-group" role="group" aria-label="目录导航">
                 <button
                   type="button"
-                  className="work-files-tool"
-                  title="回到工作区根目录"
-                  disabled={!workspace || !rel}
-                  onClick={() => {
-                    setSelected(null)
-                    setNotice(null)
-                    setQuery('')
-                    setLineQuery('')
-                    setRel('')
-                  }}
+                  className={`work-files-tool${browseRoot !== null ? ' work-files-tool-return' : ''}`}
+                  title={workspace ? `回到工作区根目录（${workspace}）` : '回到工作区根目录'}
+                  disabled={!workspace || (browseRoot === null && !rel)}
+                  onClick={goWorkspace}
                 >
                   <IconHome />
-                  根目录
+                  工作区
                 </button>
                 <button
                   type="button"
@@ -2080,8 +2323,8 @@ export default function FileBrowser({
                 type="button"
                 className="work-files-tool"
                 title="在系统文件管理器中打开当前目录"
-                disabled={!workspace}
-                onClick={() => void openPath(toAbsPath(workspace, rel))}
+                disabled={!root}
+                onClick={() => void openPath(toAbsPath(root, rel))}
               >
                 <IconFolder size={14} />
                 打开文件夹
@@ -2089,26 +2332,88 @@ export default function FileBrowser({
             </div>
           </header>
 
-          <nav className="work-files-crumbs" aria-label="当前目录">
-            {crumbs.map((crumb, index) => (
-              <Fragment key={crumb.rel || '__root__'}>
-                {index > 0 ? <span className="work-files-crumb-sep">›</span> : null}
+          <nav
+            className={`work-files-crumbs${browseRoot !== null ? ' is-outside' : ''}`}
+            aria-label="当前目录"
+            onDoubleClick={(event) => {
+              const target = event.target as HTMLElement | null
+              if (target?.closest('button') || target?.closest('input')) return
+              beginEditPath()
+            }}
+          >
+            {absPathInfo.rootLabel ? (
+              <>
+                <span className="work-files-crumb-root" title={absPathInfo.rootLabel}>
+                  {absPathInfo.rootLabel}
+                </span>
+                {absPathInfo.items.map((crumb, index) => (
+                  <Fragment key={crumb.abs}>
+                    <span className="work-files-crumb-sep">›</span>
+                    <button
+                      type="button"
+                      className={`work-files-crumb${
+                        index === absPathInfo.items.length - 1 ? ' current' : ''
+                      }`}
+                      title={crumb.abs}
+                      onClick={() => navigateAbsolute(crumb.abs)}
+                    >
+                      {crumb.label}
+                    </button>
+                  </Fragment>
+                ))}
+              </>
+            ) : null}
+            {fadedCrumbs.map((crumb) => (
+              <Fragment key={`prev:${crumb.abs}`}>
+                <span className="work-files-crumb-sep work-files-crumb-prev-sep">›</span>
                 <button
                   type="button"
-                  className={`work-files-crumb${index === crumbs.length - 1 ? ' current' : ''}`}
-                  title={workspace ? toAbsPath(workspace, crumb.rel) : crumb.label}
-                  onClick={() => {
-                    setSelected(null)
-                    setNotice(null)
-                    setQuery('')
-                    setLineQuery('')
-                    setRel(crumb.rel)
-                  }}
+                  className="work-files-crumb work-files-crumb-prev"
+                  title={`上次路径：${crumb.abs}（点击切换）`}
+                  onClick={() => navigateAbsolute(crumb.abs)}
                 >
                   {crumb.label}
                 </button>
               </Fragment>
             ))}
+            {browseRoot !== null ? (
+              <span className="work-files-outside-tag" title={`任务工作区：${workspace}`}>
+                工作区外
+              </span>
+            ) : null}
+            {pathEditing ? (
+              <input
+                ref={pathInputRef}
+                className="work-files-path-input"
+                value={pathInput}
+                autoFocus
+                spellCheck={false}
+                aria-label="输入目录路径"
+                placeholder="输入或粘贴路径，回车跳转"
+                onChange={(event) => setPathInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    commitPathInput()
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setPathEditing(false)
+                  }
+                }}
+                onBlur={() => setPathEditing(false)}
+              />
+            ) : (
+              <button
+                type="button"
+                className="work-files-path-edit"
+                title="编辑路径（也可双击路径行）"
+                aria-label="编辑路径"
+                onClick={beginEditPath}
+              >
+                ✎
+              </button>
+            )}
           </nav>
 
           {notice ? (
@@ -2142,7 +2447,7 @@ export default function FileBrowser({
           <div
             className="work-files-body"
             onContextMenu={(event: ReactMouseEvent<HTMLDivElement>) => {
-              if (!workspace) return
+              if (!root) return
               event.preventDefault()
               setFileMenu({ kind: 'blank', x: event.clientX, y: event.clientY })
             }}
@@ -2167,7 +2472,7 @@ export default function FileBrowser({
               />
               <FileDetail
                 path={selected}
-                change={changes.get(selected)}
+                change={viewChanges.get(selected)}
                 rounds={rounds}
                 onClose={() => setSelected(null)}
                 onShowInTask={showTaskAtStep}
@@ -2182,9 +2487,9 @@ export default function FileBrowser({
           canPaste={clipboard.length > 0}
           onClose={() => setFileMenu(null)}
           onCopy={() => {
-            if (!workspace || fileMenu.kind !== 'item') return
+            if (!root || fileMenu.kind !== 'item') return
             const item: FileClipItem = {
-              abs: toAbsPath(workspace, fileMenu.rel),
+              abs: toAbsPath(root, fileMenu.rel),
               name: fileMenu.name,
               isDir: fileMenu.isDir
             }

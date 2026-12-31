@@ -28,7 +28,10 @@ export interface WorkspaceFilesState {
   /** 当前任务文字 / 状态（文件页上下文条显示用；无任务时为空串 / 'idle'；2026-12-27） */
   taskTitle: string
   taskStatus: AgentState['status']
+  /** 任务/默认工作区（固定基准：改动统计、返回工作区用） */
   workspace: string
+  /** 当前浏览根：默认 = workspace；浏览工作区外目录时为该外部目录（2026-12-31） */
+  root: string
   /** 工作区地址解析中 / 解析失败原因 */
   workspaceLoading: boolean
   workspaceError: string | null
@@ -78,7 +81,7 @@ function useActiveTaskState(): AgentState | null {
   return state
 }
 
-export function useWorkspaceFiles(): WorkspaceFilesState {
+export function useWorkspaceFiles(rootOverride: string | null = null): WorkspaceFilesState {
   const taskState = useActiveTaskState()
   const taskActive = Boolean(taskState && taskState.status !== 'idle' && taskState.workspace)
 
@@ -116,6 +119,8 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
   const workspace = taskActive && taskState ? taskState.workspace : defaultWorkspace
   const workspaceLoading = !taskActive && defaultLoading
   const workspaceError = !taskActive && !defaultLoading ? defaultError : null
+  // 浏览根：外部目录浏览时用传入的绝对路径覆盖（文件列表/操作都以它为根）
+  const root = rootOverride && rootOverride.trim() ? rootOverride : workspace
 
   const [rel, setRelState] = useState('')
   const [listing, setListing] = useState<WorkspaceDirListing | null>(null)
@@ -124,15 +129,15 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
   const [tick, setTick] = useState(0)
   const seqRef = useRef(0)
 
-  // 工作区变化：回到根目录
+  // 浏览根变化（切任务或进出工作区外目录）：回到该根目录
   useEffect(() => {
     setRelState('')
     setListing(null)
     setListingError(null)
-  }, [workspace])
+  }, [root])
 
   useEffect(() => {
-    if (!workspace) {
+    if (!root) {
       setListing(null)
       setListingLoading(false)
       return
@@ -146,7 +151,7 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
     setListingLoading(true)
     setListingError(null)
     api
-      .listDir(workspace, rel)
+      .listDir(root, rel)
       .then((result) => {
         if (seq !== seqRef.current) return
         if (result.ok) {
@@ -165,7 +170,7 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
       .finally(() => {
         if (seq === seqRef.current) setListingLoading(false)
       })
-  }, [workspace, rel, tick])
+  }, [root, rel, tick])
 
   const setRel = useCallback((next: string): void => {
     setRelState(next)
@@ -192,6 +197,7 @@ export function useWorkspaceFiles(): WorkspaceFilesState {
     taskTitle: taskActive && taskState ? (taskState.task ?? '') : '',
     taskStatus: taskActive && taskState ? taskState.status : 'idle',
     workspace,
+    root,
     workspaceLoading,
     workspaceError,
     rel,
