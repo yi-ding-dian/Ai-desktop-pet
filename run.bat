@@ -27,11 +27,11 @@ if errorlevel 1 (
 )
 
 echo == 2/3 前端依赖 ==
-if not exist "frontend\node_modules" (
+if not exist "desktop\node_modules" (
   echo · 首次运行：npm install（含 Electron 运行时下载，首次较慢）...
   rem 国内网络下 Electron 二进制要走镜像，否则会长时间静默卡住；已自行设置则不覆盖
   if not defined ELECTRON_MIRROR set "ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/"
-  pushd frontend
+  pushd desktop
   call npm install
   if errorlevel 1 (popd & goto :err_npm)
   popd
@@ -72,7 +72,7 @@ if /i "%MODE%"=="deps" (
 echo == 启动（后端由 Electron 自动拉起；关窗口或 Ctrl+C 结束）==
 rem 控制台切 UTF-8：Electron/Node 的日志按 UTF-8 输出，chcp 936 下会显示成乱码
 chcp 65001 >nul
-pushd frontend
+pushd desktop
 call npm run dev
 if errorlevel 1 (popd & chcp 936 >nul & goto :err_dev)
 popd

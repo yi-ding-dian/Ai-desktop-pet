@@ -24,28 +24,28 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: desktop/package-lock.json
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: 安装前端依赖
-        working-directory: frontend
+        working-directory: desktop
         run: npm ci
 
       - name: 安装后端依赖与 PyInstaller
         run: pip install -e "backend[dev]" openai keyring pyinstaller
 
       - name: 打包后端（PyInstaller）
-        run: pyinstaller --noconfirm --clean --distpath frontend/resources --workpath deploy/.pyinstaller-build deploy/backend.spec
+        run: pyinstaller --noconfirm --clean --distpath desktop/resources --workpath deploy/.pyinstaller-build deploy/backend.spec
 
       - name: 构建前端
-        working-directory: frontend
+        working-directory: desktop
         run: npm run build
 
       - name: 打包 Linux 安装包（AppImage + deb）
-        working-directory: frontend
+        working-directory: desktop
         run: npx electron-builder --linux AppImage deb --publish never
 
       - name: 上传 Linux 产物
@@ -69,28 +69,28 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: desktop/package-lock.json
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: 安装前端依赖
-        working-directory: frontend
+        working-directory: desktop
         run: npm ci
 
       - name: 安装后端依赖与 PyInstaller
         run: pip install -e "backend[dev]" openai keyring pyinstaller
 
       - name: 打包后端（PyInstaller）
-        run: pyinstaller --noconfirm --clean --distpath frontend/resources --workpath deploy/.pyinstaller-build deploy/backend.spec
+        run: pyinstaller --noconfirm --clean --distpath desktop/resources --workpath deploy/.pyinstaller-build deploy/backend.spec
 
       - name: 构建前端
-        working-directory: frontend
+        working-directory: desktop
         run: npm run build
 
       - name: 打包 Windows 安装包（NSIS + portable）
-        working-directory: frontend
+        working-directory: desktop
         run: npx electron-builder --win nsis portable --publish never
 
       - name: 上传 Windows 产物

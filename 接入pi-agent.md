@@ -41,7 +41,7 @@ harness，定位就是“可被二开”：核心只有 agent loop + 4 个工具
 
 ### 3.1 Node 版本
 
-Pi 所有包的 `engines.node` 都是 **`>=22.19.0`**。当前 `frontend/package.json` 使用
+Pi 所有包的 `engines.node` 都是 **`>=22.19.0`**。当前 `desktop/package.json` 使用
 **Electron 33.4.11**，内置 Node **20.18**。
 
 - 进程内 SDK：Electron 主进程的 Node 版本不满足要求，可能直接运行失败；
@@ -132,7 +132,7 @@ export interface CodingBackend {
 
 ## 6. 依赖与打包（路线 B）
 
-新增 `frontend` 运行时依赖：
+新增 `desktop` 运行时依赖：
 
 | 包 | 版本 | 用途 |
 |---|---|---|

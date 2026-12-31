@@ -6,8 +6,8 @@
  *
  * 版本号同时更新以下文件（应用后端固定读取项目根 package.json 的 version）：
  *   - package.json                  （根目录，应用读取的版本来源）
- *   - frontend/package.json         （Electron 应用版本）
- *   - frontend/package-lock.json    （锁文件根包的版本）
+ *   - desktop/package.json         （Electron 应用版本）
+ *   - desktop/package-lock.json    （锁文件根包的版本）
  *   - backend/pyproject.toml        （Python 后端包版本）
  *   - backend/__init__.py           （运行期 __version__，用于 WS 握手）
  *
@@ -44,8 +44,8 @@ const MAIN_BRANCH = 'main';
 /** 需要同步版本号的文件。root package.json 是应用读取版本号的硬契约。 */
 const VERSION_TARGETS = [
   { rel: 'package.json', kind: 'json', required: true },
-  { rel: 'frontend/package.json', kind: 'json', required: false },
-  { rel: 'frontend/package-lock.json', kind: 'lock', required: false },
+  { rel: 'desktop/package.json', kind: 'json', required: false },
+  { rel: 'desktop/package-lock.json', kind: 'lock', required: false },
   { rel: 'backend/pyproject.toml', kind: 'toml', required: false },
   { rel: 'backend/__init__.py', kind: 'python', required: false },
 ];
@@ -620,7 +620,7 @@ async function main() {
     const lines = [
       `  升版位：${level}`,
       `  版本：${currentVersion} → ${nextVersion}`,
-      `  更新文件：根 package.json、frontend/package.json、frontend/package-lock.json、backend/pyproject.toml、backend/__init__.py`,
+      `  更新文件：根 package.json、desktop/package.json、desktop/package-lock.json、backend/pyproject.toml、backend/__init__.py`,
       `  git commit -m "${message}"`,
       `  git tag -a ${tag} -m "${message}"`,
     ];

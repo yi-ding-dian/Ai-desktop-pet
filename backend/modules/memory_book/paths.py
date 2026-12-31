@@ -2,7 +2,7 @@
 
 **本文件只做判定，不删除任何东西。** 真正的删除在 Electron 主进程里经
 ``shell.trashItem`` 执行（移入系统回收站），并且那里还有一道独立校验
-（``frontend/electron/system/path-safety.ts``）——后端与主进程各拦一次，
+（``desktop/electron/system/path-safety.ts``）——后端与主进程各拦一次，
 模型/渲染进程都无法绕过。
 
 判定原则：

@@ -1,6 +1,6 @@
 """对话模式费用估算与模型上下文窗口（2026-12-25）。
 
-规则移植自 Electron 任务模式 ``frontend/electron/agent/pricing.ts``：
+规则移植自 Electron 任务模式 ``desktop/electron/agent/pricing.ts``：
 
 - 高峰 = UTC 周一至周五 01:00–04:00、06:00–10:00（= 北京时间 09:00–12:00、14:00–18:00）；
 - 其余时段与周末按高峰价 50%；

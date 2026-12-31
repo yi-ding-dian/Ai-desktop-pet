@@ -9,14 +9,14 @@
 | 阶段 | 做什么 | 实测耗时 |
 |---|---|---|
 | 0 | 前置检查：停 dev 检测 / node_modules / electron-builder / 打包解释器选择 | < 1s |
-| 1 | PyInstaller 打后端 → `frontend/resources/backend/`（onedir） | ≈ 20s |
-| 2 | electron-vite build → `frontend/out/`（main / preload / renderer） | ≈ 5s |
+| 1 | PyInstaller 打后端 → `desktop/resources/backend/`（onedir） | ≈ 20s |
+| 2 | electron-vite build → `desktop/out/`（main / preload / renderer） | ≈ 5s |
 | 3 | electron-builder → `deploy/release/*.AppImage`（`--with-deb` 加打 deb） | AppImage ≈ 10s；deb 首次 ≈ 2m45s（含下 fpm），之后 ≈ 30s |
 
 > `./deploy/build.sh` 端到端整跑实测（含第 0–4 步全部阶段、增量重建）：**31 秒**出 AppImage。
 > 全量（首次、PyInstaller 无缓存）整跑 ≈ 1 分钟。
 
-清理旧产物方式：PyInstaller `--noconfirm` 自动覆盖 `frontend/resources/backend/`；electron-builder 自动覆盖 `deploy/release/`。
+清理旧产物方式：PyInstaller `--noconfirm` 自动覆盖 `desktop/resources/backend/`；electron-builder 自动覆盖 `deploy/release/`。
 中间产物：`deploy/.pyinstaller-build/`（PyInstaller 工作区，可随时删）、`deploy/release/linux-unpacked/`（electron-builder 解包目录）。
 
 ## 二、实测体积
@@ -38,7 +38,7 @@
 
 ## 三、启动验证记录（验收标准）
 
-### 1) 后端产物独立可跑（直接执行 `frontend/resources/backend/backend`）
+### 1) 后端产物独立可跑（直接执行 `desktop/resources/backend/backend`）
 
 ```
 PET_READY {"port": 34405, "pid": 1146777, "token": "K6YyrFpX_..."}
@@ -70,7 +70,7 @@ WS 复测（`/ws` + hello 鉴权）：`hello_ack {"ok": true, "session_id": ...,
 |---|---|
 | `deploy/release/` 有 AppImage 且体积可描述 | ✅ 122.3 MiB，构成见上表 |
 | 启动 AppImage → 窗口起来 + 后端就绪 | ✅ 见日志摘要 |
-| `frontend/resources/backend/backend` 独立可跑 | ✅ PET_READY 一行输出 + WS 鉴权通过 |
+| `desktop/resources/backend/backend` 独立可跑 | ✅ PET_READY 一行输出 + WS 鉴权通过 |
 
 ## 四、踩的坑（详情与解法见 README「坑」一节）
 

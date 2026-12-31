@@ -8,7 +8,7 @@
 #   ./run.sh deps     只准备依赖、不启动（排查环境问题时用）
 #
 # 本脚本只自举这两处依赖，不碰其它：
-#   frontend/node_modules  前端依赖（含 Electron 运行时，首次较慢）
+#   desktop/node_modules  前端依赖（含 Electron 运行时，首次较慢）
 #   backend/.venv          后端虚拟环境（Electron 启动后端时按这个路径找解释器）
 #
 # 对应 Windows 的 run.bat，两边做的是同一件事。Windows 下本脚本在 Git Bash / MSYS 里也能跑
@@ -38,12 +38,12 @@ echo "== 2/3 前端依赖 =="
 # 用「package.json 文件存在」判断，不用 require.resolve：pi-agent-core/pi-ai 是 ESM-only
 # （exports 没有 CommonJS 入口），CJS 的 require.resolve 永远解析不到，会误判成没装。
 # 新增 package.json 依赖时记得同步加到这里（尤其 Electron 主进程会 import 的包）。
-FRONTEND_PROBE='const fs=require("fs"),path=require("path");for(const p of ["@earendil-works/pi-agent-core","@earendil-works/pi-ai","electron","vite"])fs.accessSync(path.join("node_modules",p,"package.json"))'
+DESKTOP_PROBE='const fs=require("fs"),path=require("path");for(const p of ["@earendil-works/pi-agent-core","@earendil-works/pi-ai","electron","vite"])fs.accessSync(path.join("node_modules",p,"package.json"))'
 INSTALL_DEPS=0
-if [ ! -d frontend/node_modules ]; then
+if [ ! -d desktop/node_modules ]; then
   echo "· 首次运行：npm install（含 Electron 运行时下载，首次较慢）…"
   INSTALL_DEPS=1
-elif ! (cd frontend && node -e "$FRONTEND_PROBE") >/dev/null 2>&1; then
+elif ! (cd desktop && node -e "$DESKTOP_PROBE") >/dev/null 2>&1; then
   echo "· 检测到依赖缺失（node_modules 不完整），执行 npm install…"
   INSTALL_DEPS=1
 else
@@ -53,7 +53,7 @@ fi
 if [ "$INSTALL_DEPS" = "1" ]; then
   # 国内网络下 Electron 二进制要走镜像，否则会长时间静默卡住；已自行设置则不覆盖
   export ELECTRON_MIRROR="${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}"
-  if ! (cd frontend && npm install); then
+  if ! (cd desktop && npm install); then
     echo "[失败] npm install 失败，检查网络后重试。" >&2
     exit 1
   fi
@@ -103,4 +103,4 @@ if [ "$MODE" = "deps" ]; then
 fi
 
 echo "== 启动（后端由 Electron 自动拉起；Ctrl+C 结束）=="
-cd frontend && exec npm run dev
+cd desktop && exec npm run dev

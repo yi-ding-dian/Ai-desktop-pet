@@ -1,13 +1,13 @@
 @echo off
 setlocal
 chcp 936 >nul
-rem 快速打包：只重打前端与安装包，复用已有 frontend\resources\backend\
+rem 快速打包：只重打前端与安装包，复用已有 desktop\resources\backend\
 rem 适用：只改了前端（渲染/主进程/预加载）；改过 backend\ 请用 build.bat 全量
 cd /d "%~dp0.."
 
 rem ============================================
 rem  AI 桌面宠物 Windows 快速打包（跳过 PyInstaller）
-rem  前置：frontend\resources\backend\backend.exe 已存在（先跑过一次 build.bat）
+rem  前置：desktop\resources\backend\backend.exe 已存在（先跑过一次 build.bat）
 rem  产物：deploy\release\ 下的 setup.exe + portable.exe
 rem  说明：PyInstaller 是打包里最慢的一段；前端改动不需要重打后端
 rem ============================================
@@ -55,36 +55,36 @@ if errorlevel 1 (
   goto :fail
 )
 
-if not exist "frontend\node_modules" (
+if not exist "desktop\node_modules" (
   echo [1/3] 首次运行，先装前端依赖 npm install ...
-  pushd frontend
+  pushd desktop
   call npm install
   if errorlevel 1 (popd & goto :err_npm)
   popd
 ) else (
   echo [1/3] 前端依赖已存在，跳过安装
 )
-if not exist "frontend\node_modules\.bin\electron-builder.cmd" (
+if not exist "desktop\node_modules\.bin\electron-builder.cmd" (
   echo [错误] 缺少 electron-builder（npm install 可能未完成）
-  echo        删掉 frontend\node_modules 后重新运行本脚本，让依赖完整安装。
+  echo        删掉 desktop\node_modules 后重新运行本脚本，让依赖完整安装。
   goto :fail
 )
-if not exist "frontend\resources\backend\backend.exe" (
-  echo [错误] 缺少 frontend\resources\backend\backend.exe
+if not exist "desktop\resources\backend\backend.exe" (
+  echo [错误] 缺少 desktop\resources\backend\backend.exe
   echo        请先完整运行一次 build.bat；改过 backend 时也必须跑全量。
   goto :fail
 )
 
 echo.
 echo [2/3] electron-vite build（前端）...
-pushd frontend
+pushd desktop
 call npm run build
 if errorlevel 1 (popd & goto :err_build)
 popd
 
 echo.
 echo [3/3] electron-builder 打 Windows 包（nsis + portable）...
-pushd frontend
+pushd desktop
 call npx electron-builder --win nsis portable
 if errorlevel 1 (popd & goto :err_pack)
 popd

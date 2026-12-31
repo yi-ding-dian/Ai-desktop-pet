@@ -4,7 +4,7 @@
 或在网关不支持 tools 时完全失效）；对"打开设置"这类高频、意图明确的指令，
 用本地词表直接命中、绕过模型，保证必达。
 
-词表从迁移前的前端实现平移（原 frontend/src/modules/teaching/index.ts 的
+词表从迁移前的前端实现平移（原 desktop/src/modules/teaching/index.ts 的
 SETTINGS_KEYWORDS ``/打开设置|设置面板/``，已由前端侧回收）：**包含匹配**
 （re.search，与前端行为一致——"帮我打开设置面板"也要命中）。
 

@@ -41,7 +41,7 @@ echo.
 
 rem --------------------------------------------
 rem  工具链与运行态预检：缺 Node 直接报错；应用运行中禁止打包（文件被占用会让
-rem  electron-builder 失败，运行中的 dev 实例也会读写 frontend\out）。
+rem  electron-builder 失败，运行中的 dev 实例也会读写 desktop\out）。
 rem --------------------------------------------
 where node >nul 2>nul
 if errorlevel 1 (
@@ -70,18 +70,18 @@ if errorlevel 1 (
   goto :fail
 )
 
-if not exist "frontend\node_modules" (
+if not exist "desktop\node_modules" (
   echo [1/4] 首次打包，先装前端依赖 npm install ...
-  pushd frontend
+  pushd desktop
   call npm install
   if errorlevel 1 (popd & goto :err_npm)
   popd
 ) else (
   echo [1/4] 前端依赖已存在，跳过安装
 )
-if not exist "frontend\node_modules\.bin\electron-builder.cmd" (
+if not exist "desktop\node_modules\.bin\electron-builder.cmd" (
   echo [错误] 缺少 electron-builder（npm install 可能未完成）
-  echo        删掉 frontend\node_modules 后重新运行本脚本，让依赖完整安装。
+  echo        删掉 desktop\node_modules 后重新运行本脚本，让依赖完整安装。
   goto :fail
 )
 
@@ -98,25 +98,25 @@ if not exist "backend\.venv\Scripts\python.exe" (
 )
 
 echo.
-echo [2/4] PyInstaller 打包 =^> frontend\resources\backend\ ...
-if exist "frontend\resources\backend" rmdir /s /q "frontend\resources\backend"
-call backend\.venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath frontend\resources --workpath deploy\.pyinstaller-build deploy\backend.spec
+echo [2/4] PyInstaller 打包 =^> desktop\resources\backend\ ...
+if exist "desktop\resources\backend" rmdir /s /q "desktop\resources\backend"
+call backend\.venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath desktop\resources --workpath deploy\.pyinstaller-build deploy\backend.spec
 if errorlevel 1 goto :err_pyi
-if not exist "frontend\resources\backend\backend.exe" (
-  echo [错误] PyInstaller 未产出 frontend\resources\backend\backend.exe
+if not exist "desktop\resources\backend\backend.exe" (
+  echo [错误] PyInstaller 未产出 desktop\resources\backend\backend.exe
   goto :fail
 )
 
 echo.
 echo [3/4] electron-vite build（前端）...
-pushd frontend
+pushd desktop
 call npm run build
 if errorlevel 1 (popd & goto :err_build)
 popd
 
 echo.
 echo [4/4] electron-builder 打 Windows 包（nsis + portable）...
-pushd frontend
+pushd desktop
 call npx electron-builder --win nsis portable
 if errorlevel 1 (popd & goto :err_pack)
 popd

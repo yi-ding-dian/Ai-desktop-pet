@@ -3,11 +3,11 @@
 
 用法（由 deploy/build.sh 调用；也可手动跑，注意先 cd 项目根）：
     backend/.venv/bin/pyinstaller --noconfirm --clean \
-        --distpath frontend/resources \
+        --distpath desktop/resources \
         --workpath deploy/.pyinstaller-build \
         deploy/backend.spec
 
-产物：frontend/resources/backend/backend（可执行）+ frontend/resources/backend/_internal/
+产物：desktop/resources/backend/backend（可执行）+ desktop/resources/backend/_internal/
 
 设计要点与踩坑备忘（设计文档 §8.2）：
 - 入口是 backend/main.py；pathex 指到项目根，让 `import backend.*` 绝对导入可被静态分析。

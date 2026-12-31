@@ -30,29 +30,29 @@ for cmd in node npm npx; do
   fi
 done
 
-# 应用运行中禁止打包：electron-builder 会读写 frontend/out 与资源目录，
+# 应用运行中禁止打包：electron-builder 会读写 desktop/out 与资源目录，
 # 运行中的实例还会占住产物文件（Linux 上表现是改名/删除失败）。
 if pgrep -f "node_modules/electron/dist/electron" >/dev/null 2>&1 || pgrep -x ai-desktop-pet >/dev/null 2>&1; then
   echo "[错误] 检测到 AI 桌面宠物正在运行（开发态或已安装实例），请先退出再打包。" >&2
   exit 1
 fi
 
-# dev 应用与 electron-vite build 共用 frontend/out/，会互相污染（见 README「坑」）
+# dev 应用与 electron-vite build 共用 desktop/out/，会互相污染（见 README「坑」）
 if pgrep -f "[e]lectron-vite dev" >/dev/null; then
-  echo "⚠️  检测到 electron-vite dev 正在运行：build 会覆盖它使用的 frontend/out/。" >&2
+  echo "⚠️  检测到 electron-vite dev 正在运行：build 会覆盖它使用的 desktop/out/。" >&2
   echo "   请先停掉再打包：pkill -f \"[e]lectron-vite dev\"（打包完再 npm run dev 恢复）" >&2
   exit 1
 fi
 
-if [ ! -d frontend/node_modules ]; then
-  echo "缺少 frontend/node_modules（先：cd frontend && npm install）" >&2
+if [ ! -d desktop/node_modules ]; then
+  echo "缺少 desktop/node_modules（先：cd desktop && npm install）" >&2
   exit 1
 fi
-if [ ! -x frontend/node_modules/.bin/electron-builder ]; then
+if [ ! -x desktop/node_modules/.bin/electron-builder ]; then
   echo "· 首次打包：安装 electron-builder（npm install）…"
-  (cd frontend && npm install)
+  (cd desktop && npm install)
 fi
-if [ ! -x frontend/node_modules/.bin/electron-builder ]; then
+if [ ! -x desktop/node_modules/.bin/electron-builder ]; then
   echo "[错误] npm install 后仍找不到 electron-builder（检查网络/镜像与 package.json）" >&2
   exit 1
 fi
@@ -77,19 +77,19 @@ else
   PYINSTALLER="$PACK_VENV/bin/pyinstaller"
 fi
 
-echo "== 1/4 PyInstaller 打后端 → frontend/resources/backend/ =="
-rm -rf frontend/resources/backend
+echo "== 1/4 PyInstaller 打后端 → desktop/resources/backend/ =="
+rm -rf desktop/resources/backend
 "$PYINSTALLER" --noconfirm --clean \
-  --distpath frontend/resources \
+  --distpath desktop/resources \
   --workpath deploy/.pyinstaller-build \
   deploy/backend.spec
-if [ ! -x frontend/resources/backend/backend ]; then
-  echo "[错误] PyInstaller 未产出 frontend/resources/backend/backend（检查上方日志）" >&2
+if [ ! -x desktop/resources/backend/backend ]; then
+  echo "[错误] PyInstaller 未产出 desktop/resources/backend/backend（检查上方日志）" >&2
   exit 1
 fi
 
 echo "== 2/4 electron-vite build（前端）=="
-(cd frontend && npm run build)
+(cd desktop && npm run build)
 
 echo "== 3/4 electron-builder 打 AppImage $([ "$WITH_DEB" = 1 ] && echo "+ deb") =="
 if [ "$WITH_DEB" = 1 ] && ! command -v fakeroot >/dev/null; then
@@ -97,9 +97,9 @@ if [ "$WITH_DEB" = 1 ] && ! command -v fakeroot >/dev/null; then
   WITH_DEB=0
 fi
 if [ "$WITH_DEB" = 1 ]; then
-  (cd frontend && npx electron-builder --linux AppImage deb)
+  (cd desktop && npx electron-builder --linux AppImage deb)
 else
-  (cd frontend && npx electron-builder --linux AppImage)
+  (cd desktop && npx electron-builder --linux AppImage)
 fi
 
 echo "== 4/4 完成，产物在 deploy/release/ =="

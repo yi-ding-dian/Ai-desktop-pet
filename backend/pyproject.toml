@@ -34,7 +34,7 @@ dev = [
 # 包名 backend 映射到本目录（项目根下 `python -m backend.main` 可运行）
 # packages 交给 setuptools 自动发现，不再手写列表：
 # 手写列表曾漏登记新增的 memory_book、又留着已删除的 notebook，导致 pip install -e 直接失败。
-# where 相对 pyproject 目录（本目录）→ ".." 即项目根；include 只收 backend 树，不扫 frontend。
+# where 相对 pyproject 目录（本目录）→ ".." 即项目根；include 只收 backend 树，不扫 desktop。
 [tool.setuptools]
 package-dir = { backend = "." }
 
