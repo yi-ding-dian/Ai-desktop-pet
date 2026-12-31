@@ -1,5 +1,5 @@
 /**
- * 主题预设（shared/theme）：8 套配色 + 跟随系统（共 9 个选项；§7.6.4 v2）。
+ * 主题预设（shared/theme）：21 套配色 + 跟随系统（2026-12-31 参考 svn-git 新增 冷白/玫瑰/米黄/抹茶/藕荷/雾灰/夜幕/深海/炭棕）。
  *
  * 每套只定 4 个核心色（bg/panel/text/accent），其余变量由 palette.ts 的
  * deriveThemeVars 统一派生——预设与「我的主题」走同一条路径，观感一致。
@@ -14,10 +14,23 @@ export type PresetColorKey =
   | 'blue'
   | 'violet'
   | 'plum'
+  | 'forest'
+  | 'amber'
+  | 'night'
+  | 'deepsea'
+  | 'charcoal'
   | 'light'
   | 'warm'
   | 'mint'
   | 'sakura'
+  | 'sky'
+  | 'lavender'
+  | 'cool'
+  | 'rose'
+  | 'cream'
+  | 'matcha'
+  | 'lotus'
+  | 'mist'
 
 export interface PresetTheme {
   key: PresetColorKey
@@ -54,6 +67,39 @@ export const PRESET_THEMES: readonly PresetTheme[] = [
     colors: { bg: '#221326', panel: '#2f1c34', text: '#f3e7f4', accent: '#ef9fd7' }
   },
   {
+    // 深绿（2026-12-31）：墨绿底 + 翠绿强调
+    key: 'forest',
+    name: '森绿',
+    group: 'dark',
+    colors: { bg: '#0f1a15', panel: '#16261e', text: '#e0f2e8', accent: '#34d399' }
+  },
+  {
+    // 深棕橙（2026-12-31）：深棕底 + 琥珀强调
+    key: 'amber',
+    name: '琥珀',
+    group: 'dark',
+    colors: { bg: '#1c1510', panel: '#2b2017', text: '#f5eadf', accent: '#f59e0b' }
+  },
+  {
+    // 以下三套参考 svn-git 暗色主题配色（2026-12-31）
+    key: 'night',
+    name: '夜幕',
+    group: 'dark',
+    colors: { bg: '#16181d', panel: '#1f2228', text: '#e6e8eb', accent: '#4a9eff' }
+  },
+  {
+    key: 'deepsea',
+    name: '深海',
+    group: 'dark',
+    colors: { bg: '#0d1117', panel: '#161b22', text: '#c9d1d9', accent: '#58a6ff' }
+  },
+  {
+    key: 'charcoal',
+    name: '炭棕',
+    group: 'dark',
+    colors: { bg: '#1b1815', panel: '#25201b', text: '#e8e0d5', accent: '#d4a373' }
+  },
+  {
     key: 'light',
     name: '明亮',
     group: 'light',
@@ -77,6 +123,57 @@ export const PRESET_THEMES: readonly PresetTheme[] = [
     name: '樱粉',
     group: 'light',
     colors: { bg: '#fdf0f4', panel: '#ffffff', text: '#3d2333', accent: '#d6336c' }
+  },
+  {
+    // 浅蓝（2026-12-31）：天蓝底 + 蓝强调
+    key: 'sky',
+    name: '晴空',
+    group: 'light',
+    colors: { bg: '#edf5fd', panel: '#ffffff', text: '#1d2b3a', accent: '#2563eb' }
+  },
+  {
+    // 浅紫（2026-12-31）：淡紫底 + 紫强调
+    key: 'lavender',
+    name: '雾紫',
+    group: 'light',
+    colors: { bg: '#f3f0fb', panel: '#ffffff', text: '#2b2440', accent: '#7c3aed' }
+  },
+  {
+    // 以下六套参考 svn-git 浅色主题配色（2026-12-31）
+    key: 'cool',
+    name: '冷白',
+    group: 'light',
+    colors: { bg: '#f2f6fa', panel: '#e8eef5', text: '#26303c', accent: '#2f6fb2' }
+  },
+  {
+    key: 'rose',
+    name: '玫瑰',
+    group: 'light',
+    colors: { bg: '#fff8f8', panel: '#fbeef0', text: '#38272b', accent: '#c04a63' }
+  },
+  {
+    key: 'cream',
+    name: '米黄',
+    group: 'light',
+    colors: { bg: '#fdf6e3', panel: '#f5edd8', text: '#4a4436', accent: '#b58900' }
+  },
+  {
+    key: 'matcha',
+    name: '抹茶',
+    group: 'light',
+    colors: { bg: '#f2f7ec', panel: '#e6efdc', text: '#2b3a26', accent: '#4a7c2f' }
+  },
+  {
+    key: 'lotus',
+    name: '藕荷',
+    group: 'light',
+    colors: { bg: '#fdf2f5', panel: '#f9e4ea', text: '#3d2830', accent: '#d6336c' }
+  },
+  {
+    key: 'mist',
+    name: '雾灰',
+    group: 'light',
+    colors: { bg: '#f4f6f8', panel: '#e8ecf0', text: '#2b3138', accent: '#5b7c99' }
   }
 ]
 

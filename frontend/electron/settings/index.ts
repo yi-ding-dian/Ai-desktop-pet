@@ -88,7 +88,8 @@ let pendingNav: SettingsNavigatePayload | null = null
 
 function toNavPayload(options?: SettingsOpenOptions): SettingsNavigatePayload | null {
   if (!options || typeof options !== 'object') return null
-  const panel = options.panel === 'memory' ? 'memory' : undefined
+  const panel =
+    options.panel === 'memory' || options.panel === 'theme' ? options.panel : undefined
   const project =
     typeof options.memoryProject === 'string' && options.memoryProject.trim()
       ? options.memoryProject.trim()

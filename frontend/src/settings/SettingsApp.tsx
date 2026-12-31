@@ -106,6 +106,7 @@ export default function SettingsApp(): ReactElement {
     const applyNav = (nav: SettingsNavigatePayload | null): void => {
       if (!nav) return
       if (nav.panel === 'memory' || nav.memoryProject) setTab('memory')
+      if (nav.panel === 'theme') setTab('theme')
       if (nav.memoryProject) {
         const project = nav.memoryProject
         setMemoryFocus((prev) => ({ project, tick: (prev?.tick ?? 0) + 1 }))

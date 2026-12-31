@@ -19,8 +19,8 @@ export type TrayMenuAction =
 
 /** 设置窗口打开选项（2026-12-28：任务顶栏「项目记忆」等入口带目标分区/项目定位） */
 export interface SettingsOpenOptions {
-  /** 要切到的分区（当前支持 memory） */
-  panel?: 'memory'
+  /** 要切到的分区（支持 memory / theme） */
+  panel?: 'memory' | 'theme'
   /** 要展开并滚动到的项目记忆工作区路径（需配合 panel=memory） */
   memoryProject?: string
 }
