@@ -6,7 +6,7 @@
  * - API key 不写入本文件（存 keyring / llm_secret.json，见 shared/secrets.ts）。
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { parse as parseToml } from 'smol-toml'
 import { getConfigPath } from './paths'
@@ -166,14 +166,71 @@ export interface FilesConfigData {
   max_image_bytes: number
 }
 
+export interface EmbeddingConfigData {
+  mode: string
+  model: string
+}
+
+export interface PetConfigData {
+  name: string
+  scale: number
+  idle_fps: number
+  bubble_idle_seconds: number
+  follow_window: boolean
+}
+
+export interface VoiceConfigData {
+  enabled: boolean
+  provider: string
+  voice: string
+}
+
+export interface BehaviorConfigData {
+  enabled: boolean
+  proactive_enabled: boolean
+  greeting: boolean
+  quiet_hours: string[]
+  idle_min_seconds: number
+  idle_max_seconds: number
+}
+
+export interface MemoryConfigData {
+  enabled: boolean
+  idle_seconds: number
+  check_interval_seconds: number
+}
+
+export interface RemindersConfigData {
+  enabled: boolean
+  voice: boolean
+  quiet_hours_policy: string
+  max_catchup: number
+  os_notification_when_hidden: boolean
+  snooze_minutes: number
+}
+
 export interface AppConfigData {
   llm: LlmConfigData
-  agent: AgentConfigData
-  search: SearchConfigData
+  embedding: EmbeddingConfigData
+  pet: PetConfigData
+  voice: VoiceConfigData
+  behavior: BehaviorConfigData
+  memory: MemoryConfigData
   files: FilesConfigData
+  reminders: RemindersConfigData
+  search: SearchConfigData
+  agent: AgentConfigData
 }
 
 export class ConfigError extends Error {}
+
+function isAbsolutePathForConfig(path: string): boolean {
+  return isAbsolute(path)
+}
+
+function dirnamePathForConfig(path: string): string {
+  return dirname(path)
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -261,8 +318,62 @@ function defaultFiles(): FilesConfigData {
   }
 }
 
+function defaultEmbedding(): EmbeddingConfigData {
+  return { mode: 'follow', model: '' }
+}
+
+function defaultPet(): PetConfigData {
+  return { name: '小兔', scale: 1.0, idle_fps: 10, bubble_idle_seconds: 30, follow_window: true }
+}
+
+function defaultVoice(): VoiceConfigData {
+  return { enabled: true, provider: 'edge', voice: 'zh-CN-XiaoxiaoNeural' }
+}
+
+function defaultBehavior(): BehaviorConfigData {
+  return {
+    enabled: true,
+    proactive_enabled: true,
+    greeting: true,
+    quiet_hours: [],
+    idle_min_seconds: 10.0,
+    idle_max_seconds: 40.0
+  }
+}
+
+function defaultMemory(): MemoryConfigData {
+  return { enabled: true, idle_seconds: 300, check_interval_seconds: 15 }
+}
+
+function defaultReminders(): RemindersConfigData {
+  return {
+    enabled: true,
+    voice: false,
+    quiet_hours_policy: 'normal',
+    max_catchup: 10,
+    os_notification_when_hidden: true,
+    snooze_minutes: 10
+  }
+}
+
+/** 校验并规范化一个已解析的配置对象（设置 patch 合并后验证用）。 */
+export function validateConfigObject(raw: unknown): AppConfigData {
+  return normalizeConfig(raw)
+}
+
 export function defaultConfig(): AppConfigData {
-  return { llm: defaultLlm(), agent: defaultAgent(), search: defaultSearch(), files: defaultFiles() }
+  return {
+    llm: defaultLlm(),
+    embedding: defaultEmbedding(),
+    pet: defaultPet(),
+    voice: defaultVoice(),
+    behavior: defaultBehavior(),
+    memory: defaultMemory(),
+    files: defaultFiles(),
+    reminders: defaultReminders(),
+    search: defaultSearch(),
+    agent: defaultAgent()
+  }
 }
 
 function normalizeLlm(raw: unknown): LlmConfigData {
@@ -284,7 +395,16 @@ function normalizeLlm(raw: unknown): LlmConfigData {
       if (!id.trim() || id.length > 40 || !/^[A-Za-z0-9_-]+$/.test(id)) {
         throw new ConfigError('llm.profiles[].id 只能是字母/数字/下划线/连字符（1–40 字符）')
       }
-      const name = strField(item, 'name', id, 'llm.profiles').trim() || id
+      const rawName = strField(item, 'name', id, 'llm.profiles')
+        .split(/\s+/)
+        .filter(Boolean)
+        .join(' ')
+      const name = rawName.trim() || id
+      if (name.length > 40) throw new ConfigError('配置名称过长（最多 40 字）')
+      if (profiles.length >= 20) throw new ConfigError('llm.profiles 最多 20 个配置')
+      if (profiles.some((existing) => existing.id === id)) {
+        throw new ConfigError('llm.profiles 的 id 不能重复')
+      }
       profiles.push({
         id,
         name,
@@ -336,8 +456,19 @@ function normalizeAgent(raw: unknown): AgentConfigData {
   if (level !== 'low' && level !== 'high' && level !== 'max') {
     throw new ConfigError('agent.thinking_level 只能是 low / high / max')
   }
+  const workspace = strField(raw, 'default_workspace', def.default_workspace, 'agent').trim()
+  if (workspace) {
+    if (workspace.includes('\x00')) throw new ConfigError('agent.default_workspace 不能包含非法字符')
+    if (workspace.startsWith('\\\\')) throw new ConfigError('agent.default_workspace 不支持网络路径（UNC）')
+    if (!isAbsolutePathForConfig(workspace)) {
+      throw new ConfigError('agent.default_workspace 必须是绝对路径（~ 不会展开）')
+    }
+    if (dirnamePathForConfig(workspace) === workspace) {
+      throw new ConfigError('agent.default_workspace 不能是磁盘根目录')
+    }
+  }
   return {
-    default_workspace: strField(raw, 'default_workspace', def.default_workspace, 'agent'),
+    default_workspace: workspace,
     show_balance: boolField(raw, 'show_balance', def.show_balance, 'agent'),
     show_model: boolField(raw, 'show_model', def.show_model, 'agent'),
     show_cost: boolField(raw, 'show_cost', def.show_cost, 'agent'),
@@ -409,13 +540,144 @@ function normalizeFiles(raw: unknown): FilesConfigData {
   }
 }
 
+const QUIET_HOURS_RE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/
+
+function normalizeEmbedding(raw: unknown): EmbeddingConfigData {
+  const def = defaultEmbedding()
+  if (raw === undefined || raw === null) return def
+  if (!isRecord(raw)) throw new ConfigError('config.toml 的 [embedding] 段格式不正确')
+  return {
+    mode: strField(raw, 'mode', def.mode, 'embedding'),
+    model: strField(raw, 'model', def.model, 'embedding')
+  }
+}
+
+function normalizePet(raw: unknown): PetConfigData {
+  const def = defaultPet()
+  if (raw === undefined || raw === null) return def
+  if (!isRecord(raw)) throw new ConfigError('config.toml 的 [pet] 段格式不正确')
+  const name = strField(raw, 'name', def.name, 'pet').trim()
+  if (!name) throw new ConfigError('pet.name 不能为空（请给宠物起一个名字）')
+  if (name.length > 20) throw new ConfigError('pet.name 过长（最多 20 个字符）')
+  const scale = floatField(raw, 'scale', def.scale, 'pet')
+  const allowed = [0.8, 0.9, 1.0, 1.1, 1.2]
+  if (!allowed.some((item) => Math.abs(scale - item) < 1e-6)) {
+    throw new ConfigError('pet.scale 必须是 0.8/0.9/1.0/1.1/1.2 之一')
+  }
+  const bubble = intField(raw, 'bubble_idle_seconds', def.bubble_idle_seconds, 'pet')
+  if (bubble !== 0 && (bubble < 5 || bubble > 300)) {
+    throw new ConfigError('pet.bubble_idle_seconds 必须为 0 或 5–300')
+  }
+  return {
+    name,
+    scale,
+    idle_fps: intField(raw, 'idle_fps', def.idle_fps, 'pet'),
+    bubble_idle_seconds: bubble,
+    follow_window: boolField(raw, 'follow_window', def.follow_window, 'pet')
+  }
+}
+
+function normalizeVoice(raw: unknown): VoiceConfigData {
+  const def = defaultVoice()
+  if (raw === undefined || raw === null) return def
+  if (!isRecord(raw)) throw new ConfigError('config.toml 的 [voice] 段格式不正确')
+  return {
+    enabled: boolField(raw, 'enabled', def.enabled, 'voice'),
+    provider: strField(raw, 'provider', def.provider, 'voice'),
+    voice: strField(raw, 'voice', def.voice, 'voice')
+  }
+}
+
+function normalizeBehavior(raw: unknown): BehaviorConfigData {
+  const def = defaultBehavior()
+  if (raw === undefined || raw === null) return def
+  if (!isRecord(raw)) throw new ConfigError('config.toml 的 [behavior] 段格式不正确')
+  const quietRaw = raw.quiet_hours
+  const quiet_hours: string[] = []
+  if (quietRaw !== undefined && quietRaw !== null) {
+    if (!Array.isArray(quietRaw)) throw new ConfigError('behavior.quiet_hours 必须是数组')
+    for (const item of quietRaw) {
+      const text = String(item).trim()
+      if (text && !QUIET_HOURS_RE.test(text)) {
+        throw new ConfigError(`quiet_hours 条目格式应为 'HH:MM-HH:MM'（如 '23:00-07:00'）：${JSON.stringify(text)}`)
+      }
+      quiet_hours.push(text)
+    }
+  }
+  return {
+    enabled: boolField(raw, 'enabled', def.enabled, 'behavior'),
+    proactive_enabled: boolField(raw, 'proactive_enabled', def.proactive_enabled, 'behavior'),
+    greeting: boolField(raw, 'greeting', def.greeting, 'behavior'),
+    quiet_hours,
+    idle_min_seconds: floatField(raw, 'idle_min_seconds', def.idle_min_seconds, 'behavior'),
+    idle_max_seconds: floatField(raw, 'idle_max_seconds', def.idle_max_seconds, 'behavior')
+  }
+}
+
+function normalizeMemory(raw: unknown): MemoryConfigData {
+  const def = defaultMemory()
+  if (raw === undefined || raw === null) return def
+  if (!isRecord(raw)) throw new ConfigError('config.toml 的 [memory] 段格式不正确')
+  return {
+    enabled: boolField(raw, 'enabled', def.enabled, 'memory'),
+    idle_seconds: intField(raw, 'idle_seconds', def.idle_seconds, 'memory'),
+    check_interval_seconds: intField(
+      raw,
+      'check_interval_seconds',
+      def.check_interval_seconds,
+      'memory'
+    )
+  }
+}
+
+function normalizeReminders(raw: unknown): RemindersConfigData {
+  const def = defaultReminders()
+  if (raw === undefined || raw === null) return def
+  if (!isRecord(raw)) throw new ConfigError('config.toml 的 [reminders] 段格式不正确')
+  const policy = strField(raw, 'quiet_hours_policy', def.quiet_hours_policy, 'reminders')
+    .trim()
+    .toLowerCase()
+  if (policy !== 'normal' && policy !== 'silent') {
+    throw new ConfigError('reminders.quiet_hours_policy 只支持 normal / silent')
+  }
+  return {
+    enabled: boolField(raw, 'enabled', def.enabled, 'reminders'),
+    voice: boolField(raw, 'voice', def.voice, 'reminders'),
+    quiet_hours_policy: policy,
+    max_catchup: rangeCheck(
+      intField(raw, 'max_catchup', def.max_catchup, 'reminders'),
+      1,
+      10,
+      'reminders.max_catchup 必须在 1–10 之间'
+    ),
+    os_notification_when_hidden: boolField(
+      raw,
+      'os_notification_when_hidden',
+      def.os_notification_when_hidden,
+      'reminders'
+    ),
+    snooze_minutes: rangeCheck(
+      intField(raw, 'snooze_minutes', def.snooze_minutes, 'reminders'),
+      1,
+      120,
+      'reminders.snooze_minutes 必须在 1–120 之间'
+    )
+  }
+}
+
 function normalizeConfig(raw: unknown): AppConfigData {
   if (!isRecord(raw)) throw new ConfigError('config.toml 顶层必须是表')
   return {
     llm: normalizeLlm(raw.llm),
-    agent: normalizeAgent(raw.agent),
+    embedding: normalizeEmbedding(raw.embedding),
+    pet: normalizePet(raw.pet),
+    voice: normalizeVoice(raw.voice),
+    behavior: normalizeBehavior(raw.behavior),
+    memory: normalizeMemory(raw.memory),
+    files: normalizeFiles(raw.files),
+    reminders: normalizeReminders(raw.reminders),
     search: normalizeSearch(raw.search),
-    files: normalizeFiles(raw.files)
+    agent: normalizeAgent(raw.agent)
   }
 }
 
@@ -438,11 +700,13 @@ export function loadConfig(configPath?: string): AppConfigData {
 
 // ---------------------------------------------------------------- 行级写回
 
+export type TomlFieldValue = string | number | boolean | string[]
+
 export interface TomlTableEdit {
   kind: 'table'
   table: string
   key: string
-  value: string | number | boolean
+  value: TomlFieldValue
 }
 
 export interface TomlArrayTableEdit {
@@ -451,12 +715,13 @@ export interface TomlArrayTableEdit {
   matchKey: string
   matchValue: string
   key: string
-  value: string | number | boolean
+  value: TomlFieldValue
 }
 
 export type TomlEdit = TomlTableEdit | TomlArrayTableEdit
 
-export function formatTomlValue(value: string | number | boolean): string {
+export function formatTomlValue(value: TomlFieldValue): string {
+  if (Array.isArray(value)) return `[${value.map((item) => JSON.stringify(item)).join(', ')}]`
   if (typeof value === 'string') return JSON.stringify(value)
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   return String(value)
@@ -543,7 +808,7 @@ function setKeyInBlock(
   headerIndex: number,
   endIndex: number,
   key: string,
-  value: string | number | boolean
+  value: TomlFieldValue
 ): void {
   const formatted = formatTomlValue(value)
   const keyRe = new RegExp(`^([ \\t]*)${escapeRegExp(key)}([ \\t]*=[ \\t]*)(.*)$`)
@@ -633,9 +898,8 @@ export function applyTomlEdits(text: string, edits: TomlEdit[]): string {
   return lines.join(eol) + (trailingEol ? eol : '')
 }
 
-/** 原子写回 config.toml（保留原有注释/排版，权限沿用原文件，新文件 600）。 */
-export function updateConfigFile(edits: TomlEdit[], configPath?: string): void {
-  const path = configPath ?? getConfigPath()
+/** 原子变换并写回 config.toml（保留原有注释/排版，权限沿用原文件，新文件 600）。 */
+function atomicTransformConfig(path: string, transform: (text: string) => string): void {
   mkdirSync(dirname(path), { recursive: true })
   let text: string
   let mode = 0o600
@@ -649,7 +913,7 @@ export function updateConfigFile(edits: TomlEdit[], configPath?: string): void {
   } else {
     text = DEFAULT_CONFIG_TEMPLATE
   }
-  const next = applyTomlEdits(text, edits)
+  const next = transform(text)
   const tmp = join(dirname(path), `.config-${process.pid}-${randomBytes(4).toString('hex')}.tmp`)
   try {
     writeFileSync(tmp, next, { encoding: 'utf-8', mode })
@@ -663,4 +927,137 @@ export function updateConfigFile(edits: TomlEdit[], configPath?: string): void {
     }
     throw err
   }
+}
+
+/** 原子写回 config.toml（只改指定字段）。 */
+export function updateConfigFile(edits: TomlEdit[], configPath?: string): void {
+  const path = configPath ?? getConfigPath()
+  atomicTransformConfig(path, (text) => applyTomlEdits(text, edits))
+}
+
+/** 生成完整配置的标量/数组字段编辑列表（不含 llm.profiles 数组表）。 */
+function buildConfigEdits(config: AppConfigData): TomlTableEdit[] {
+  const edits: TomlTableEdit[] = []
+  const push = (table: string, fields: Record<string, TomlFieldValue>): void => {
+    for (const [key, value] of Object.entries(fields)) {
+      edits.push({ kind: 'table', table, key, value })
+    }
+  }
+  push('llm', {
+    base_url: config.llm.base_url,
+    model: config.llm.model,
+    active_profile: config.llm.active_profile,
+    temperature: config.llm.temperature,
+    max_tokens: config.llm.max_tokens,
+    context_tokens: config.llm.context_tokens
+  })
+  push('embedding', { mode: config.embedding.mode, model: config.embedding.model })
+  push('pet', {
+    name: config.pet.name,
+    scale: config.pet.scale,
+    idle_fps: config.pet.idle_fps,
+    bubble_idle_seconds: config.pet.bubble_idle_seconds,
+    follow_window: config.pet.follow_window
+  })
+  push('voice', {
+    enabled: config.voice.enabled,
+    provider: config.voice.provider,
+    voice: config.voice.voice
+  })
+  push('behavior', {
+    enabled: config.behavior.enabled,
+    proactive_enabled: config.behavior.proactive_enabled,
+    greeting: config.behavior.greeting,
+    quiet_hours: config.behavior.quiet_hours,
+    idle_min_seconds: config.behavior.idle_min_seconds,
+    idle_max_seconds: config.behavior.idle_max_seconds
+  })
+  push('memory', {
+    enabled: config.memory.enabled,
+    idle_seconds: config.memory.idle_seconds,
+    check_interval_seconds: config.memory.check_interval_seconds
+  })
+  push('files', {
+    max_chars: config.files.max_chars,
+    max_bytes: config.files.max_bytes,
+    allow_images: config.files.allow_images,
+    max_image_bytes: config.files.max_image_bytes,
+    max_per_turn: config.files.max_per_turn
+  })
+  push('reminders', {
+    enabled: config.reminders.enabled,
+    voice: config.reminders.voice,
+    quiet_hours_policy: config.reminders.quiet_hours_policy,
+    max_catchup: config.reminders.max_catchup,
+    os_notification_when_hidden: config.reminders.os_notification_when_hidden,
+    snooze_minutes: config.reminders.snooze_minutes
+  })
+  push('agent', {
+    default_workspace: config.agent.default_workspace,
+    show_balance: config.agent.show_balance,
+    show_model: config.agent.show_model,
+    show_cost: config.agent.show_cost,
+    thinking_level: config.agent.thinking_level,
+    sandbox: config.agent.sandbox,
+    auto_compact: config.agent.auto_compact
+  })
+  push('search', {
+    enabled: config.search.enabled,
+    base_url: config.search.base_url,
+    count: config.search.count,
+    need_content: config.search.need_content,
+    timeout_seconds: config.search.timeout_seconds,
+    max_fetch_chars: config.search.max_fetch_chars
+  })
+  return edits
+}
+
+/** 重写/追加 [[llm.profiles]] 数组表（按当前档案列表重建块，其它段落不动）。 */
+function applyProfilesArrayLines(lines: string[], profiles: LlmProfileConfig[]): void {
+  const headers = listHeaders(lines)
+  const blocks = headers.filter((item) => item.kind === 'array-table' && item.name === 'llm.profiles')
+  const rendered: string[] = []
+  profiles.forEach((item, index) => {
+    if (index > 0) rendered.push('')
+    rendered.push('[[llm.profiles]]')
+    rendered.push(`id = ${formatTomlValue(item.id)}`)
+    rendered.push(`name = ${formatTomlValue(item.name)}`)
+    rendered.push(`base_url = ${formatTomlValue(item.base_url)}`)
+    rendered.push(`model = ${formatTomlValue(item.model)}`)
+  })
+  if (blocks.length > 0) {
+    const firstStart = blocks[0].index
+    const lastHeader = blocks[blocks.length - 1]
+    let lastEnd = blockEnd(headers, lastHeader, lines.length)
+    while (lastEnd > lastHeader.index && lines[lastEnd].trim() === '') lastEnd -= 1
+    const hasFollowing = lastEnd < lines.length - 1
+    const replacement = [...rendered]
+    if (hasFollowing) replacement.push('')
+    lines.splice(firstStart, lastEnd - firstStart + 1, ...replacement)
+  } else {
+    if (lines.length > 0 && lines[lines.length - 1].trim() !== '') lines.push('')
+    lines.push(...rendered)
+  }
+}
+
+/** 纯函数：按完整配置改写 TOML 文本（标量字段 + [[llm.profiles]]），保留未知段落与注释。 */
+export function applyFullConfigEdits(text: string, config: AppConfigData): string {
+  const next = applyTomlEdits(text, buildConfigEdits(config))
+  const eol = next.includes('\r\n') ? '\r\n' : '\n'
+  const trailingEol = next.endsWith('\n')
+  const lines = next.split(/\r?\n/)
+  if (trailingEol) lines.pop()
+  applyProfilesArrayLines(lines, config.llm.profiles)
+  return lines.join(eol) + (trailingEol ? eol : '')
+}
+
+/** 完整写回配置（设置面板保存）：原子落盘，保留未知段落与大多数注释。 */
+export function writeConfig(config: AppConfigData, configPath?: string): void {
+  const path = configPath ?? getConfigPath()
+  atomicTransformConfig(path, (text) => applyFullConfigEdits(text, config))
+}
+
+/** 深拷贝配置（快照/合并用）。 */
+export function cloneConfig(config: AppConfigData): AppConfigData {
+  return JSON.parse(JSON.stringify(config)) as AppConfigData
 }

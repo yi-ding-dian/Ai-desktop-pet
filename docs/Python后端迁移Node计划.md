@@ -218,9 +218,9 @@ backend/                       阶段性保留，阶段 4 删除
   CDP 端到端实测：三档案 keyring key 均 `configured:true`、切换模型写盘保留注释、Python 日志出现
   「检测到 config.toml 外部变更，已热重装配」且还原后 config.toml 与备份一致。
 
-### 阶段 2：Node 本地 WS 服务 + 对话核心
+### 阶段 2：Node 本地 WS 服务 + 对话核心（2a 已完成，2026-12-31）
 
-2a 协议壳与会话管理
+2a 协议壳与会话管理（已完成）
 - 新增 `local-server/server.ts`（`ws` 库；127.0.0.1 动态端口；`hello` 校验 token/protocol_version/client_role；
   `ping/pong`；envelope 编解码）
 - 改造 `backend-process`：开发/打包都启动 local-server（不再 spawn Python），`BACKEND_READY` 继续发同样的
@@ -230,6 +230,22 @@ backend/                       阶段性保留，阶段 4 删除
   `store`（better-sqlite3 打开同一个 `pet.db`，表结构不变）
 - `config` / `test_llm` / `get_profile` / `note_assistant_message` 等简单处理器
 可视化验证开关：迁移期间可以 `PET_SERVER=node|python` 切换（默认 python，阶段 2 完成后切 node）。
+
+2a 实施结果（2026-12-31）：
+- `local-server/protocol.ts`（信封/事件白名单/data 校验，对齐 protocol.py 的 BAD_MESSAGE / VERSION_MISMATCH / UNKNOWN_TYPE 与 fatal 关闭码）、
+  `interfaces/ws/{connection,dispatcher,handlers/{chat,config,profile,pet,reminders}}.ts`、`server.ts`（ws WebSocketServer，127.0.0.1 动态端口，/ws，hello 鉴权，逐连接串行处理）；
+- 存储：`shared/db.ts`（sqlite3 N-API 驱动 + 完整表结构）、`modules/chat/{history,session}.ts`、`modules/memory/profile.ts`；
+- 设置：`shared/config.ts` 扩为全量配置（10 个 section 校验/默认值 + `writeConfig` 全量行级写回 + `[[llm.profiles]]` 重建）、
+  `modules/config/settings.ts`（快照掩码 / apply_patch 合并校验 / key 写 keyring 或回退 600 文件 / test_llm 探针）；
+- `secrets.ts` 增加 Secret Service 写入/删除（dbus-next CreateItem/Delete）；
+- `backend-process` 支持 `PET_SERVER=node`（默认 python）：内嵌启动 `LocalServer`，保持 BACKEND_READY/状态广播契约；
+- 2a 占位：pet_event(tap_head 情绪回应) / behavior_done / env_update 忽略 / 提醒列表空快照（避免渲染层错误气泡，阶段 3 替换真实现）；
+  memory_book_* / 对话流水线相关事件仍回 NOT_IMPLEMENTED；
+- 数据库驱动改用 `sqlite3@5.1.7`（N-API）：better-sqlite3 13 在 glibc 2.28 上缺 GLIBC_2.29、11/12 需 C++20（本机 gcc 8.3 不支持）；
+  本机需 `npm rebuild sqlite3 --build-from-source --napi_build_version=6`（否则源码编译会按 Node 22 的 N-API 版本导致 Electron 33 段错误）；
+  node-sqlite3-wasm 不支持 WAL 且无法打开既有 pet.db，已排除；
+- 测试：`test:ws` 12 项（SettingsService 快照/patch/test_llm、History/Session/Profile、WS 握手/鉴权/关闭码/历史/会话/配置/画像）；
+  `PET_SERVER=node` 实测渲染层 hello_ack ok、恢复 pet-primary 13 条历史、无错误气泡。
 
 2b 对话管线（最大块）
 - `application/chat_pipeline/*` + `modules/llm/*`（prompts 原样搬文本）+ `modules/chat/emotion.py` +
@@ -283,7 +299,7 @@ backend/                       阶段性保留，阶段 4 删除
 |---|---|---|
 | FastAPI + uvicorn + /ws | Electron 主进程内 `ws` WebSocketServer（127.0.0.1 动态端口 + hello token） | 协议 v1 不变；保留 role=pet/settings 路由 |
 | pydantic 模型 | 已有 TS 类型 `src/shared/protocol/index.ts` + typebox（已有依赖） | 校验手动写 |
-| sqlite3（pet.db） | `better-sqlite3`（同文件同 schema，`CREATE TABLE IF NOT EXISTS`） | 原生模块需 electron rebuild；备选 `node:sqlite`（Electron 内置 Node 版本不够则不用） |
+| sqlite3（pet.db） | `sqlite3@5.1.7`（N-API 预编译/`NAPI_VERSION=6` 构建，Node 与 Electron 33 ABI 通用）；同文件同 schema | better-sqlite3 在 glibc 2.28/gcc8.3 环境不可用；node-sqlite3-wasm 不支持 WAL。打包需 asarUnpack 原生模块（阶段 4 验证） |
 | keyring + llm_secret.json（600） | Linux：`dbus-next` 经 Secret Service 协议直接读同名条目（`service=ai-desktop-pet`, `username=llm_api_key[:<id>]`，2.5s 超时兜底）；macOS：`security` 命令；Windows：暂回退 `llm_secret.json` / `PET_LLM_KEY`。写入仍走 600 文件兜底（阶段 2 设置窗迁 Node 后由 Node 写） | `gdbus` 一次性调用无法保持 session（已验证 NoSession），故用 `dbus-next` |
 | config.toml（tomlkit 保留注释写回） | 读：smol-toml/自己解析；写回：保留注释的行级更新器（可参照 tomlkit 的行为） | 需要写单元测试覆盖“保存不破坏注释/其它字段” |
 | httpx | `fetch` / `undici` | 已有 |
@@ -305,7 +321,8 @@ backend/                       阶段性保留，阶段 4 删除
    阶段 1 已实现：`dbus-next` 直接按同名条目读取（无需迁移，Python 设置窗写 keyring 后 Node 立即可读，1.5s 短缓存）；
    保留 `llm_secret.json` 兜底；无桌面/D-Bus 环境 2.5s 超时后回退文件，不阻塞启动。Windows 的 Credential Manager
    读取尚未实现（回退文件/环境变量），阶段 4 前需补。
-5. **better-sqlite3 原生模块**打包（electron-builder 的 `npmRebuild` / `asarUnpack`）需在 Linux 与 Windows 两个构建验证。
+5. **sqlite3 原生模块**打包：N-API 二进制需 `asarUnpack` / 随包携带（electron-builder 的 `npmRebuild` / `asarUnpack`）在 Linux 与 Windows 两个构建验证；
+   本机重建命令 `npm rebuild sqlite3 --build-from-source --napi_build_version=6`（必须 NAPI_VERSION=6，否则 Electron 33 段错误）。
 6. **behavior / reminders / proactive** 依赖定时器与窗口生命周期（`env_update`、`behavior_done` 来自主进程），
    迁移要核对 Electron 主进程给 Python 发的这些消息/事件在 Node 版里如何触发（同进程更简单：直接事件发射）。
 7. **ws-client 依赖的 `BACKEND_*` IPC 契约**（state/port/token/appVersion，status 变化事件）必须保持字段兼容，
@@ -325,7 +342,7 @@ backend/                       阶段性保留，阶段 4 删除
 3. 提交节奏：每阶段完成提交一次；工作分支 `feat/backend-to-node`。
 4. 迁移期间阶段 2 完成前 `PET_SERVER` 默认仍用 Python，阶段 2 完成后切 Node。
 5. 语音 Edge TTS 保留，Node 侧用 `edge-tts-universal`（见 §5）；失败降级为不语音 + notice。
-6. 执行顺序：阶段 0（改名/备份，已完成）→ 阶段 1（`/internal/*` 迁 Node，已完成）→ 阶段 2 → 阶段 3 → 阶段 4。
+6. 执行顺序：阶段 0（改名/备份，已完成）→ 阶段 1（`/internal/*` 迁 Node，已完成）→ 阶段 2a（WS 壳+历史/配置，已完成）→ 阶段 2b（对话管线）→ 阶段 3 → 阶段 4。
 
 ---
 

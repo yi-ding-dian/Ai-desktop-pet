@@ -17,6 +17,7 @@ import {
   type BackendStatusPayload
 } from '../ipc/channels'
 import { locateBackend, type BackendLaunchSpec } from './locate'
+import { LocalServer } from '../local-server/server'
 
 /** READY 握手行前缀（与 backend/main.py 的 READY_PREFIX 对齐） */
 const READY_PREFIX = 'PET_READY '
@@ -50,10 +51,17 @@ export class BackendProcessManager {
   private restarts = 0
   private readyTimer: NodeJS.Timeout | null = null
   private restartTimer: NodeJS.Timeout | null = null
+  /** 2026-12-31：PET_SERVER=node 时在 Electron 主进程内起 local-server（默认 python 子进程） */
+  private localServer: LocalServer | null = null
 
   /** 启动（或崩溃后重试启动）后端进程；幂等保护：已有存活进程时不重复 spawn */
   start(): void {
     if (this.stopping) return
+    if (this.useNodeServer()) {
+      if (this.localServer) return
+      this.startLocalServer()
+      return
+    }
     if (this.child !== null) return
     this.clearReadyTimer()
 
@@ -136,6 +144,19 @@ export class BackendProcessManager {
       clearTimeout(this.restartTimer)
       this.restartTimer = null
     }
+    const localServer = this.localServer
+    if (localServer) {
+      this.localServer = null
+      console.log('[backend] 正在停止本地 Node 服务')
+      try {
+        await localServer.stop()
+      } catch (err) {
+        console.warn('[backend] 停止本地 Node 服务失败：', (err as Error).message)
+      }
+      this.child = null
+      this.setState('stopped')
+      return
+    }
     const child = this.child
     if (!child || child.exitCode !== null || child.signalCode !== null) {
       this.child = null
@@ -205,6 +226,62 @@ export class BackendProcessManager {
       appVersion: app.getVersion()
     }
     this.broadcast(IPC_EVENTS.BACKEND_READY, ready)
+  }
+
+  /** 是否走内嵌 Node local-server（PET_SERVER=node；缺省 python 子进程） */
+  private useNodeServer(): boolean {
+    return (process.env.PET_SERVER ?? '').trim().toLowerCase() === 'node'
+  }
+
+  /** 启动内嵌 local-server（与 Python 分支保持同一 READY/状态广播契约）。 */
+  private startLocalServer(): void {
+    this.clearReadyTimer()
+    this.token = randomBytes(32).toString('hex')
+    this.internalToken = undefined
+    this.setState('starting', '本地 Node 服务启动中…')
+    const server = new LocalServer({
+      token: this.token,
+      appVersion: app.getVersion()
+    })
+    this.localServer = server
+    void server
+      .start()
+      .then((info) => {
+        if (this.localServer !== server || this.stopping) {
+          void server.stop().catch(() => undefined)
+          return
+        }
+        this.port = info.port
+        this.pid = info.pid
+        this.restarts = 0
+        this.setState('ready', `127.0.0.1:${info.port} pid=${info.pid}（Node local-server）`)
+        const ready: BackendReadyPayload = {
+          port: info.port,
+          token: this.token!,
+          pid: info.pid,
+          appVersion: app.getVersion()
+        }
+        this.broadcast(IPC_EVENTS.BACKEND_READY, ready)
+      })
+      .catch((err: Error) => {
+        console.error(`[backend] 本地 Node 服务启动失败：${err.message}`)
+        if (this.localServer === server) this.localServer = null
+        if (this.stopping) return
+        if (this.restarts < MAX_RESTARTS) {
+          this.restarts += 1
+          const delay = 1000 * 2 ** (this.restarts - 1)
+          this.setState(
+            'starting',
+            `本地 Node 服务启动失败（${err.message}），${delay / 1000}s 后重试（第 ${this.restarts}/${MAX_RESTARTS} 次）`
+          )
+          this.restartTimer = setTimeout(() => {
+            this.restartTimer = null
+            this.start()
+          }, delay)
+        } else {
+          this.setState('failed', `本地 Node 服务启动失败：${err.message}`)
+        }
+      })
   }
 
   private onExit(code: number | null, signal: NodeJS.Signals | null): void {

@@ -174,6 +174,94 @@ async function readKeyringLinux(username: string): Promise<string | null> {
   }
 }
 
+async function writeKeyringLinux(username: string, key: string | null): Promise<boolean> {
+  const dbus = await loadDbus()
+  if (!dbus) return false
+  let bus: ReturnType<DbusLike['sessionBus']> | null = null
+  let timer: NodeJS.Timeout | undefined
+  try {
+    bus = dbus.sessionBus()
+    const activeBus = bus
+    const emitter = activeBus as unknown as {
+      on?: (event: string, listener: (...args: unknown[]) => void) => void
+    }
+    emitter.on?.('error', () => undefined)
+    const work = (async (): Promise<boolean> => {
+      const serviceObject = await activeBus.getProxyObject('org.freedesktop.secrets', '/org/freedesktop/secrets')
+      const service = serviceObject.getInterface('org.freedesktop.Secret.Service') as unknown as {
+        OpenSession(algorithm: string, input: unknown): Promise<[unknown, string]>
+        SearchItems(attributes: Record<string, string>): Promise<[string[], string[]]>
+        ReadAlias(alias: string): Promise<string>
+      }
+      const attributes = { service: KEYRING_SERVICE, username }
+      if (key === null) {
+        // 删除条目：找到已解锁条目后 Delete（不存在视为成功）
+        const search = await service.SearchItems(attributes)
+        const unlocked = Array.isArray(search) ? search[0] ?? [] : []
+        if (unlocked.length === 0) return true
+        for (const itemPath of unlocked) {
+          const itemObject = await activeBus.getProxyObject('org.freedesktop.secrets', itemPath)
+          const item = itemObject.getInterface('org.freedesktop.Secret.Item') as unknown as {
+            Delete(): Promise<unknown>
+          }
+          await item.Delete()
+        }
+        return true
+      }
+      const open = await service.OpenSession('plain', new dbus!.Variant('s', ''))
+      const sessionPath = Array.isArray(open) ? open[1] : undefined
+      if (!sessionPath) return false
+      const collectionPath = await service.ReadAlias('default')
+      if (!collectionPath || collectionPath === '/') return false
+      const collectionObject = await activeBus.getProxyObject('org.freedesktop.secrets', collectionPath)
+      const collection = collectionObject.getInterface('org.freedesktop.Secret.Collection') as unknown as {
+        CreateItem(
+          properties: Record<string, unknown>,
+          secret: unknown[],
+          replace: boolean
+        ): Promise<[string, string]>
+      }
+      const properties = {
+        'org.freedesktop.Secret.Item.Label': new dbus!.Variant('s', `ai-desktop-pet ${username}`),
+        'org.freedesktop.Secret.Item.Attributes': new dbus!.Variant('a{ss}', attributes)
+      }
+      const secret = [sessionPath, {}, Buffer.from(key, 'utf-8'), 'text/plain']
+      const created = await collection.CreateItem(properties, secret, true)
+      const itemPath = Array.isArray(created) ? created[0] : undefined
+      const promptPath = Array.isArray(created) ? created[1] : undefined
+      if (itemPath && itemPath !== '/') return true
+      if (promptPath && promptPath !== '/') {
+        try {
+          const promptObject = await activeBus.getProxyObject('org.freedesktop.secrets', promptPath)
+          const prompt = promptObject.getInterface('org.freedesktop.Secret.Prompt') as unknown as {
+            Prompt(windowId: string): Promise<unknown>
+          }
+          await prompt.Prompt('')
+          return true
+        } catch {
+          return false
+        }
+      }
+      return false
+    })()
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), KEYRING_TIMEOUT_MS)
+    })
+    const result = await Promise.race([work, timeout])
+    if (!result) work.catch(() => undefined)
+    return result
+  } catch {
+    return false
+  } finally {
+    if (timer) clearTimeout(timer)
+    try {
+      bus?.disconnect()
+    } catch {
+      /* 断开失败不影响结果 */
+    }
+  }
+}
+
 // ---------------------------------------------------------------- macOS（security 命令）
 
 async function readKeyringMac(
@@ -252,6 +340,16 @@ function fileKeyFor(profileId?: string | null): string | null {
 }
 
 /** 写 key 到兜底文件（保留其它档案；600 权限，原子替换）。 */
+function writeSecretData(data: SecretFileData): string {
+  const path = secretFilePath()
+  const tmp = join(getDataDir(), `.secret-${process.pid}-${randomBytes(4).toString('hex')}.tmp`)
+  mkdirSync(getDataDir(), { recursive: true })
+  writeFileSync(tmp, JSON.stringify(data), { encoding: 'utf-8', mode: SECRET_FILE_MODE })
+  chmodSync(tmp, SECRET_FILE_MODE)
+  renameSync(tmp, path)
+  return path
+}
+
 export function writeSecretFile(key: string, profileId?: string | null): string {
   ensureDataDir()
   const data = loadSecretData()
@@ -262,13 +360,90 @@ export function writeSecretFile(key: string, profileId?: string | null): string 
     if (!data.profiles || typeof data.profiles !== 'object') data.profiles = {}
     data.profiles[pid] = key
   }
-  const path = secretFilePath()
-  const tmp = join(getDataDir(), `.secret-${process.pid}-${randomBytes(4).toString('hex')}.tmp`)
-  mkdirSync(getDataDir(), { recursive: true })
-  writeFileSync(tmp, JSON.stringify(data), { encoding: 'utf-8', mode: SECRET_FILE_MODE })
-  chmodSync(tmp, SECRET_FILE_MODE)
-  renameSync(tmp, path)
-  return path
+  return writeSecretData(data)
+}
+
+export interface SecretWriteDeps {
+  platform?: NodeJS.Platform
+  /** 测试注入：写入/删除系统 keyring 实现（key=null 表示删除）；缺省真实 keyring */
+  keyringWriteImpl?: (username: string, key: string | null) => Promise<boolean>
+  execText?: (command: string, args: string[]) => Promise<string | null>
+}
+
+async function keyringWrite(
+  username: string,
+  key: string | null,
+  deps?: SecretWriteDeps
+): Promise<boolean> {
+  const platform = deps?.platform ?? process.platform
+  const execText = deps?.execText ?? defaultExecText
+  try {
+    if (deps?.keyringWriteImpl) return await deps.keyringWriteImpl(username, key)
+    if (platform === 'linux') return await writeKeyringLinux(username, key)
+    if (platform === 'darwin') {
+      if (key === null) {
+        const out = await execText('security', [
+          'delete-generic-password',
+          '-s',
+          KEYRING_SERVICE,
+          '-a',
+          username
+        ])
+        void out
+        return true
+      }
+      const out = await execText('security', [
+        'add-generic-password',
+        '-s',
+        KEYRING_SERVICE,
+        '-a',
+        username,
+        '-w',
+        key,
+        '-U'
+      ])
+      return out !== null
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+/** 持久化指定档案的 key（keyring 优先，失败落 600 文件）；返回落点描述（不含 key 本身）。 */
+export async function setLlmKeyForProfile(
+  profileId: string | null | undefined,
+  key: string,
+  deps: SecretWriteDeps = {}
+): Promise<string> {
+  const text = (key ?? '').trim()
+  if (!text) throw new Error('key 不能为空')
+  const username = keyringUsername(profileId)
+  const ok = await keyringWrite(username, text, deps)
+  keyringCache.clear()
+  if (ok) return 'keyring'
+  return `file:${writeSecretFile(text, profileId)}`
+}
+
+/** 删除某个非默认档案的 key（default 不删；删除档案时调用）。 */
+export async function deleteLlmKeyForProfile(
+  profileId: string | null | undefined,
+  deps: SecretWriteDeps = {}
+): Promise<void> {
+  const pid = (profileId || '').trim()
+  if (!pid || pid === DEFAULT_PROFILE_ID) return
+  await keyringWrite(keyringUsername(pid), null, deps)
+  keyringCache.clear()
+  if (!existsSync(secretFilePath())) return
+  const data = loadSecretData()
+  if (data.profiles && typeof data.profiles === 'object') {
+    delete data.profiles[pid]
+    try {
+      writeSecretData(data)
+    } catch {
+      /* 文件清理失败忽略 */
+    }
+  }
 }
 
 // ---------------------------------------------------------------- 对外读取链
