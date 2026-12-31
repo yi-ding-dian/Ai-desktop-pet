@@ -118,6 +118,30 @@ function optionalInt(
 /** 校验并（按需）补全已实现事件的 data 字段；未实现事件保持宽容。 */
 function validateData(type: string, data: Record<string, unknown>): void {
   switch (type) {
+    case 'user_message': {
+      requireString(data, type, 'text')
+      optionalStringOrNull(data, type, 'session_id')
+      optionalStringOrNull(data, type, 'client_id')
+      const attachments = data.attachments
+      if (attachments !== undefined && attachments !== null) {
+        if (!Array.isArray(attachments)) dataFail(type, 'attachments: 必须是数组')
+        for (const item of attachments) {
+          if (!isRecord(item) || typeof item.path !== 'string') {
+            dataFail(type, 'attachments: 每项必须是含 path 字符串的对象')
+          }
+        }
+      }
+      const options = data.options
+      if (options !== undefined && options !== null && !isRecord(options)) {
+        dataFail(type, 'options: 必须是对象或 null')
+      }
+      return
+    }
+    case 'interrupt':
+    case 'conversation_focus': {
+      optionalStringOrNull(data, type, 'session_id')
+      return
+    }
     case 'hello': {
       requireString(data, type, 'token')
       const pv = data.protocol_version
@@ -256,4 +280,37 @@ export function makeEnvelope(
 
 export function serializeEnvelope(envelope: Envelope): string {
   return JSON.stringify(envelope)
+}
+
+
+// ---------------------------------------------------------------- 二进制音频帧（§3.5）
+
+export const AUDIO_FRAME_TYPE = 'audio'
+export const AUDIO_FORMAT = 'mp3'
+export const AUDIO_SAMPLE_RATE = 24000
+
+export function makeAudioHeader(
+  messageId: string,
+  seq: number,
+  final: boolean
+): Record<string, unknown> {
+  return {
+    type: AUDIO_FRAME_TYPE,
+    message_id: messageId,
+    seq,
+    format: AUDIO_FORMAT,
+    sample_rate: AUDIO_SAMPLE_RATE,
+    final
+  }
+}
+
+/** 打包二进制音频帧：[4 字节大端 JSON 头长度][JSON 头][音频数据] */
+export function packAudioFrame(header: Record<string, unknown>, payload: Buffer): Buffer {
+  const head = Buffer.from(JSON.stringify(header), 'utf-8')
+  if (head.length > 0xffffffff) throw new Error(`音频帧头过大：${head.length} 字节`)
+  const out = Buffer.alloc(4 + head.length + payload.length)
+  out.writeUInt32BE(head.length, 0)
+  head.copy(out, 4)
+  payload.copy(out, 4 + head.length)
+  return out
 }

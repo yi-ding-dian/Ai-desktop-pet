@@ -247,7 +247,7 @@ backend/                       阶段性保留，阶段 4 删除
 - 测试：`test:ws` 12 项（SettingsService 快照/patch/test_llm、History/Session/Profile、WS 握手/鉴权/关闭码/历史/会话/配置/画像）；
   `PET_SERVER=node` 实测渲染层 hello_ack ok、恢复 pet-primary 13 条历史、无错误气泡。
 
-2b 对话管线（最大块）
+2b 对话管线（最大块，已完成 2026-12-31）
 - `application/chat_pipeline/*` + `modules/llm/*`（prompts 原样搬文本）+ `modules/chat/emotion.py` +
   `modules/memory/*`（记忆抽取/召回/写入）+ `modules/files/*`（附件注入）+ `modules/voice/{splitter,tts}`
   + `application/{runtime,session,voice}.py` → `local-server/chat/*`
@@ -261,6 +261,27 @@ backend/                       阶段性保留，阶段 4 删除
 - 手测：宠物窗对话流式输出/打断/工具调用/附件（docx/xlsx/pdf）/记忆写入与召回/历史记录/会话重命名删除/
   设置窗改配置/测试 LLM/切换模型/语音播报；重启后历史与记忆还在；`ws-client` 协议层无需改动
 - 对照测试用假 LLM（mock OpenAI 兼容 SSE）做回放断言
+
+2b 实施结果（2026-12-31）：
+- `modules/chat/`：`pipeline`（ChatPipeline 全流程：文件附件/记忆注入/流式/工具/搜索回喂续写/stats/打断）、
+  `prompts`（PromptBuilder：system/记忆/记忆本/时间块/预算）、`emitter`、`stream`（StreamRunner 降级重放）、
+  `tool-orchestrator`（快通道/工具执行分流/步骤事件）、`emotion`（流式情绪标签解析）、`pricing`、`types`；
+- `modules/llm/`：`client`（OpenAI 兼容 SSE 流式客户端：reasoning/tool_calls/usage/finish_reason、stream_options 重试、
+  超时/重试/错误翻译、AbortSignal 打断）、`prompts`（四个提示词模板自 md 内嵌 TS + system prompt 组装）；
+- `modules/memory/`：`store`（SQLite memories 表 + 规则召回）、`extractor`（容错 JSON/去重/遗忘过滤/画像）、
+  `format`、`memory-service`（空闲扫描后台提取，设置变更可启停）；
+- `modules/voice/`：`splitter`（流式分句）、`tts`（EdgeTTSProvider，npm `edge-tts-universal`）、
+  `voice-out`（VoiceOut 连接级失败降级 + ReplyVoice 串行合成推二进制音频帧）；
+- `modules/tools/`：`registry`、`directives`（快通道词表 + 强制工具判定）、`builtin`（open_settings/open_work +
+  web_search/web_fetch；提醒/记忆本/磁盘/系统工具留阶段 3 注册）；
+- WS 层：`Connection` 增加回复任务（AbortController 取消/同会话抢占）、`SessionReplySink`（带 session_id、
+  前台门控、message_saved/tool_step/tool_call/sources/notice/binary 帧）；handlers 增加
+  `user_message`/`interrupt`/`conversation_focus`；server 装配 providerFactory/记忆服务/工具/语音，
+  set_config 后联动 MemoryService.updateConfig；
+- 新增依赖：`edge-tts-universal`；测试：`test:chat`（21 项：情绪/分句/价格/提示词/LLM 客户端/记忆/流水线/
+  工具/附件/打断/语音）与 `test:chat-ws`（2 项：WS 级对话事件流/落库/打断）；全量 test:* 通过（除既有 test:agent-runtime）；
+- 暂留阶段 3：提醒真实存储与工具、记忆本服务与注入/工具、行为引擎/情绪主动事件、磁盘/系统巡检工具、
+  记忆簿遗忘名单过滤接线（isForgotten 目前 None）。
 
 ### 阶段 3：桌宠域剩余功能
 

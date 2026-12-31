@@ -11,12 +11,21 @@ import type { AddressInfo } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { WebSocketServer, type WebSocket, type RawData } from 'ws'
 import { LocalDatabase } from './shared/db'
-import { loadConfig } from './shared/config'
-import type { SecretLookupDeps, SecretWriteDeps } from './shared/secrets'
+import { defaultConfig, loadConfig, type AppConfigData } from './shared/config'
+import { getActiveLlmKey, type SecretLookupDeps, type SecretWriteDeps } from './shared/secrets'
 import { HistoryStore } from './modules/chat/history'
 import { SessionManager } from './modules/chat/session'
+import { ChatPipeline } from './modules/chat/pipeline'
 import { ProfileStore } from './modules/memory/profile'
+import { MemoryStore } from './modules/memory/store'
+import { MemoryService } from './modules/memory/memory-service'
 import { SettingsService } from './modules/config/settings'
+import { createProviderFromConfig } from './modules/llm/client'
+import { DeepSeekSearchProvider } from './modules/search/provider'
+import { fetchFromTool, searchFromTool } from './modules/search'
+import { buildDefaultRegistry, type SearchServiceLike } from './modules/tools/builtin'
+import { createTtsProvider } from './modules/voice/tts'
+import { VoiceOut } from './modules/voice/voice-out'
 import { Dispatcher } from './interfaces/ws/dispatcher'
 import { Connection } from './interfaces/ws/connection'
 import { registerChatHandlers } from './interfaces/ws/handlers/chat'
@@ -64,6 +73,8 @@ export class LocalServer {
   private appVersion = ''
   private port = 0
   private started = false
+  private memoryService: MemoryService | null = null
+  private readConfig: () => AppConfigData = () => defaultConfig()
 
   constructor(options: LocalServerOptions = {}) {
     this.options = options
@@ -73,9 +84,18 @@ export class LocalServer {
     if (this.started) return this.readyInfo()
     const db = await LocalDatabase.open(this.options.dbPath)
     try {
+      const readConfig = (): AppConfigData => {
+        try {
+          return loadConfig(this.options.configPath)
+        } catch {
+          return defaultConfig()
+        }
+      }
+      this.readConfig = readConfig
       const history = new HistoryStore(db)
       const sessions = new SessionManager(history)
       const profile = new ProfileStore(db)
+      const memoryStore = new MemoryStore(db)
       const settings = new SettingsService({
         configPath: this.options.configPath,
         secrets: this.options.secretDeps,
@@ -84,9 +104,49 @@ export class LocalServer {
       })
       const token = this.options.token ?? randomBytes(32).toString('hex')
       const appVersion = this.options.appVersion ?? '0.0.0'
+
+      const providerFactory = (): ReturnType<typeof createProviderFromConfig> =>
+        createProviderFromConfig(readConfig(), {
+          secretDeps: this.options.secretDeps,
+          fetchImpl: this.options.fetchImpl
+        })
+      const searchProvider = new DeepSeekSearchProvider(() => readConfig().search, {
+        fetchImpl: this.options.fetchImpl,
+        keyProvider: async () => {
+          const cfg = readConfig()
+          return getActiveLlmKey(cfg, this.options.secretDeps)
+        }
+      })
+      const searchDeps = { config: () => readConfig().search, provider: searchProvider }
+      const searchService: SearchServiceLike = {
+        searchFromTool: (args) => searchFromTool(args, searchDeps),
+        fetchFromTool: (args) => fetchFromTool(args, searchDeps)
+      }
+      const tools = buildDefaultRegistry({ search: searchService })
+      const pipeline = new ChatPipeline({
+        providerFactory,
+        memories: memoryStore,
+        profile,
+        petName: () => readConfig().pet.name,
+        tools,
+        config: readConfig
+      })
+      const memoryService = new MemoryService({
+        providerFactory,
+        store: memoryStore,
+        profileStore: profile,
+        sessions,
+        history,
+        idleSeconds: readConfig().memory.idle_seconds,
+        checkIntervalSeconds: readConfig().memory.check_interval_seconds
+      })
+      this.memoryService = memoryService
+
       const dispatcher = new Dispatcher()
-      registerChatHandlers(dispatcher, { token, appVersion, sessions, history })
-      registerConfigHandlers(dispatcher, settings)
+      registerChatHandlers(dispatcher, { token, appVersion, sessions, history, pipeline })
+      registerConfigHandlers(dispatcher, settings, async () => {
+        await memoryService.updateConfig(readConfig().memory)
+      })
       registerProfileHandlers(dispatcher, {
         profile,
         memoryEnabled: () => {
@@ -120,6 +180,7 @@ export class LocalServer {
       this.appVersion = appVersion
       this.port = address.port
       this.started = true
+      if (readConfig().memory.enabled) memoryService.start()
       console.log(`[local-server] 已就绪 127.0.0.1:${this.port} pid=${process.pid}`)
       return this.readyInfo()
     } catch (err) {
@@ -135,8 +196,20 @@ export class LocalServer {
   async stop(): Promise<void> {
     if (!this.started) return
     this.started = false
-    for (const conn of this.connections) conn.close(1001, 'server stopping')
+    for (const conn of this.connections) {
+      void conn.shutdown()
+      conn.close(1001, 'server stopping')
+    }
     this.connections.clear()
+    const memoryService = this.memoryService
+    this.memoryService = null
+    if (memoryService) {
+      try {
+        await memoryService.stop()
+      } catch {
+        /* ignore */
+      }
+    }
     await new Promise<void>((resolve) => {
       const wss = this.wss
       this.wss = null
@@ -189,6 +262,13 @@ export class LocalServer {
 
   private handleConnection(ws: WebSocket, dispatcher: Dispatcher): void {
     const conn = new Connection(ws)
+    conn.voice = new VoiceOut({
+      providerFactory: () => {
+        const cfg = this.readConfig()
+        return createTtsProvider(cfg.voice.provider, cfg.voice.voice)
+      },
+      enabled: () => this.readConfig().voice.enabled
+    })
     this.connections.add(conn)
     ws.on('message', (raw, isBinary) => {
       if (isBinary) {
@@ -236,6 +316,7 @@ export class LocalServer {
     })
     ws.on('close', () => {
       this.connections.delete(conn)
+      void conn.shutdown()
     })
     ws.on('error', (err) => {
       console.warn('[local-server] WS 连接错误：', (err as Error).message)

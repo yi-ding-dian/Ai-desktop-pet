@@ -7,7 +7,8 @@ import { ConfigInvalidError, type SettingsService } from '../../../modules/confi
 
 export function registerConfigHandlers(
   registry: HandlerRegistry,
-  settings: SettingsService
+  settings: SettingsService,
+  afterApply?: () => Promise<void>
 ): void {
   registry.register('get_config', async (ctx: Connection, msg) => {
     const snapshot = await settings.snapshot()
@@ -17,6 +18,13 @@ export function registerConfigHandlers(
   registry.register('set_config', async (ctx: Connection, msg) => {
     try {
       const snapshot = await settings.applyPatch(msg.data.patch ?? {})
+      if (afterApply) {
+        try {
+          await afterApply()
+        } catch (err) {
+          console.error('[local-server] 配置热更新回调失败：', (err as Error).message)
+        }
+      }
       await ctx.sendEvent('config', snapshot, { replyTo: msg.envelope.id })
     } catch (err) {
       if (err instanceof ConfigInvalidError) {

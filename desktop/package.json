@@ -56,7 +56,9 @@
     "test:agent-runtime": "esbuild electron/agent/runtime/active-timer.test.ts --bundle --platform=node --format=esm --outfile=out/tests/active-timer.test.mjs && esbuild electron/agent/runtime/session-skills.test.ts --bundle --platform=node --format=esm --outfile=out/tests/session-skills.test.mjs && esbuild electron/agent/runtime/reminders-bridge.test.ts --bundle --platform=node --format=esm --outfile=out/tests/reminders-bridge.test.mjs && esbuild electron/agent/runtime/reflection-runner.test.ts --bundle --platform=node --format=esm --outfile=out/tests/reflection-runner.test.mjs && node out/tests/active-timer.test.mjs && node out/tests/session-skills.test.mjs && node out/tests/reminders-bridge.test.mjs && node out/tests/reflection-runner.test.mjs",
     "test:vcs": "esbuild electron/agent/workspace/vcs/vcs.test.ts --bundle --platform=node --format=esm --outfile=out/tests/agent-vcs.test.mjs && esbuild src/work/files/lib/vcs-badges.test.ts --bundle --platform=node --format=esm --outfile=out/tests/vcs-badges.test.mjs && esbuild src/work/files/lib/vcs-locate.test.ts --bundle --platform=node --format=esm --outfile=out/tests/vcs-locate.test.mjs && node out/tests/agent-vcs.test.mjs && node out/tests/vcs-badges.test.mjs && node out/tests/vcs-locate.test.mjs",
     "test:internal": "esbuild electron/local-server/shared/local-config.test.ts --bundle --platform=node --format=esm --outfile=out/tests/local-server-config.test.mjs && esbuild electron/local-server/modules/search/search.test.ts --bundle --platform=node --format=esm --outfile=out/tests/local-server-search.test.mjs && esbuild electron/local-server/modules/files/files.test.ts --bundle --platform=node --format=esm --external:xlsx --outfile=out/tests/local-server-files.test.mjs && node out/tests/local-server-config.test.mjs && node out/tests/local-server-search.test.mjs && node out/tests/local-server-files.test.mjs",
-    "test:ws": "esbuild electron/local-server/interfaces/ws/ws-server.test.ts --bundle --platform=node --format=esm --external:sqlite3 --external:ws --outfile=out/tests/local-server-ws.test.mjs && node out/tests/local-server-ws.test.mjs"
+    "test:ws": "esbuild electron/local-server/interfaces/ws/ws-server.test.ts --bundle --platform=node --format=esm --external:sqlite3 --external:ws --external:edge-tts-universal --external:xlsx --outfile=out/tests/local-server-ws.test.mjs && node out/tests/local-server-ws.test.mjs",
+    "test:chat": "esbuild electron/local-server/modules/chat/chat.test.ts --bundle --platform=node --format=esm --external:sqlite3 --external:edge-tts-universal --external:xlsx --outfile=out/tests/local-server-chat.test.mjs && node out/tests/local-server-chat.test.mjs",
+    "test:chat-ws": "esbuild electron/local-server/interfaces/ws/ws-chat.test.ts --bundle --platform=node --format=esm --external:sqlite3 --external:ws --external:edge-tts-universal --external:xlsx --outfile=out/tests/local-server-chat-ws.test.mjs && node out/tests/local-server-chat-ws.test.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "^1.12.0",
@@ -80,6 +82,7 @@
   "dependencies": {
     "@types/three": "^0.186.0",
     "dbus-next": "^0.10.2",
+    "edge-tts-universal": "^1.4.0",
     "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.4",
     "highlight.js": "^11.12.0",

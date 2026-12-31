@@ -24,6 +24,8 @@ export interface SearchDeps {
   provider?: SearchProvider
   /** 注入给默认 DeepSeek provider 的 fetch（测试用） */
   fetchImpl?: typeof fetch
+  /** 注入 key 解析（缺省按默认 config 路径读取当前档案 key） */
+  keyProvider?: () => Promise<string | null>
 }
 
 function disabledResult(): SearchToolResult {
@@ -68,10 +70,10 @@ function resolveConfig(deps: SearchDeps): SearchConfigData {
 
 function resolveProvider(deps: SearchDeps): SearchProvider {
   if (deps.provider) return deps.provider
-  if (deps.config || deps.fetchImpl) {
+  if (deps.config || deps.fetchImpl || deps.keyProvider) {
     return new DeepSeekSearchProvider(() => resolveConfig(deps), {
       fetchImpl: deps.fetchImpl,
-      keyProvider: defaultKeyProvider
+      keyProvider: deps.keyProvider ?? defaultKeyProvider
     })
   }
   return getDefaultProvider()

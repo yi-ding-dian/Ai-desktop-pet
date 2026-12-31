@@ -8,12 +8,15 @@ import { PROTOCOL_VERSION, type ClientMessage } from '../../../protocol'
 import type { HistoryStore } from '../../../modules/chat/history'
 import { PET_SESSION_ID } from '../../../modules/chat/history'
 import type { SessionManager } from '../../../modules/chat/session'
+import type { ChatPipeline } from '../../../modules/chat/pipeline'
+import type { FileRef } from '../../../modules/files/reader'
 
 export interface ChatHandlerDeps {
   token: string
   appVersion: string
   sessions: SessionManager
   history: HistoryStore
+  pipeline: ChatPipeline
 }
 
 function verifyToken(provided: unknown, expected: string): boolean {
@@ -24,7 +27,68 @@ function verifyToken(provided: unknown, expected: string): boolean {
 }
 
 export function registerChatHandlers(registry: HandlerRegistry, deps: ChatHandlerDeps): void {
-  const { token, appVersion, sessions, history } = deps
+  const { token, appVersion, sessions, history, pipeline } = deps
+
+  const onUserMessage = async (ctx: Connection, msg: ClientMessage): Promise<void> => {
+    const data = msg.data
+    const text = String(data.text ?? '').trim()
+    const rawAttachments = Array.isArray(data.attachments) ? data.attachments : []
+    const attachments: FileRef[] = []
+    for (const item of rawAttachments) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const record = item as Record<string, unknown>
+      if (typeof record.path !== 'string' || !record.path) continue
+      attachments.push({
+        path: record.path,
+        name: typeof record.name === 'string' ? record.name : undefined,
+        ref: typeof record.ref === 'string' ? record.ref.slice(0, 80) : undefined
+      })
+    }
+    if (!text && attachments.length === 0) {
+      await ctx.sendError('BAD_MESSAGE', 'user_message.text 不能为空', {
+        replyTo: msg.envelope.id
+      })
+      return
+    }
+    const rawSession = data.session_id
+    const sessionId =
+      (typeof rawSession === 'string' && rawSession ? rawSession : '') || ctx.sessionId
+    const session = await sessions.start(sessionId)
+    ctx.sessionId = session.id
+    ctx.foregroundSessionId = session.id
+    let options: { search: boolean; teaching: boolean } | null = null
+    if (data.options && typeof data.options === 'object' && !Array.isArray(data.options)) {
+      const raw = data.options as Record<string, unknown>
+      options = {
+        search: raw.search === undefined ? true : Boolean(raw.search),
+        teaching: Boolean(raw.teaching)
+      }
+    }
+    const clientId = typeof data.client_id === 'string' ? data.client_id : null
+    await ctx.spawnReply(session.id, (signal) =>
+      pipeline.runTurn(ctx.sessionSink(session.id), {
+        session,
+        userText: text,
+        voice: ctx.voice,
+        attachments,
+        options,
+        clientId,
+        signal
+      })
+    )
+  }
+
+  const onInterrupt = async (ctx: Connection, msg: ClientMessage): Promise<void> => {
+    const raw = msg.data.session_id
+    const target =
+      (typeof raw === 'string' && raw ? raw : '') || ctx.foregroundSessionId || undefined
+    await ctx.cancelReply(target)
+  }
+
+  const onConversationFocus = async (ctx: Connection, msg: ClientMessage): Promise<void> => {
+    const raw = msg.data.session_id
+    if (typeof raw === 'string' && raw) ctx.foregroundSessionId = raw
+  }
 
   const onPing = async (ctx: Connection, msg: ClientMessage): Promise<void> => {
     await ctx.sendEvent('pong', {}, { replyTo: msg.envelope.id })
@@ -176,6 +240,9 @@ export function registerChatHandlers(registry: HandlerRegistry, deps: ChatHandle
 
   registry.register('ping', onPing)
   registry.register('hello', onHello)
+  registry.register('user_message', onUserMessage)
+  registry.register('interrupt', onInterrupt)
+  registry.register('conversation_focus', onConversationFocus)
   registry.register('load_history', onLoadHistory)
   registry.register('list_conversations', onListConversations)
   registry.register('rename_conversation', onRenameConversation)
