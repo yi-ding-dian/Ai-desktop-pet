@@ -475,3 +475,55 @@
   border-color: var(--ui-accent-strong);
   background: var(--ui-accent-strong);
 }
+
+/* 对话记录横幅关闭按钮（当前对话时可 × 关闭；2026-12-31） */
+.task-segment-close {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-fg-faint);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.task-segment-close:hover {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}
+
+/* 只读条左侧历史记录按钮（自动弹出对话记录面板；2026-12-31） */
+.task-segment-readonly {
+  position: relative;
+}
+
+.task-segment-history-btn {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ui-fg-dim);
+  cursor: pointer;
+}
+
+.task-segment-history-btn:hover {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}

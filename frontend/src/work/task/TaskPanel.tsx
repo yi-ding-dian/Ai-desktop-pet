@@ -38,6 +38,7 @@ import { useLinkHover } from '../conversation/useLinkHover'
 import AgentFlow from './agent-flow/AgentFlow'
 import TaskPlanCard from './components/TaskPlanCard'
 import CompactProgressCard from './components/CompactProgressCard'
+import TaskHistoryPanel from './components/TaskHistoryPanel'
 import ComposerBar from './input/ComposerBar'
 import HoverCard from './agent-flow/HoverCard'
 import { buildTaskHistory, TASK_START_ID } from './input/input-history'
@@ -81,6 +82,17 @@ const STATUS_TEXT: Record<AgentState['status'], string> = {
   done: '已完成',
   failed: '出错了',
   cancelled: '已中止'
+}
+
+/** 历史记录图标（只读条左侧按钮用；同输入框历史按钮；2026-12-31） */
+function HistoryIcon(): ReactElement {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 12a9 9 0 1 0 3-6.7" />
+      <path d="M3 3v6h6" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  )
 }
 
 /** 压缩前对话的时间标签（HH:mm；2026-12-30 界面不说「第 N 段」） */
@@ -414,6 +426,13 @@ export default function TaskPanel({
   const [segmentCache, setSegmentCache] = useState<Record<number, AgentTaskSegment>>({})
   const [segmentLoading, setSegmentLoading] = useState(false)
   const [segmentError, setSegmentError] = useState<string | null>(null)
+  /** 当前对话时用户用 × 关闭了「对话记录」横幅（切任务/再压缩后恢复显示；2026-12-31） */
+  const [segmentBarHidden, setSegmentBarHidden] = useState(false)
+  /** 对话记录面板（顶部按钮 / 只读自动弹出；2026-12-31） */
+  const [segmentPanel, setSegmentPanel] = useState<{
+    mode: 'top' | 'bottom'
+    rect?: { left: number; top: number; bottom: number }
+  } | null>(null)
   const pendingLocateRef = useRef<ComposerHistoryItem | null>(null)
   const viewing = viewingSegment !== null
 
@@ -460,13 +479,18 @@ export default function TaskPanel({
       if (!id) return
       if (locate) pendingLocateRef.current = locate
       setSegmentError(null)
+      // 切换对话记录时取消横幅的关闭状态（用户主动切换后重新显示）
+      setSegmentBarHidden(false)
       if (index === currentSegmentIndex) {
+        // 面板内点切换时面板保持打开（不关闭；2026-12-31 用户要求）
         setViewingSegment(null)
         return
       }
       const cached = segmentCache[index]
       if (cached) {
         setViewingSegment(index)
+        // 进入压缩前对话：面板未打开时自动弹出（已打开则保持原位不移动；2026-12-31）
+        setSegmentPanel((prev) => prev ?? { mode: 'bottom' })
         return
       }
       const api = agentBridge()
@@ -478,6 +502,7 @@ export default function TaskPanel({
           const seg = result.segment
           setSegmentCache((prev) => ({ ...prev, [index]: seg }))
           setViewingSegment(index)
+          setSegmentPanel((prev) => prev ?? { mode: 'bottom' })
         } else {
           setSegmentError(result.error ?? '读取压缩段失败')
         }
@@ -522,6 +547,51 @@ export default function TaskPanel({
     [segmentCache, state]
   )
 
+  /** 顶部「对话记录」按钮（/只读条历史按钮）：打开/收起对话记录面板（2026-12-31） */
+  const openHistoryPanelFromButton = useCallback((anchor: HTMLElement): void => {
+    const rect = anchor.getBoundingClientRect()
+    setSegmentPanel((prev) =>
+      prev && prev.mode === 'top'
+        ? null
+        : {
+            mode: 'top',
+            rect: { left: rect.left, top: rect.top, bottom: rect.bottom }
+          }
+    )
+  }, [])
+  /** 只读条左侧历史按钮（2026-12-31）：点击的正上方弹出对话记录面板 */
+  const readonlyHistoryBtnRef = useRef<HTMLButtonElement | null>(null)
+  const toggleReadonlyHistoryPanel = useCallback((anchor: HTMLElement): void => {
+    setSegmentPanel((prev) => {
+      if (prev) return null
+      const rect = anchor.getBoundingClientRect()
+      return {
+        mode: 'bottom',
+        rect: { left: rect.left, top: rect.top, bottom: rect.bottom }
+      }
+    })
+  }, [])
+  // 自动弹出的底部面板（无锚点）：等只读条渲染后取历史按钮位置，贴到它正上方
+  useEffect(() => {
+    if (!segmentPanel || segmentPanel.mode !== 'bottom' || segmentPanel.rect) return
+    const el = readonlyHistoryBtnRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    setSegmentPanel((prev) =>
+      prev && prev.mode === 'bottom' && !prev.rect
+        ? { mode: 'bottom', rect: { left: rect.left, top: rect.top, bottom: rect.bottom } }
+        : prev
+    )
+  }, [segmentPanel, viewingSegment])
+  /** 面板条目点击：定位到该轮提问（任务页滚动定位），随后收起面板（2026-12-31） */
+  const handlePanelLocate = useCallback(
+    (item: ComposerHistoryItem): void => {
+      locateHistoryItem(item)
+      setSegmentPanel(null)
+    },
+    [locateHistoryItem]
+  )
+
   /** 历史定位：当前段直接定位；旧段先切到该段只读视图再定位（2026-12-30） */
   const handleLocateHistory = useCallback(
     (item: ComposerHistoryItem): void => {
@@ -559,9 +629,11 @@ export default function TaskPanel({
     return () => window.clearTimeout(timer)
   }, [viewingSegment, segmentCache, locateHistoryItem])
 
-  // 压缩切出新段后回到当前段视图
+  // 压缩切出新段后回到当前段视图；横幅重新显示、面板收起
   useEffect(() => {
     setViewingSegment(null)
+    setSegmentBarHidden(false)
+    setSegmentPanel(null)
   }, [state?.segmentIndex])
 
   const segmentOptions = useMemo(
@@ -657,6 +729,8 @@ export default function TaskPanel({
     setViewingSegment(null)
     setSegmentCache({})
     setSegmentError(null)
+    setSegmentBarHidden(false)
+    setSegmentPanel(null)
     pendingLocateRef.current = null
   }, [state?.id, clearAttachments, resetHighlight])
 
@@ -1499,6 +1573,8 @@ export default function TaskPanel({
                 modelTitle={status.modelTitle}
                 taskId={state?.id ?? ''}
                 taskCost={status.taskCost}
+                showHistoryButton={oldSegments.length > 0}
+                onOpenHistory={openHistoryPanelFromButton}
                 projectMemoryCount={projectMemoryCount}
                 balanceText={status.balanceText}
                 balanceTitle={status.balanceTitle}
@@ -1526,7 +1602,7 @@ export default function TaskPanel({
               />
             </header>
 
-            {oldSegments.length > 0 ? (
+            {oldSegments.length > 0 && (!segmentBarHidden || viewing) ? (
               <div className="task-segment-bar" role="tablist" aria-label="对话记录">
                 <span className="task-segment-bar-label">对话记录</span>
                 {segmentOptions.map((opt) => {
@@ -1554,6 +1630,17 @@ export default function TaskPanel({
                 {segmentError ? (
                   <span className="task-segment-note task-segment-error">{segmentError}</span>
                 ) : null}
+                {viewing ? null : (
+                  <button
+                    type="button"
+                    className="task-segment-close"
+                    title="关闭对话记录（点顶部「对话记录」可再次查看）"
+                    aria-label="关闭对话记录"
+                    onClick={() => setSegmentBarHidden(true)}
+                  >
+                    ×
+                  </button>
+                )}
               </div>
             ) : null}
 
@@ -1688,13 +1775,27 @@ export default function TaskPanel({
 
             {viewing ? (
               <div className="task-segment-readonly">
+                <button
+                  ref={readonlyHistoryBtnRef}
+                  type="button"
+                  className="task-segment-history-btn"
+                  title="历史记录：查看压缩前对话的已发送轮次并定位"
+                  aria-label="历史记录"
+                  aria-expanded={segmentPanel !== null}
+                  onClick={(event) => toggleReadonlyHistoryPanel(event.currentTarget)}
+                >
+                  <HistoryIcon />
+                </button>
                 <span className="task-segment-readonly-label">
                   正在查看压缩前对话（只读回看）
                 </span>
                 <button
                   type="button"
                   className="task-segment-back"
-                  onClick={() => void openSegment(currentSegmentIndex)}
+                  onClick={() => {
+                    void openSegment(currentSegmentIndex)
+                    setSegmentPanel(null)
+                  }}
                 >
                   回到当前对话
                 </button>
@@ -1774,6 +1875,20 @@ export default function TaskPanel({
           currentSegment={currentSegmentIndex}
           initialSegment={traceView.segment}
           onClose={() => setTraceView(null)}
+        />
+      ) : null}
+
+      {segmentPanel && state ? (
+        <TaskHistoryPanel
+          mode={segmentPanel.mode}
+          anchorRect={segmentPanel.rect}
+          items={history}
+          segmentOptions={segmentOptions}
+          selectedSegment={viewingSegment ?? currentSegmentIndex}
+          onSelectSegment={(index) => void openSegment(index)}
+          loading={segmentLoading}
+          onLocate={handlePanelLocate}
+          onClose={() => setSegmentPanel(null)}
         />
       ) : null}
     </div>

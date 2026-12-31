@@ -6,7 +6,7 @@
  * 2026-12-29：支持按用户轮次展示（轮次标签 16 字摘要 + 悬浮全文）、累计计数与
  * 「标记本轮已处理」（已处理轮次从当前改动统计隐藏，数据保留可按轮次回看）。
  */
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import type { AgentState } from '../../../electron/ipc/channels'
 import { roundText, type FileChangeCounts } from '../files/lib/file-changes'
 import RoundInputTip, { type RoundInputEntry } from './RoundInputTip'
@@ -58,6 +58,8 @@ export interface TaskContextBarProps {
   handled?: boolean
   /** 点击已处理按钮取消最近一次已处理（不传则按钮禁用；2026-12-30） */
   onUnack?: () => void
+  /** 额外操作按钮（如文件页横幅关闭后的「对话记录」重开入口；2026-12-31） */
+  extraAction?: ReactNode
   /** task 变体：切到文件标签 */
   onShowFiles?: () => void
   /** task 变体：关闭横幅（有新文件改动时会再次显示；2026-12-28） */
@@ -90,7 +92,8 @@ export default function TaskContextBar({
   onUnack,
   onShowFiles,
   onClose,
-  onShowTask
+  onShowTask,
+  extraAction
 }: TaskContextBarProps): ReactElement {
   if (!taskActive) {
     return (
@@ -243,6 +246,7 @@ export default function TaskContextBar({
           </button>
         )
       ) : null}
+      {extraAction}
       {variant === 'task' ? (
         <button
           type="button"

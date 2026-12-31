@@ -29,6 +29,10 @@ export interface TaskStatusBarProps {
   /** 当前任务 id：用于区分「同任务费用增长」与「切换任务」（后者不飘增量） */
   taskId: string
   taskCost: number
+  /** 是否存在压缩前对话：显示顶部「对话记录」按钮（2026-12-31） */
+  showHistoryButton?: boolean
+  /** 点击「对话记录」按钮（打开对话记录面板） */
+  onOpenHistory?: (anchor: HTMLElement) => void
   /** 当前工作区的项目记忆条数（0 = 不显示入口；2026-12-28） */
   projectMemoryCount: number
   balanceText: string
@@ -66,6 +70,8 @@ export default function TaskStatusBar({
   modelTitle,
   taskId,
   taskCost,
+  showHistoryButton = false,
+  onOpenHistory,
   projectMemoryCount,
   balanceText,
   balanceTitle,
@@ -174,6 +180,16 @@ export default function TaskStatusBar({
           }}
         >
           {formatWorkspacePath(workspace)}
+        </button>
+      ) : null}
+      {showHistoryButton ? (
+        <button
+          type="button"
+          className="task-memory-btn task-segment-top-btn"
+          title="对话记录：查看当前/压缩前对话的已发送消息并定位"
+          onClick={(event) => onOpenHistory?.(event.currentTarget)}
+        >
+          对话记录
         </button>
       ) : null}
       {workspace && projectMemoryCount > 0 ? (

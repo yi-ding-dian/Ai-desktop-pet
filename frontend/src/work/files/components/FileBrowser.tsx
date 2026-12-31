@@ -300,6 +300,8 @@ export default function FileBrowser({
   const [segmentView, setSegmentView] = useState<number | null>(null)
   const [segmentCache, setSegmentCache] = useState<Record<number, AgentTaskSegment>>({})
   const [segmentLoading, setSegmentLoading] = useState(false)
+  /** 当前对话时用 × 关闭了「对话记录」横幅（切任务/再压缩后恢复；2026-12-31） */
+  const [segmentBarHidden, setSegmentBarHidden] = useState(false)
   const viewingSegment = segmentView !== null ? (segmentCache[segmentView] ?? null) : null
   const loadSegment = useCallback(
     async (index: number): Promise<AgentTaskSegment | null> => {
@@ -318,6 +320,7 @@ export default function FileBrowser({
   )
   const switchSegment = useCallback(
     async (index: number): Promise<void> => {
+      setSegmentBarHidden(false)
       if (index === currentSegmentIndex) {
         setSegmentView(null)
         setRoundSel('latest')
@@ -361,9 +364,10 @@ export default function FileBrowser({
       ].sort((a, b) => a.index - b.index),
     [segmentSummaries, currentSegmentIndex]
   )
-  // 任务压缩切段后回到当前对话视图
+  // 任务压缩切段后回到当前对话视图；横幅重新显示
   useEffect(() => {
     setSegmentView(null)
+    setSegmentBarHidden(false)
   }, [activeTaskId, currentSegmentIndex])
   const rounds = useMemo(() => {
     if (!viewingSegment) return baseRounds
@@ -509,6 +513,7 @@ export default function FileBrowser({
     setRoundMenuOpen(false)
     setSegmentView(null)
     setSegmentCache({})
+    setSegmentBarHidden(false)
     setConflictAsk((current) => {
       current?.resolve(null)
       return null
@@ -530,7 +535,10 @@ export default function FileBrowser({
     ) {
       const target = focus.segment
       void loadSegment(target).then((seg) => {
-        if (seg) setSegmentView(target)
+        if (seg) {
+          setSegmentView(target)
+          setSegmentBarHidden(false)
+        }
       })
       return
     }
@@ -1253,6 +1261,18 @@ export default function FileBrowser({
     counts,
     totalCount: allCounts.total,
     ...(viewingSegment ? { changeLabel: '压缩前改动' } : {}),
+    // 横幅关闭后的重开入口（2026-12-31）
+    extraAction:
+      segmentBarHidden && segmentSummaries.length > 0 ? (
+        <button
+          type="button"
+          className="work-ctx-action"
+          title="显示/隐藏对话记录切换（当前对话 / 压缩前对话）"
+          onClick={() => setSegmentBarHidden(false)}
+        >
+          对话记录
+        </button>
+      ) : undefined,
     // 压缩前对话只读：不提供标记/取消操作（保留已处理 ✓ 状态展示；2026-12-30）
     onAck:
       taskActive && !viewingSegment && ackTargetRound > 0
@@ -1274,7 +1294,7 @@ export default function FileBrowser({
     onShowTask: showTask
   }
   const segmentBar =
-    segmentSummaries.length > 0 ? (
+    segmentSummaries.length > 0 && (!segmentBarHidden || viewingSegment) ? (
       <div className="task-segment-bar" role="tablist" aria-label="对话记录">
         <span className="task-segment-bar-label">对话记录</span>
         {segmentTabs.map((tab) => {
@@ -1300,6 +1320,17 @@ export default function FileBrowser({
           )
         })}
         {segmentLoading ? <span className="task-segment-note">读取中…</span> : null}
+        {viewingSegment ? null : (
+          <button
+            type="button"
+            className="task-segment-close"
+            title="关闭对话记录（工具栏「对话记录」可再次显示）"
+            aria-label="关闭对话记录"
+            onClick={() => setSegmentBarHidden(true)}
+          >
+            ×
+          </button>
+        )}
       </div>
     ) : null
   const filtering = filters.size > 0

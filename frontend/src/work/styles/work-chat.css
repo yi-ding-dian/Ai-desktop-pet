@@ -997,3 +997,23 @@
   font-size: 11.5px;
   text-align: center;
 }
+
+/* 对话记录面板（2026-12-31）：复用历史弹层样式，固定定位（顶部按钮下方 / 只读条上方） */
+.composer-history.task-history-panel {
+  position: fixed;
+  z-index: 220;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(60vh, 440px);
+  left: auto;
+  bottom: auto;
+}
+
+.task-history-panel .composer-history-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+
