@@ -19,6 +19,7 @@ import type { AgentTaskSummary } from '../../../../electron/ipc/channels'
 import { groupByTime } from '../../shared/time'
 import { agentBridge } from '../agent-bridge'
 import TaskContextMenu from '../components/TaskContextMenu'
+import ThemeQuickSwitch from '../../shared/ThemeQuickSwitch'
 import { useTaskSidebar } from '../hooks/useTaskSidebar'
 import TaskList from './TaskList'
 import { useTaskDeletion } from './useTaskDeletion'
@@ -177,6 +178,7 @@ export default function TaskSidebar({
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
+        footer={<ThemeQuickSwitch />}
       />
       {menu ? (
         <TaskContextMenu

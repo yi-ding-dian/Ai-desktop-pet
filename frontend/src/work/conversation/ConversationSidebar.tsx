@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement
 } from 'react'
+import ThemeQuickSwitch from '../shared/ThemeQuickSwitch'
 import type { WorkConversationSummary } from '../../../electron/ipc/channels'
 import { groupByTime, relativeTime, type TimeGroup } from '../shared/time'
 
@@ -415,6 +416,7 @@ export default function ConversationSidebar({
           </div>
         </div>
       ) : null}
+      <ThemeQuickSwitch />
       <div
         className="task-sidebar-resizer"
         role="separator"

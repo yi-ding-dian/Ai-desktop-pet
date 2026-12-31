@@ -1170,3 +1170,164 @@ body,
   pointer-events: none;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
+
+/* 左栏底部主题快捷切换（2026-12-31）：常用预设色点 + 「…」完整主题菜单；
+ * 色点固定 18px、间距 8px；显示数量由 JS 按侧栏可用宽度计算（宽栏多显示、窄栏少显示） */
+.theme-quick-switch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--ui-border-soft);
+}
+
+.theme-dot {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform var(--ui-duration-fast, 0.12s) ease, box-shadow var(--ui-duration-fast, 0.12s) ease;
+}
+
+.theme-dot:hover {
+  transform: scale(1.08);
+}
+
+.theme-dot.active {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px var(--ui-bg-soft), 0 0 0 3.5px var(--ui-accent);
+}
+
+.theme-dot-more {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ui-fg-dim);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.theme-dot-more:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-fg);
+}
+
+.theme-menu {
+  position: fixed;
+  z-index: 230;
+  box-sizing: border-box;
+  width: 232px;
+  max-height: min(70vh, 430px);
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-panel-strong);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  color: var(--ui-fg);
+  font-size: 12px;
+}
+
+.theme-menu-title {
+  padding: 2px 6px 6px;
+  color: var(--ui-fg-faint);
+  font-size: 11px;
+}
+
+.theme-menu-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.theme-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme-menu-item:hover {
+  background: var(--ui-hover);
+}
+
+.theme-menu-item.active {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+
+.theme-menu-item-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border);
+  border-radius: 50%;
+}
+
+.theme-menu-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-menu-check {
+  flex: none;
+  color: var(--ui-accent);
+  font-size: 11px;
+}
+
+.theme-menu-divider {
+  height: 1px;
+  margin: 6px 2px;
+  background: var(--ui-border-soft);
+}
+
+.theme-menu-system {
+  margin-top: 6px;
+}
+
+.theme-menu-settings {
+  justify-content: center;
+  border-color: var(--ui-border-soft);
+  color: var(--ui-accent);
+}
+
+/* 主题右键菜单（2026-12-31）：设为常用 / 取消常用 / 恢复默认常用 */
+.theme-menu.theme-ctx-menu {
+  width: 152px;
+  max-height: none;
+  padding: 5px;
+  z-index: 240;
+}
+
+.theme-ctx-menu .theme-menu-item {
+  padding: 6px 8px;
+}

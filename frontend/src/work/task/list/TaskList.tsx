@@ -5,7 +5,8 @@ import {
   useState,
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactElement
+  type ReactElement,
+  type ReactNode
 } from 'react'
 import type { AgentTaskSummary } from '../../../../electron/ipc/channels'
 import { MODE_LABELS } from '../new-task/TaskModeSelector'
@@ -41,6 +42,8 @@ export interface TaskListProps {
   onDragOver?: (event: DragEvent<HTMLElement>) => void
   onDragLeave?: (event: DragEvent<HTMLElement>) => void
   onDrop?: (event: DragEvent<HTMLElement>) => void
+  /** 侧栏底部插槽（主题快捷切换；2026-12-31，折叠态不渲染） */
+  footer?: ReactNode
 }
 
 /** 折叠后的窄条宽度 */
@@ -70,7 +73,8 @@ export default function TaskList({
   onDragEnter,
   onDragOver,
   onDragLeave,
-  onDrop
+  onDrop,
+  footer
 }: TaskListProps): ReactElement {
   // 相对时间需要随时间推进刷新（"刚刚" → "n 分钟前" → "HH:MM"）
   const [now, setNow] = useState(() => Date.now())
@@ -405,6 +409,7 @@ export default function TaskList({
           松开：以文件所在目录新建任务
         </div>
       ) : null}
+      {!collapsed && footer ? footer : null}
     </aside>
   )
 }
