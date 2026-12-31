@@ -104,6 +104,7 @@ import {
   type FileSearchMode
 } from '../lib/search-utils'
 import { useDirSizes } from '../hooks/useDirSizes'
+import { formatSegmentTime } from '../../shared/time'
 import { useWorkspaceFiles } from '../hooks/useWorkspaceFiles'
 import '../../styles/work-files.css'
 
@@ -162,13 +163,6 @@ function formatBatchTime(ms: number): string {
   const date = new Date(ms)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-/** 压缩前对话时间标签（HH:mm；2026-12-30） */
-function formatSegmentClock(ms?: number): string {
-  if (!ms || !Number.isFinite(ms) || ms <= 0) return ''
-  const date = new Date(ms)
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
 /** 批次轮次范围文字：单个轮次显示「第 1 轮」，多轮显示「第 2–4 轮」 */
@@ -352,7 +346,7 @@ export default function FileBrowser({
     () =>
       [
         ...segmentSummaries.map((seg) => {
-          const time = formatSegmentClock(seg.compactedAt ?? seg.endedAt ?? seg.startedAt)
+          const time = formatSegmentTime(seg.compactedAt ?? seg.endedAt ?? seg.startedAt)
           const roundsText =
             typeof seg.roundCount === 'number' && seg.roundCount > 0 ? `（${seg.roundCount} 轮）` : ''
           return {

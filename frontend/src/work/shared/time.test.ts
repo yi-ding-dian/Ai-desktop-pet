@@ -2,7 +2,7 @@
  * 时间分组与显示纯函数离线自测（npm run test:work-time）。
  * 固定「现在」为 2026-10-26 12:00，避免结果随运行时间变化；边界日一律用本地时间构造。
  */
-import { formatClockTime, groupByTime, relativeTime } from './time'
+import { formatClockTime, formatSegmentTime, groupByTime, relativeTime } from './time'
 
 let pass = 0
 const failures: string[] = []
@@ -63,6 +63,25 @@ check('跨年显示月-日', relativeTime(new Date(2025, 11, 31, 20, 0).getTime(
 // ---------------------------------------------------------------- formatClockTime
 check('时钟时间补零', formatClockTime(new Date(2026, 9, 26, 9, 5).getTime()) === '09:05')
 check('非法时间返回空串', formatClockTime(Number.NaN) === '')
+
+// ---------------------------------------------------------------- formatSegmentTime
+check(
+  '对话记录时间：今天只显示时分',
+  formatSegmentTime(new Date(2026, 9, 26, 16, 54).getTime(), now) === '16:54'
+)
+check(
+  '对话记录时间：昨天带「昨天」',
+  formatSegmentTime(new Date(2026, 9, 25, 16, 54).getTime(), now) === '昨天 16:54'
+)
+check(
+  '对话记录时间：今年更早带月-日',
+  formatSegmentTime(new Date(2026, 9, 24, 16, 54).getTime(), now) === '10-24 16:54'
+)
+check(
+  '对话记录时间：跨年带年份',
+  formatSegmentTime(new Date(2025, 11, 30, 16, 54).getTime(), now) === '2025-12-30 16:54'
+)
+check('对话记录时间：非法时间返回空串', formatSegmentTime(undefined, now) === '')
 
 console.log(`\n=== work time 离线测试：${pass} 通过 / ${failures.length} 失败 ===`)
 if (failures.length > 0) {

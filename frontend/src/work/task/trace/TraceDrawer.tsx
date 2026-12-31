@@ -41,6 +41,7 @@ import {
   type TraceTypeKey
 } from './trace-filter'
 import FilterChipRow from '../../shared/FilterChipRow'
+import { formatSegmentTime } from '../../shared/time'
 import './trace.css'
 
 export interface TraceDrawerProps {
@@ -176,10 +177,7 @@ export default function TraceDrawer({
       if (idx === (currentSegment ?? 1)) return '当前对话'
       const seg = (segments ?? []).find((item) => item.index === idx)
       const at = seg?.compactedAt ?? seg?.endedAt ?? seg?.startedAt
-      const clock =
-        typeof at === 'number' && Number.isFinite(at) && at > 0
-          ? formatTraceClock(at).slice(0, 5)
-          : ''
+      const clock = formatSegmentTime(at)
       const rounds =
         typeof seg?.roundCount === 'number' && seg.roundCount > 0 ? `（${seg.roundCount} 轮）` : ''
       return `${clock ? `压缩前 · ${clock}` : '压缩前对话'}${rounds}`

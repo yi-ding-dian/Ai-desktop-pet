@@ -42,6 +42,7 @@ import TaskHistoryPanel from './components/TaskHistoryPanel'
 import ComposerBar from './input/ComposerBar'
 import HoverCard from './agent-flow/HoverCard'
 import { buildTaskHistory, TASK_START_ID } from './input/input-history'
+import { formatSegmentTime } from '../shared/time'
 import type { ComposerHistoryItem } from '../input/chat-history'
 import NewTaskPanel from './new-task/NewTaskPanel'
 import TaskSidebar from './list/TaskSidebar'
@@ -84,6 +85,34 @@ const STATUS_TEXT: Record<AgentState['status'], string> = {
   cancelled: '已中止'
 }
 
+/**
+ * 「对话记录」横幅关闭态持久化（2026-12-31）：按任务记下在哪个段号关闭过。
+ * 切会话/重启仍保持隐藏；再次压缩（段号 +1）时不再等于记录值 → 自动重新显示一次。
+ */
+const SEGMENT_BAR_HIDDEN_KEY = 'pet.work.segment.bar.hidden'
+function loadSegmentBarHidden(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(SEGMENT_BAR_HIDDEN_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object') return {}
+    const out: Record<string, number> = {}
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'number' && Number.isFinite(value)) out[key] = value
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+function saveSegmentBarHidden(map: Record<string, number>): void {
+  try {
+    localStorage.setItem(SEGMENT_BAR_HIDDEN_KEY, JSON.stringify(map))
+  } catch {
+    /* 存储不可用：本次会话内仍有效 */
+  }
+}
+
 /** 历史记录图标（只读条左侧按钮用；同输入框历史按钮；2026-12-31） */
 function HistoryIcon(): ReactElement {
   return (
@@ -93,13 +122,6 @@ function HistoryIcon(): ReactElement {
       <path d="M12 7v5l3 2" />
     </svg>
   )
-}
-
-/** 压缩前对话的时间标签（HH:mm；2026-12-30 界面不说「第 N 段」） */
-function formatSegmentClock(ms?: number): string {
-  if (!ms || !Number.isFinite(ms) || ms <= 0) return ''
-  const date = new Date(ms)
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
 /** 任务耗时展示：mm:ss（2026-12-26，计划悬浮卡右上角） */
@@ -426,8 +448,24 @@ export default function TaskPanel({
   const [segmentCache, setSegmentCache] = useState<Record<number, AgentTaskSegment>>({})
   const [segmentLoading, setSegmentLoading] = useState(false)
   const [segmentError, setSegmentError] = useState<string | null>(null)
-  /** 当前对话时用户用 × 关闭了「对话记录」横幅（切任务/再压缩后恢复显示；2026-12-31） */
-  const [segmentBarHidden, setSegmentBarHidden] = useState(false)
+  /** 「对话记录」横幅关闭态（2026-12-31）：按任务记住关闭时的段号；切任务/重启保持隐藏，新压缩后自动重新显示 */
+  const [segmentBarHiddenMap, setSegmentBarHiddenMap] = useState<Record<string, number>>(() =>
+    loadSegmentBarHidden()
+  )
+  const hideSegmentBar = useCallback((): void => {
+    const id = state?.id
+    if (!id) return
+    setSegmentBarHiddenMap((prev) => {
+      if (prev[id] === currentSegmentIndex) return prev
+      const next = { ...prev, [id]: currentSegmentIndex }
+      saveSegmentBarHidden(next)
+      return next
+    })
+  }, [state?.id, currentSegmentIndex])
+  /** 当前任务在当前段号已关闭过横幅（再次压缩段号变化 → 自动重新显示） */
+  const segmentBarHidden = Boolean(
+    state?.id && segmentBarHiddenMap[state.id] === currentSegmentIndex
+  )
   /** 对话记录面板（顶部按钮 / 只读自动弹出；2026-12-31） */
   const [segmentPanel, setSegmentPanel] = useState<{
     mode: 'top' | 'bottom'
@@ -479,8 +517,6 @@ export default function TaskPanel({
       if (!id) return
       if (locate) pendingLocateRef.current = locate
       setSegmentError(null)
-      // 切换对话记录时取消横幅的关闭状态（用户主动切换后重新显示）
-      setSegmentBarHidden(false)
       if (index === currentSegmentIndex) {
         // 面板内点切换时面板保持打开（不关闭；2026-12-31 用户要求）
         setViewingSegment(null)
@@ -629,10 +665,9 @@ export default function TaskPanel({
     return () => window.clearTimeout(timer)
   }, [viewingSegment, segmentCache, locateHistoryItem])
 
-  // 压缩切出新段后回到当前段视图；横幅重新显示、面板收起
+  // 压缩切出新段后回到当前段视图、面板收起（横幅按持久化的段号判断：新段号会自动重新显示）
   useEffect(() => {
     setViewingSegment(null)
-    setSegmentBarHidden(false)
     setSegmentPanel(null)
   }, [state?.segmentIndex])
 
@@ -640,7 +675,7 @@ export default function TaskPanel({
     () =>
       [
         ...oldSegments.map((seg) => {
-          const time = formatSegmentClock(seg.compactedAt ?? seg.endedAt ?? seg.startedAt)
+          const time = formatSegmentTime(seg.compactedAt ?? seg.endedAt ?? seg.startedAt)
           const rounds =
             typeof seg.roundCount === 'number' && seg.roundCount > 0 ? `（${seg.roundCount} 轮）` : ''
           return {
@@ -729,7 +764,6 @@ export default function TaskPanel({
     setViewingSegment(null)
     setSegmentCache({})
     setSegmentError(null)
-    setSegmentBarHidden(false)
     setSegmentPanel(null)
     pendingLocateRef.current = null
   }, [state?.id, clearAttachments, resetHighlight])
@@ -917,6 +951,11 @@ export default function TaskPanel({
     return () => document.removeEventListener('visibilitychange', sync)
   }, [hidden])
 
+  /** 当前对话发送成功：对话记录横幅自动收起并持久记住（等同点 ×；2026-12-31 用户要求） */
+  const handleMessageSent = useCallback((): void => {
+    hideSegmentBar()
+  }, [hideSegmentBar])
+
   // 任务执行：启动/发送/切换/审批/回答/计划（2026-10-26 抽到 useTaskExecution）
   const {
     startWith,
@@ -944,7 +983,8 @@ export default function TaskPanel({
     onComposeChange: setCompose,
     onFileNotice: setFileNotice,
     stickToBottom,
-    onStarted: handleTaskStarted
+    onStarted: handleTaskStarted,
+    onMessageSent: handleMessageSent
   })
 
   // 宠物窗带文件的消息：预填草稿 + 用默认工作区自动开始；工作区无效时保留草稿并报错
@@ -1636,7 +1676,7 @@ export default function TaskPanel({
                     className="task-segment-close"
                     title="关闭对话记录（点顶部「对话记录」可再次查看）"
                     aria-label="关闭对话记录"
-                    onClick={() => setSegmentBarHidden(true)}
+                    onClick={hideSegmentBar}
                   >
                     ×
                   </button>

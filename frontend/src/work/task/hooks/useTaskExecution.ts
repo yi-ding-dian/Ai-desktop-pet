@@ -35,6 +35,8 @@ export interface TaskExecutionOptions {
   stickToBottom: () => void
   /** 任务真正启动成功（2026-12-28：虚拟任务草稿转正式任务后清除草稿） */
   onStarted?: () => void
+  /** 当前对话发送成功（followUp 成功；2026-12-31：开始聊天时自动收起对话记录横幅） */
+  onMessageSent?: () => void
 }
 
 export interface TaskExecutionControls {
@@ -65,7 +67,8 @@ export function useTaskExecution({
   onComposeChange,
   onFileNotice,
   stickToBottom,
-  onStarted
+  onStarted,
+  onMessageSent
 }: TaskExecutionOptions): TaskExecutionControls {
   /** 真正启动任务（草稿和手动「开始」共用；失败时保留输入与附件） */
   const startWith = useCallback(
@@ -138,9 +141,11 @@ export function useTaskExecution({
     }
     onReplyChange('')
     clearAttachments()
+    // 开始聊天：对话记录横幅自动收起（2026-12-31）
+    onMessageSent?.()
     // 发送/插话后恢复跟随到底并滚到最新（2026-12-30）
     stickToBottom()
-  }, [reply, toAgentAttachments, clearAttachments, onError, onReplyChange, stickToBottom])
+  }, [reply, toAgentAttachments, clearAttachments, onError, onReplyChange, onMessageSent, stickToBottom])
 
   const selectTask = useCallback(
     async (id: string): Promise<void> => {

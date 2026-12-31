@@ -67,3 +67,25 @@ export function formatClockTime(ms: number): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
+
+/**
+ * 对话记录时间标签（2026-12-31）：跨天可区分——今天 HH:mm；昨天 昨天 HH:mm；
+ * 今年更早 MM-DD HH:mm；跨年 YYYY-MM-DD HH:mm；非法时间返回空串。
+ */
+export function formatSegmentTime(ms?: number, now: number = Date.now()): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime())) return ''
+  const current = new Date(now)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const startOf = (d: Date): number =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const dayDiff = Math.round((startOf(current) - startOf(date)) / 86_400_000)
+  if (dayDiff === 0) return clock
+  if (dayDiff === 1) return `昨天 ${clock}`
+  if (date.getFullYear() === current.getFullYear()) {
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
+  }
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
+}
