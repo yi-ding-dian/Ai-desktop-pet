@@ -48,6 +48,8 @@ export type AgentStepKind =
   | 'stats'
   /** 系统提示行（如「上下文已压缩」；2026-12-25） */
   | 'notice'
+  /** 用户提交提问卡的回答（title = 提交内容；2026-12-31） */
+  | 'question_answer'
 export type AgentStepStatus = 'running' | 'done' | 'failed' | 'blocked'
 
 /** 步骤流里的一行（工具调用 / 思考 / 文本 / 错误） */

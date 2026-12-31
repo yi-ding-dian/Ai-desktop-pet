@@ -687,6 +687,18 @@ export class AgentService {
     for (const session of this.sessions.values()) {
       const pending = session.pendingQuestion
       if (!pending || pending.id !== payload?.id) continue
+      // 对话流留痕（2026-12-31）：在模型继续输出前追加一条「你提交」，随 state 落盘可回看
+      if (answer) {
+        const now = Date.now()
+        this.translator.pushStep(session, {
+          id: `qanswer-${pending.id}`,
+          kind: 'question_answer',
+          title: answer,
+          status: 'done',
+          startedAt: now,
+          endedAt: now
+        })
+      }
       this.resolveQuestion(session, answer || null)
       session.state.question = undefined
       if (session.state.status === 'waiting') this.setTaskStatus(session, 'running')

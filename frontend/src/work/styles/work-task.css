@@ -769,6 +769,16 @@
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
+  /* 选项文字可拖选复制（2026-12-31） */
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* 提问卡提交后的用户气泡标签（2026-12-31） */
+.task-answer-tag {
+  color: var(--ui-fg-faint);
+  font-size: 11px;
+  line-height: 1;
 }
 
 .task-question-option:hover {

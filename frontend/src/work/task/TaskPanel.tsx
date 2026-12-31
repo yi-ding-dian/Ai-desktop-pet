@@ -1521,8 +1521,18 @@ export default function TaskPanel({
         {...mainDragHandlers}
         onContextMenu={(event) => {
           const selection = window.getSelection()?.toString() ?? ''
-          // 消息上右键（2026-12-24）：复制本条全文（Markdown 原文）+ 复制选中
           const target = event.target as HTMLElement | null
+          // 提问卡选项右键（2026-12-31）：有选中文字就复制选中，否则复制该选项全文
+          const optionEl = target?.closest?.('.task-question-option') as HTMLElement | null
+          if (optionEl) {
+            const optionText = selection.trim() || (optionEl.textContent ?? '').trim()
+            if (optionText) {
+              event.preventDefault()
+              setMenu({ kind: 'text', text: optionText, x: event.clientX, y: event.clientY })
+              return
+            }
+          }
+          // 消息上右键（2026-12-24）：复制本条全文（Markdown 原文）+ 复制选中
           const msgEl = target?.closest?.('.task-msg[data-copy-text]') as HTMLElement | null
           const messageText = msgEl?.dataset.copyText ?? ''
           if (messageText.trim().length > 0) {

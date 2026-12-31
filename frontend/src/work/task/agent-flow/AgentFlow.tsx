@@ -425,7 +425,11 @@ function QuestionCard({
             type="button"
             className={`task-question-option${selected === option ? ' task-question-option-on' : ''}`}
             aria-pressed={selected === option}
-            onClick={() => setSelected(option)}
+            onClick={() => {
+              // 拖选选项文字想复制时松手会顺带触发 click：有选区就不切换选中（2026-12-31）
+              if ((window.getSelection()?.toString() ?? '').trim().length > 0) return
+              setSelected(option)
+            }}
           >
             {option}
           </button>
@@ -680,6 +684,26 @@ export default function AgentFlow({
             at={step.startedAt}
             copied={copiedId === step.id}
             onCopy={() => onCopy(step.id, step.title)}
+          />
+        </div>
+      )
+    }
+    if (step.kind === 'question_answer') {
+      // 用户提交提问卡的回答（2026-12-31）：右对齐小气泡留痕，文案格式如「选项\n补充：xxx」
+      const text = step.title ?? ''
+      return (
+        <div
+          className={`task-msg task-msg-user task-msg-answer${flashId === step.id ? ' task-locate-flash' : ''}`}
+          data-step-id={step.id}
+          data-copy-text={text}
+          key={step.id}
+        >
+          <div className="task-answer-tag">你提交</div>
+          <div className="task-bubble">{text}</div>
+          <MessageMeta
+            at={step.startedAt}
+            copied={copiedId === step.id}
+            onCopy={() => onCopy(step.id, text)}
           />
         </div>
       )
