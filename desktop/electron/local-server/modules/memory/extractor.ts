@@ -161,7 +161,7 @@ export class MemoryExtractor {
   private readonly complete: CompleteFn
   private readonly prompt: string
   private readonly threshold: number
-  private readonly isForgotten?: (text: string) => boolean
+  private readonly isForgotten?: (text: string) => boolean | Promise<boolean>
 
   constructor(options: {
     store: MemoryStore
@@ -169,7 +169,7 @@ export class MemoryExtractor {
     complete: CompleteFn
     prompt: string
     similarityThreshold?: number
-    isForgotten?: (text: string) => boolean
+    isForgotten?: (text: string) => boolean | Promise<boolean>
   }) {
     this.store = options.store
     this.profileStore = options.profileStore
@@ -205,7 +205,7 @@ export class MemoryExtractor {
     let forgotten = 0
     const batchTexts: string[] = []
     for (const item of extracted) {
-      if (this.isForgotten && this.isForgotten(item.text)) {
+      if (this.isForgotten && (await Promise.resolve(this.isForgotten(item.text)))) {
         forgotten += 1
         continue
       }

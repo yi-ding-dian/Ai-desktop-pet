@@ -19,6 +19,11 @@ import { ChatPipeline } from './modules/chat/pipeline'
 import { ProfileStore } from './modules/memory/profile'
 import { MemoryStore } from './modules/memory/store'
 import { MemoryService } from './modules/memory/memory-service'
+import { MemoryBookStore, MemoryBookService } from './modules/memory-book'
+import { ReminderStore, ReminderService, type ReminderDelivery, type ReminderSink } from './modules/reminders'
+import { BehaviorEngine, type BehaviorSink } from './modules/behavior/engine'
+import { DiskService } from './modules/disk'
+import { SystemService } from './modules/system'
 import { SettingsService } from './modules/config/settings'
 import { createProviderFromConfig } from './modules/llm/client'
 import { DeepSeekSearchProvider } from './modules/search/provider'
@@ -33,6 +38,7 @@ import { registerConfigHandlers } from './interfaces/ws/handlers/config'
 import { registerProfileHandlers } from './interfaces/ws/handlers/profile'
 import { registerPetHandlers } from './interfaces/ws/handlers/pet'
 import { registerReminderHandlers } from './interfaces/ws/handlers/reminders'
+import { registerMemoryBookHandlers } from './interfaces/ws/handlers/memory-book'
 import { parseClientMessage, ProtocolError } from './protocol'
 
 export interface LocalServerOptions {
@@ -74,6 +80,8 @@ export class LocalServer {
   private port = 0
   private started = false
   private memoryService: MemoryService | null = null
+  private behaviorEngine: BehaviorEngine | null = null
+  private reminderService: ReminderService | null = null
   private readConfig: () => AppConfigData = () => defaultConfig()
 
   constructor(options: LocalServerOptions = {}) {
@@ -96,6 +104,7 @@ export class LocalServer {
       const sessions = new SessionManager(history)
       const profile = new ProfileStore(db)
       const memoryStore = new MemoryStore(db)
+      const memoryBookService = new MemoryBookService(new MemoryBookStore(db), memoryStore)
       const settings = new SettingsService({
         configPath: this.options.configPath,
         secrets: this.options.secretDeps,
@@ -122,13 +131,28 @@ export class LocalServer {
         searchFromTool: (args) => searchFromTool(args, searchDeps),
         fetchFromTool: (args) => fetchFromTool(args, searchDeps)
       }
-      const tools = buildDefaultRegistry({ search: searchService })
+      const reminderService = new ReminderService({
+        store: new ReminderStore(db),
+        config: () => readConfig().reminders,
+        quietHours: () => readConfig().behavior.quiet_hours
+      })
+      const behaviorEngine = new BehaviorEngine(readConfig().behavior)
+      this.reminderService = reminderService
+      this.behaviorEngine = behaviorEngine
+      const tools = buildDefaultRegistry({
+        search: searchService,
+        reminders: reminderService,
+        memoryBook: memoryBookService,
+        disk: new DiskService(),
+        system: new SystemService()
+      })
       const pipeline = new ChatPipeline({
         providerFactory,
         memories: memoryStore,
         profile,
         petName: () => readConfig().pet.name,
         tools,
+        memoryBook: memoryBookService,
         config: readConfig
       })
       const memoryService = new MemoryService({
@@ -138,14 +162,26 @@ export class LocalServer {
         sessions,
         history,
         idleSeconds: readConfig().memory.idle_seconds,
-        checkIntervalSeconds: readConfig().memory.check_interval_seconds
+        checkIntervalSeconds: readConfig().memory.check_interval_seconds,
+        isForgotten: (text) => memoryBookService.isForgotten(text)
       })
       this.memoryService = memoryService
 
       const dispatcher = new Dispatcher()
-      registerChatHandlers(dispatcher, { token, appVersion, sessions, history, pipeline })
+      registerChatHandlers(dispatcher, {
+        token,
+        appVersion,
+        sessions,
+        history,
+        pipeline,
+        engine: behaviorEngine,
+        onPetConnected: (conn) => this.bindPetConnection(conn, behaviorEngine, reminderService)
+      })
       registerConfigHandlers(dispatcher, settings, async () => {
-        await memoryService.updateConfig(readConfig().memory)
+        const cfg = readConfig()
+        await memoryService.updateConfig(cfg.memory)
+        await behaviorEngine.updateConfig(cfg.behavior)
+        await reminderService.updateConfig(cfg.reminders)
       })
       registerProfileHandlers(dispatcher, {
         profile,
@@ -157,8 +193,9 @@ export class LocalServer {
           }
         }
       })
-      registerPetHandlers(dispatcher)
-      registerReminderHandlers(dispatcher)
+      registerPetHandlers(dispatcher, { engine: behaviorEngine })
+      registerReminderHandlers(dispatcher, reminderService)
+      registerMemoryBookHandlers(dispatcher, memoryBookService)
 
       const http = createServer((_req, res) => {
         res.statusCode = 404
@@ -181,6 +218,8 @@ export class LocalServer {
       this.port = address.port
       this.started = true
       if (readConfig().memory.enabled) memoryService.start()
+      behaviorEngine.start()
+      reminderService.start()
       console.log(`[local-server] 已就绪 127.0.0.1:${this.port} pid=${process.pid}`)
       return this.readyInfo()
     } catch (err) {
@@ -201,6 +240,24 @@ export class LocalServer {
       conn.close(1001, 'server stopping')
     }
     this.connections.clear()
+    const reminderService = this.reminderService
+    this.reminderService = null
+    if (reminderService) {
+      try {
+        await reminderService.stop()
+      } catch {
+        /* ignore */
+      }
+    }
+    const behaviorEngine = this.behaviorEngine
+    this.behaviorEngine = null
+    if (behaviorEngine) {
+      try {
+        await behaviorEngine.stop()
+      } catch {
+        /* ignore */
+      }
+    }
     const memoryService = this.memoryService
     this.memoryService = null
     if (memoryService) {
@@ -254,6 +311,77 @@ export class LocalServer {
       }
     }
     this.dispatcher = null
+  }
+
+  /** 宠物窗 hello 通过后绑定行为/提醒通道（先到者得的逻辑由 BehaviorEngine 自己处理）。 */
+  private bindPetConnection(
+    conn: Connection,
+    engine: BehaviorEngine,
+    reminders: ReminderService
+  ): void {
+    const behaviorSink: BehaviorSink = {
+      isClosed: () => conn.isClosed(),
+      sendEvent: async (msgType: string, data?: unknown): Promise<boolean> => {
+        if (conn.isClosed()) return false
+        try {
+          await conn.sendEvent(msgType, data ?? {})
+          return true
+        } catch {
+          return false
+        }
+      }
+    }
+    engine.setConnection(behaviorSink)
+    const reminderSink: ReminderSink = {
+      isClosed: () => conn.isClosed(),
+      deliver: async (delivery: ReminderDelivery): Promise<boolean> => {
+        if (conn.isClosed()) return false
+        const first = delivery.items[0] ?? null
+        await conn.sendEvent('proactive', {
+          message_id: delivery.message_id,
+          text: delivery.text,
+          emotion: delivery.emotion,
+          kind: 'reminder',
+          batch_id: delivery.batch_id,
+          items: delivery.items.map((item) => ({
+            id: item.event_id,
+            reminder_id: item.reminder_id,
+            text: item.text,
+            due_at: item.due_at,
+            late: item.late
+          })),
+          reminder_id: first ? first.reminder_id : null,
+          due_at: first ? first.due_at : null,
+          late: delivery.late
+        })
+        if (delivery.voice) {
+          const voice = conn.voice
+          if (voice && voice.available) {
+            try {
+              const reply = voice.openReply(
+                {
+                  error: async (code: string, message: string) => {
+                    await conn.sendEvent('error', { code, message })
+                  },
+                  sendBinary: (frame: Buffer) => conn.sendBinary(frame)
+                },
+                delivery.message_id
+              )
+              reply.push(0, delivery.spoken_text)
+              reply.markFinal(0)
+              await reply.finish()
+            } catch (err) {
+              console.error(
+                '[local-server] 提醒语音播报失败（气泡不受影响）：',
+                (err as Error).message
+              )
+            }
+          }
+        }
+        return true
+      }
+    }
+    reminders.setConnection(reminderSink)
   }
 
   private readyInfo(): LocalServerReadyInfo {

@@ -198,6 +198,50 @@ function validateData(type: string, data: Record<string, unknown>): void {
       if (text.length < 1 || text.length > 500) dataFail(type, 'text: 长度必须在 1–500 之间')
       return
     }
+    case 'pet_event': {
+      requireString(data, type, 'kind')
+      return
+    }
+    case 'behavior_done': {
+      requireString(data, type, 'id')
+      if (data.interrupted !== undefined && typeof data.interrupted !== 'boolean') {
+        dataFail(type, 'interrupted: 必须是布尔值')
+      }
+      return
+    }
+    case 'get_reminders':
+    case 'ack_reminders':
+    case 'get_reminder_history':
+    case 'delete_reminder_item':
+    case 'memory_book_list':
+    case 'memory_book_save':
+    case 'memory_book_rename':
+    case 'memory_book_delete':
+    case 'memory_book_file_deleted': {
+      if (type === 'ack_reminders') {
+        const ids = data.ids
+        if (ids !== undefined && ids !== null && !Array.isArray(ids)) dataFail(type, 'ids: 必须是数组')
+      }
+      if (type === 'memory_book_save') {
+        const items = data.items
+        if (items !== undefined && items !== null && !Array.isArray(items)) {
+          dataFail(type, 'items: 必须是数组')
+        }
+      }
+      if (type === 'memory_book_rename') {
+        requireString(data, type, 'old_name')
+        requireString(data, type, 'new_name')
+      }
+      if (type === 'memory_book_delete') {
+        const names = data.names
+        if (names !== undefined && names !== null && !Array.isArray(names)) {
+          dataFail(type, 'names: 必须是数组')
+        }
+      }
+      if (type === 'memory_book_file_deleted') requireString(data, type, 'path')
+      if (type === 'delete_reminder_item') requireString(data, type, 'id')
+      return
+    }
     default:
       return
   }

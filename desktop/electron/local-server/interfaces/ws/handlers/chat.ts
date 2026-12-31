@@ -17,6 +17,10 @@ export interface ChatHandlerDeps {
   sessions: SessionManager
   history: HistoryStore
   pipeline: ChatPipeline
+  /** 行为引擎最小接口：user_message 时记一次对话 mood */
+  engine?: { noteConversation(): void } | null
+  /** 宠物窗 hello 通过后绑定行为/提醒通道 */
+  onPetConnected?: (ctx: Connection) => void
 }
 
 function verifyToken(provided: unknown, expected: string): boolean {
@@ -27,7 +31,7 @@ function verifyToken(provided: unknown, expected: string): boolean {
 }
 
 export function registerChatHandlers(registry: HandlerRegistry, deps: ChatHandlerDeps): void {
-  const { token, appVersion, sessions, history, pipeline } = deps
+  const { token, appVersion, sessions, history, pipeline, engine, onPetConnected } = deps
 
   const onUserMessage = async (ctx: Connection, msg: ClientMessage): Promise<void> => {
     const data = msg.data
@@ -65,6 +69,7 @@ export function registerChatHandlers(registry: HandlerRegistry, deps: ChatHandle
       }
     }
     const clientId = typeof data.client_id === 'string' ? data.client_id : null
+    engine?.noteConversation()
     await ctx.spawnReply(session.id, (signal) =>
       pipeline.runTurn(ctx.sessionSink(session.id), {
         session,
@@ -141,6 +146,7 @@ export function registerChatHandlers(registry: HandlerRegistry, deps: ChatHandle
     console.log(
       `[local-server] 连接 ${ctx.id} 鉴权通过，session=${session.id} role=${clientRole}`
     )
+    if (clientRole === 'pet') onPetConnected?.(ctx)
   }
 
   const onLoadHistory = async (ctx: Connection, msg: ClientMessage): Promise<void> => {

@@ -1,13 +1,22 @@
 /**
- * 宠物交互 / 行为事件处理器（阶段 2a 最小实现；完整行为引擎在阶段 3 接入）。
+ * 宠物交互 / 行为事件处理器（阶段 3：接入 BehaviorEngine）。
  */
 import type { HandlerRegistry } from '../dispatcher'
+import type { BehaviorEngine } from '../../../modules/behavior/engine'
 
-export function registerPetHandlers(registry: HandlerRegistry): void {
+export interface PetHandlerDeps {
+  engine?: BehaviorEngine | null
+}
+
+export function registerPetHandlers(
+  registry: HandlerRegistry,
+  deps: PetHandlerDeps = {}
+): void {
+  const engine = deps.engine ?? null
   registry.register('pet_event', async (ctx, msg) => {
     const kind = String(msg.data.kind ?? '')
+    engine?.notePetEvent(kind)
     if (kind === 'tap_head') {
-      // 轻量情绪回应（与 Python v1 一致：不调 LLM）
       await ctx.sendEvent('emotion', {
         message_id: '',
         emotion: 'happy',
@@ -15,10 +24,12 @@ export function registerPetHandlers(registry: HandlerRegistry): void {
       })
     }
   })
-  registry.register('behavior_done', () => {
-    /* 阶段 2a：未装配行为引擎，忽略 */
+  registry.register('behavior_done', (_ctx, msg) => {
+    const id = String(msg.data.id ?? '')
+    const interrupted = Boolean(msg.data.interrupted)
+    engine?.onBehaviorDone(id, interrupted)
   })
-  registry.register('env_update', () => {
-    /* 阶段 2a：未装配行为引擎，忽略（阶段 3 接入行为调度） */
+  registry.register('env_update', (_ctx, msg) => {
+    engine?.updateEnv(msg.data)
   })
 }

@@ -28,6 +28,10 @@ export class Connection {
     this.id = `c_${randomUUID().replace(/-/g, '').slice(0, 8)}`
   }
 
+  isClosed(): boolean {
+    return this.ws.readyState !== 1
+  }
+
   enqueue(task: () => Promise<void>): void {
     this.queue = this.queue.then(task).catch((err) => {
       console.error(`[local-server] 连接 ${this.id} 消息处理异常：`, (err as Error)?.message ?? err)

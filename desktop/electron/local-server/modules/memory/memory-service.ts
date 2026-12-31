@@ -39,7 +39,7 @@ export interface MemoryServiceOptions {
   idleSeconds?: number
   checkIntervalSeconds?: number
   prompt?: string
-  isForgotten?: (text: string) => boolean
+  isForgotten?: (text: string) => boolean | Promise<boolean>
 }
 
 export class MemoryService {

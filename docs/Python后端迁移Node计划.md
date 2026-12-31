@@ -283,7 +283,7 @@ backend/                       阶段性保留，阶段 4 删除
 - 暂留阶段 3：提醒真实存储与工具、记忆本服务与注入/工具、行为引擎/情绪主动事件、磁盘/系统巡检工具、
   记忆簿遗忘名单过滤接线（isForgotten 目前 None）。
 
-### 阶段 3：桌宠域剩余功能
+### 阶段 3：桌宠域剩余功能（已完成 2026-12-31）
 
 - `modules/behavior/*` + `application/runtime.py` 行为调度 → `local-server/behavior/*`
   （`behavior` / `behavior_done` / `proactive` / `state` / `pet_event` / `env_update`）
@@ -298,6 +298,28 @@ backend/                       阶段性保留，阶段 4 删除
 - 宠物行为、提醒（到点/未读/历史/删除）、记忆书（列表/编辑/重命名/删除/文件变动）、教学、设置全部功能手测
 - 启动后 `ps` 里不再有 python 进程（此时已完全由 Node 服务承担）
 - 所有现有 npm 测试 + 新测试通过；观察 30 分钟无内存泄漏/断线重连问题（ws-client 重连逻辑已有）
+
+阶段 3 实施结果（2026-12-31）：
+- 提醒域：`modules/reminders/{store,service,index}.ts`（本地 ISO 时间校验/重复规则/格式化 + SQLite 存储 +
+  周期 tick 合并批次 proactive 下行/迟到补报/重复滚动/未读与历史视图/工具入口）；WS handlers 由占位换为真实服务；
+- 行为域：`modules/behavior/{rules,mood,behaviors,engine}.ts`（时段/免打扰/权重调制、mood/energy 软状态、
+  四行为表与屏幕边界适配、空闲计时→下发 behavior→behavior_done 超时/断线兜底→记账冷却、用户回来唤醒）；
+  handlers/pet 接入引擎（tap_head mood/情绪、behavior_done、env_update）；hello pet 时绑定行为/提醒连接（先到者得）；
+- 记忆本域：`modules/memory-book/{paths,programs,store,format,resolver,prepare,service,index}.ts`
+  （路径安全/可删判定、程序可执行校验、saved_items/forgotten_values 存储、system 注入清单、参数解析与前置校验、
+  服务与遗忘联动长期记忆）；WS memory_book_* 处理器；ChatPipeline 注入记忆本清单；MemoryService 接 isForgotten 过滤；
+  save_item/list_items/rename_item/delete_item/open_item/delete_path/run_program 工具注册；
+- 磁盘/系统：`modules/disk/{models,scan,report,service,index}.ts`（磁盘/白名单目录占用扫描与报告渲染、
+  clean_disk 前置校验）、`modules/system/{info,scan,procs,service,index}.ts`（系统信息/目录占用/大文件/
+  启动项/已安装程序/服务/进程只读巡检）；disk_report/clean_disk/inspect_system 工具注册；
+- server 装配：MemoryBook/Disk/System 服务、行为与提醒引擎/服务启停、绑定连接适配器（BehaviorSink/ReminderSink
+  含 proactive 与可选提醒语音）、set_config 后联动 memory/behavior/reminders updateConfig；
+- 测试：`test:stage3-core`（11 项：提醒时间/存储/服务、行为规则/情绪/行为表/引擎、记忆本校验/路径安全/
+  程序校验/存储/解析/前置校验/服务/遗忘联动、磁盘体检、系统巡检）与 `test:stage3-ws`（3 项：记忆本 WS、
+  提醒空快照/历史、摸头情绪与行为下发回报）；
+- 端到端：真实 Electron 应用 `PET_SERVER=node` + 隔离数据目录 + 本地 mock OpenAI SSE 网关，工作窗发消息
+  成功流式回复（「你好呀！我是测试回复。」情绪标签剥离、统计正常、无 console 错误）；
+- 全量 npm test:* 通过（仅既有 test:agent-runtime 失败）。默认仍走 Python（阶段 4 切 Node 并删除 Python）。
 
 ### 阶段 4：清理与打包
 

@@ -615,10 +615,10 @@ async function main(): Promise<void> {
     )
     assert.equal(unknownErr.reply_to, null)
 
-    const notImplId = client.send('memory_book_list', {})
+    const notImplId = client.send('audio_chunk', {})
     const notImpl = await client.waitFor((ev) => ev.type === 'error' && ev.reply_to === notImplId)
     assert.equal(notImpl.data.code, 'NOT_IMPLEMENTED')
-    assert.equal(notImpl.data.message, '事件类型 memory_book_list 尚未实现')
+    assert.equal(notImpl.data.message, '事件类型 audio_chunk 尚未实现')
 
     // 阶段 2a 占位：env_update 静默忽略、get_reminders 回空快照（不报 NOT_IMPLEMENTED）
     client.send('env_update', { pet_state: 'idle' })
