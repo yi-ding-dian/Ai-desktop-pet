@@ -8,8 +8,6 @@
  *   - package.json                  （根目录，应用读取的版本来源）
  *   - desktop/package.json         （Electron 应用版本）
  *   - desktop/package-lock.json    （锁文件根包的版本）
- *   - backend/pyproject.toml        （Python 后端包版本）
- *   - backend/__init__.py           （运行期 __version__，用于 WS 握手）
  *
  * 用法：
  *   node deploy/release.mjs --patch --yes --note "发布说明" --no-watch
@@ -46,8 +44,6 @@ const VERSION_TARGETS = [
   { rel: 'package.json', kind: 'json', required: true },
   { rel: 'desktop/package.json', kind: 'json', required: false },
   { rel: 'desktop/package-lock.json', kind: 'lock', required: false },
-  { rel: 'backend/pyproject.toml', kind: 'toml', required: false },
-  { rel: 'backend/__init__.py', kind: 'python', required: false },
 ];
 
 function log(message = '') {
@@ -304,25 +300,6 @@ function buildDefaultNote(tag) {
   return subject || `${tag} 发布`;
 }
 
-function replaceTomlProjectVersion(text, version) {
-  const lines = text.split('\n');
-  let inProject = false;
-  let replaced = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const section = /^\s*\[([^\]]+)\]\s*$/.exec(lines[i]);
-    if (section) {
-      inProject = section[1].trim() === 'project';
-      continue;
-    }
-    if (inProject && /^\s*version\s*=\s*"[^"]*"\s*$/.test(lines[i])) {
-      lines[i] = lines[i].replace(/^(\s*version\s*=\s*")[^"]*(")/, `$1${version}$2`);
-      replaced = true;
-      break;
-    }
-  }
-  return replaced ? lines.join('\n') : null;
-}
-
 function updateVersionFiles(nextVersion) {
   const changed = [];
 
@@ -350,22 +327,6 @@ function updateVersionFiles(nextVersion) {
         data.packages[''].version = nextVersion;
       }
       after = `${JSON.stringify(data, null, 2)}\n`;
-    } else if (target.kind === 'toml') {
-      const replaced = replaceTomlProjectVersion(before, nextVersion);
-      if (replaced === null) {
-        warn(`${target.rel} 中未找到 [project] version，已跳过`);
-        continue;
-      }
-      after = replaced;
-    } else if (target.kind === 'python') {
-      if (!/__version__\s*=\s*['"][^'"]*['"]/.test(before)) {
-        warn(`${target.rel} 中未找到 __version__，已跳过`);
-        continue;
-      }
-      after = before.replace(
-        /(__version__\s*=\s*)(['"])[^'"]*\2/,
-        (_all, prefix, quote) => `${prefix}${quote}${nextVersion}${quote}`,
-      );
     }
 
     if (after !== before) {
@@ -620,7 +581,7 @@ async function main() {
     const lines = [
       `  升版位：${level}`,
       `  版本：${currentVersion} → ${nextVersion}`,
-      `  更新文件：根 package.json、desktop/package.json、desktop/package-lock.json、backend/pyproject.toml、backend/__init__.py`,
+      `  更新文件：根 package.json、desktop/package.json、desktop/package-lock.json`,
       `  git commit -m "${message}"`,
       `  git tag -a ${tag} -m "${message}"`,
     ];

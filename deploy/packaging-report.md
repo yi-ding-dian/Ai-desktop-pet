@@ -1,5 +1,30 @@
 # Linux 打包报告（AppImage + deb）
 
+## 阶段 4 更新（2026-12-31）：Python 后端迁入 Node 后重新打包
+
+- 结论：**后端内嵌 Electron 主进程（local-server），打包链只剩 electron-vite + electron-builder；AppImage/deb 实测可出且 AppImage 启动验证通过（数据兼容、WS 全链路、流式对话、PDF/DOCX/XLSX 附件提取均正常），退出无残留进程**
+- 产物（2.0.0）：
+  - `ai-desktop-pet-2.0.0-x86_64.AppImage`：115,677,169 B（**110.3 MiB**）
+  - `ai-desktop-pet-2.0.0-amd64.deb`：88,976,144 B（**84.9 MiB**）
+  - `linux-unpacked/`：270M（du -sh），其中 `resources/app.asar` 40.3 MB、`resources/app.asar.unpacked` 7.6M
+
+| 项 | 迁移前 0.1.0（含 PyInstaller 后端 58.3 MiB） | 迁移后 2.0.0（内嵌 Node 服务） | 变化 |
+|---|---:|---:|---:|
+| AppImage | 122.3 MiB（128,240,823 B） | 110.3 MiB（115,677,169 B） | **-12.0 MiB（-9.8%）** |
+| deb | 98.7 MiB（103,488,008 B） | 84.9 MiB（88,976,144 B） | **-13.8 MiB（-14.0%）** |
+| linux-unpacked | 286M | 270M | -16M |
+
+> 注：2.0.0 相较 0.1.0 已新增任务模式/MCP/工作窗等大量功能代码，体积仍下降；内嵌运行时依赖（pdfjs-dist 5.5M + sqlite3 原生 2.0M + xlsx 7.3M + ws/dbus-next/edge-tts/undici 等）取代了原 58.3 MiB Python 运行时。
+
+- 流程（`deploy/build.sh`）：0 前置检查（含 sqlite3 N-API v6 探针重建）→ 1 electron-vite build → 2 electron-builder（AppImage / `--with-deb` 加 deb）→ 3 完成。
+- 体积优化（electron-builder.yml）：渲染层依赖移 devDependencies（vite 已打进 renderer）；asarUnpack 仅解包 sqlite3/pdfjs-dist/dbus-next；排除 `@napi-rs/canvas`（pdfjs-dist 可选渲染依赖，61M）、pdfjs-dist 非运行文件（build/web/types/map/min）、sqlite3 编译中间物（保留 build/Release/node_sqlite3.node）。
+- 本机打包注意：deb 需要 fakeroot（本机未装系统包时可用临时解包的 fakeroot 加 PATH 验证）；`--with-deb` 会检测 fakeroot 并提示。
+- 验证（打包 AppImage + 阶段 0 备份数据目录 + 本地 mock SSE 网关）：local-server ready、恢复历史 13 条；WS hello_ack、get_config（10 段）、list_conversations、load_history、get_reminders、memory_book_list、get_profile 正常；test_llm 成功（打包后 dbus-next + keyring 可用）；流式对话回复完整、人格/记忆/记忆本/工具注入正常；PDF/DOCX/XLSX 附件文本均进入 LLM 请求；退出 `backend` 状态 stopped、无残留。
+
+---
+
+## 历史报告（2026-10-15，0.1.0 含 Python 后端子进程）
+
 - 日期：2026-10-15
 - 结论：**打包体系建立完成，AppImage 与 deb 均实测可出、AppImage 已实机启动验证（应用窗口 + 生产态后端 + WS 鉴权全链路通过）**
 - 产物：`deploy/release/ai-desktop-pet-0.1.0-x86_64.AppImage`（122.3 MiB）、`deploy/release/ai-desktop-pet-0.1.0-amd64.deb`（98.7 MiB）

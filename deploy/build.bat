@@ -1,25 +1,23 @@
 @echo off
 setlocal
 chcp 936 >nul
-rem 脚本在 deploy\ 下，先回到项目根目录（pyinstaller / npm / electron-builder 都要在项目根跑）
+rem 脚本在 deploy\ 下，先回到项目根目录（npm / electron-builder 都要在项目根跑）
 cd /d "%~dp0.."
 
 rem ============================================
-rem  Windows 一键打包：PyInstaller 后端 + electron-builder 前端
+rem  Windows 一键打包：electron-vite 构建 + electron-builder 安装包
 rem  产物（落在 deploy\release\）：
 rem    ai-desktop-pet-<版本>-x64-setup.exe     安装包（NSIS，装到 %LOCALAPPDATA%\Programs\）
 rem    ai-desktop-pet-<版本>-x64-portable.exe  免安装单文件，双击即跑（对标 Linux 的 AppImage）
-rem  目标机免装 Node/Python（Electron 运行时 + Python 后端都打进包里）
+rem  目标机免装 Node（Electron 运行时与内嵌本地服务都打进包里）
 rem
-rem  用法：双击运行（全量：后端 + 前端 + 安装包）。只重打前端请用 build-fast.bat
-rem  注意：**Windows 包必须在 Windows 上打**——PyInstaller 不支持交叉编译，
-rem        后端 backend.exe 只能在 Windows 上构建（electron-builder 那半倒是能交叉）
+rem  用法：双击运行（构建 + 安装包）。构建前会自动 npm install 并在需要时重建 sqlite3 原生模块。
+rem  注意：**Windows 包必须在 Windows 上打**——sqlite3 是原生模块，需在目标平台上安装/编译。
 rem ============================================
 
 rem --------------------------------------------
 rem  旧参数 1/3/5/9 已废弃：electron-builder 的 7z 压缩级别只作用于归档类目标；
 rem  Windows 的 NSIS/portable 用 NSIS 自带的 zlib，传参数不会改变产物。
-rem  只重打前端（复用已有后端）请用同目录的 build-fast.bat。
 rem --------------------------------------------
 
 rem --------------------------------------------
@@ -71,51 +69,39 @@ if errorlevel 1 (
 )
 
 if not exist "desktop\node_modules" (
-  echo [1/4] 首次打包，先装前端依赖 npm install ...
+  echo [1/3] 首次打包，先装桌面端依赖 npm install ...
   pushd desktop
   call npm install
   if errorlevel 1 (popd & goto :err_npm)
   popd
 ) else (
-  echo [1/4] 前端依赖已存在，跳过安装
+  echo [1/3] 桌面端依赖已存在，跳过安装
 )
 if not exist "desktop\node_modules\.bin\electron-builder.cmd" (
   echo [错误] 缺少 electron-builder（npm install 可能未完成）
   echo        删掉 desktop\node_modules 后重新运行本脚本，让依赖完整安装。
   goto :fail
 )
-
-if not exist "backend\.venv\Scripts\pyinstaller.exe" (
-  echo [错误] 缺少 PyInstaller：backend\.venv\Scripts\pyinstaller.exe
-  echo        先准备打包用的 Python 环境（在项目根执行）：
-  echo          python -m venv backend\.venv
-  echo          backend\.venv\Scripts\python.exe -m pip install -e "backend[dev]" openai keyring pyinstaller
-  goto :fail
+set "ELECTRON_RUN_AS_NODE=1"
+"desktop\node_modules\electron\dist\electron.exe" -e "require('sqlite3')" >nul 2>nul
+if errorlevel 1 (
+  echo · 重建 sqlite3 原生模块以兼容 Electron（NAPI_VERSION=6）...
+  pushd desktop
+  call npm rebuild sqlite3 --build-from-source --napi_build_version=6
+  if errorlevel 1 (popd & goto :err_sqlite)
+  popd
 )
-if not exist "backend\.venv\Scripts\python.exe" (
-  echo [错误] 缺少后端虚拟环境：backend\.venv（见上一条命令）
-  goto :fail
-)
+set "ELECTRON_RUN_AS_NODE="
 
 echo.
-echo [2/4] PyInstaller 打包 =^> desktop\resources\backend\ ...
-if exist "desktop\resources\backend" rmdir /s /q "desktop\resources\backend"
-call backend\.venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath desktop\resources --workpath deploy\.pyinstaller-build deploy\backend.spec
-if errorlevel 1 goto :err_pyi
-if not exist "desktop\resources\backend\backend.exe" (
-  echo [错误] PyInstaller 未产出 desktop\resources\backend\backend.exe
-  goto :fail
-)
-
-echo.
-echo [3/4] electron-vite build（前端）...
+echo [2/3] electron-vite build ...
 pushd desktop
 call npm run build
 if errorlevel 1 (popd & goto :err_build)
 popd
 
 echo.
-echo [4/4] electron-builder 打 Windows 包（nsis + portable）...
+echo [3/3] electron-builder 打 Windows 包（nsis + portable）...
 pushd desktop
 call npx electron-builder --win nsis portable
 if errorlevel 1 (popd & goto :err_pack)
@@ -135,8 +121,8 @@ exit /b 0
 :err_npm
 echo [失败] npm install 失败，请检查网络后重试。
 goto :fail
-:err_pyi
-echo [失败] PyInstaller 打包后端失败，请查看上方日志。
+:err_sqlite
+echo [失败] sqlite3 原生模块重建失败：请检查编译工具链（Node/Python/构建工具）。
 goto :fail
 :err_build
 echo [失败] 前端构建失败，请查看上方日志。

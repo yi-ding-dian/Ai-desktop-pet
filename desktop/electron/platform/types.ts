@@ -28,19 +28,6 @@ export interface DefaultWorkspaceHost {
 }
 
 /**
- * 后端启动路径：开发态 venv 解释器（相对 `backend/` 的路径段）+ 生产态 onedir 产物名。
- *
- * 为什么必须按平台取：PyInstaller **不支持交叉编译**，后端产物只能在本平台构建，
- * 所以 `backend.exe` / `backend`、`Scripts/python.exe` / `bin/python` 这些名字没有统一写法。
- */
-export interface BackendLaunchNames {
-  /** 开发态 venv 解释器：Windows = ['Scripts','python.exe']，类 Unix = ['bin','python'] */
-  readonly venvPython: readonly string[]
-  /** 生产态 PyInstaller onedir 可执行名：Windows = 'backend.exe'，类 Unix = 'backend' */
-  readonly exeName: string
-}
-
-/**
  * `applyWindowsAppIdentity` 的最小宿主依赖。
  *
  * 用结构化类型而不是直接 import Electron 的 `App`：本层**不得 import electron**（见 index.ts

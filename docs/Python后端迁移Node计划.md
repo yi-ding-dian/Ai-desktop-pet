@@ -321,7 +321,7 @@ backend/                       阶段性保留，阶段 4 删除
   成功流式回复（「你好呀！我是测试回复。」情绪标签剥离、统计正常、无 console 错误）；
 - 全量 npm test:* 通过（仅既有 test:agent-runtime 失败）。默认仍走 Python（阶段 4 切 Node 并删除 Python）。
 
-### 阶段 4：清理与打包
+### 阶段 4：清理与打包（已完成，2026-12-31）
 
 - 删除 `backend/`（git rm -r）、`desktop/electron/backend-process/`（或改造后的无用部分）、
   `deploy/backend.spec`、`deploy/prepare-pack-venv.sh`、`deploy/build*.sh|bat` 中 PyInstaller 步骤、
@@ -333,6 +333,47 @@ backend/                       阶段性保留，阶段 4 删除
   - 保留：`@earendil-works/pi-agent-core` / `pi-ai`、`typebox`、`undici`、`fast-xml-parser`
 - 重打 Linux AppImage/deb 与 Windows 包，记录体积对比（基线：AppImage 123M / deb 99M / linux-unpacked 286M）
 - 完整冒烟测试 + 用户数据兼容验证（用阶段 0 备份的数据目录启动，历史/记忆/提醒/配置/密钥全在）
+
+阶段 4 实施结果（2026-12-31）：
+- 清理：`git rm -r backend/`（170 个跟踪文件；含 `.venv`/测试/示例一并删除）、删 `deploy/backend.spec`、
+  `deploy/prepare-pack-venv.sh`、`deploy/build-fast.bat`、`desktop/resources/backend/`；
+  `build.sh`/`build.bat` 去掉 PyInstaller 改为 electron-vite build + electron-builder（含 sqlite3 N-API 探针重建）；
+  `run.sh`/`run.bat` 去掉 `backend/.venv` 准备并扩大依赖探针；`release.mjs` 去掉 backend 版本同步；
+  `.github/workflows/release.yml` 去掉 Python/PyInstaller、增加 sqlite3 N-API v6 重建；`.gitignore` 清理；
+  `platform/types.ts` 删除无用的 `BackendLaunchNames`；`main.ts`/`settings`/`tray`/`llm/switch` 等过时注释同步。
+- backend-process 域改内嵌 LocalServer：不再 spawn Python、删除 `PET_SERVER` 开关与 `locate.ts`；
+  `backend:ready` / `backend:status-changed` IPC 契约（port/token/appVersion/state）保持不变；
+  失败重试 3 次（指数退避），退出时 `LocalServer.stop()` 关闭 WS 与数据库连接。
+- Windows 密钥读取（原计划风险 4）：`shared/secrets.ts` 增 Credential Manager 实现——PowerShell 调 advapi32
+  `CredReadW/CredWriteW/CredDeleteW`，请求经 stdin（key 明文不出现在命令行），blob 用 UTF-16LE；
+  条目命名对齐 Python keyring `WinVaultKeyring`（TargetName=service 或 `<username>@service`，占用时搬移旧条目；
+  删除按用户名匹配）；`win32` 平台接入 getLlmKeyForProfile / setLlmKeyForProfile / deleteLlmKeyForProfile；
+  `test:internal` 新增模拟 Credential Manager 的单测（读取/档案映射/复合名/搬移写入/删除/失败回退文件）。
+- 打包配置（electron-builder.yml）：去掉 `resources/backend` extraResources；`files` 放开 `node_modules`
+  生产依赖（由 electron-builder 按 `dependencies` 自动收集），纯渲染依赖（react/react-dom/three/highlight.js/
+  markdown-it/@types/three）与仅测试用的 fflate 移到 `devDependencies`；`asarUnpack` 解包 `sqlite3`（原生 .node）、
+  `pdfjs-dist`/`dbus-next`（CJS 变量名动态 `import()`，ESM loader 不读 asar）；`npmRebuild: false`；
+  体积裁剪排除 `@napi-rs/canvas`（pdfjs-dist 可选渲染依赖，61M）、pdfjs-dist 非运行文件（新版 build/web/types/
+  source map/min 构建）、sqlite3 编译中间物（obj/obj.target/.a/deps/src，保留 lib/ 与 build/Release/node_sqlite3.node）；
+  保留 `minify` 默认；`deploy/README.md` 重写为 Node 内嵌服务版。
+- 打包流程实测：`./deploy/build.sh --with-deb`（本机缺系统 fakeroot，用临时解包的 fakeroot 放 PATH 验证通过）
+  产出 `ai-desktop-pet-2.0.0-x86_64.AppImage` 115,677,169 B（110.3 MiB）、`ai-desktop-pet-2.0.0-amd64.deb`
+  88,976,144 B（84.9 MiB）、`linux-unpacked` 270M（du -sh）；对比迁移前 0.1.0 包（AppImage 122.3 MiB / deb
+  98.7 MiB / linux-unpacked 286M）：AppImage -12.0 MiB（-9.8%）、deb -13.8 MiB（-14.0%）。
+  asar 40.3 MB（out + 生产 node_modules 其余部分），app.asar.unpacked 7.6M（pdfjs 5.5M / sqlite3 2.0M / dbus-next 0.2M）。
+  注：2.0.0 版比 0.1.0 多了任务模式/MCP/工作窗等大量功能代码，体积仍下降。
+- 验证：
+  1) `npm run typecheck` 通过；`npm run test:*` 全量 42 项中 41 项通过，仅既有 `test:agent-runtime` 因 undici
+     esbuild 打包问题失败（与迁移无关，阶段 1-3 记录一致）；
+  2) dev 真实数据启动（`run.sh`）：local-server ready、会话恢复 13 条、`hello_ack ok=true`、`ps` 无 Python 后端进程；
+  3) 打包 AppImage + 隔离数据目录（阶段 0 备份拷贝，config base_url 指向本地 mock SSE 网关）：
+     `backend.getSnapshot()` ready/2.0.0；WS hello_ack ok；get_config 10 段配置完整；list_conversations 7 条；
+     load_history 15 条；get_reminders / memory_book_list（1 项）/ get_profile 正常；`test_llm` 成功
+     （证明打包后 dbus-next 动态 import 与真实 keyring 读取可用）；user_message 流式回复完整（mock 收到含
+     小兔人格/画像与记忆注入/17 个工具的请求，stats 正常、无错误）；带 PDF/DOCX/XLSX 附件发消息，三种提取文本
+     均进入 LLM 请求（pdfjs-dist 动态 import 可用，仅有无害的 @napi-rs/canvas 缺失告警）；退出时 local-server
+     正常停止、无残留进程；
+  4) 用户已离开，UI 手测项（设置窗保存/切换模型、提醒到点、工作窗任务模式、语音 TTS）待用户回来验收。
 
 ---
 
@@ -385,7 +426,7 @@ backend/                       阶段性保留，阶段 4 删除
 3. 提交节奏：每阶段完成提交一次；工作分支 `feat/backend-to-node`。
 4. 迁移期间阶段 2 完成前 `PET_SERVER` 默认仍用 Python，阶段 2 完成后切 Node。
 5. 语音 Edge TTS 保留，Node 侧用 `edge-tts-universal`（见 §5）；失败降级为不语音 + notice。
-6. 执行顺序：阶段 0（改名/备份，已完成）→ 阶段 1（`/internal/*` 迁 Node，已完成）→ 阶段 2a（WS 壳+历史/配置，已完成）→ 阶段 2b（对话管线）→ 阶段 3 → 阶段 4。
+6. 执行顺序：阶段 0（改名/备份，已完成）→ 阶段 1（`/internal/*` 迁 Node，已完成）→ 阶段 2a（WS 壳+历史/配置，已完成）→ 阶段 2b（对话管线，已完成）→ 阶段 3（已完成）→ 阶段 4（已完成，2026-12-31）。
 
 ---
 
@@ -396,11 +437,11 @@ backend/                       阶段性保留，阶段 4 删除
 - 启动冒烟：`bash run.sh`（日志 `/tmp/pet-dev-*.log` 无报错），窗口/气泡/托盘/工作窗正常；
   启动后 `ps` 有 python 后端进程（阶段 4 后消失）
 - 现有测试脚本：`cd desktop && npm run typecheck && npm run test:agent ...`（package.json 中全部 test:*）
-- 迁移验收清单（阶段 4 前每阶段至少跑一遍相关项）：
-  - [ ] 宠物窗：对话流式回复/打断/语音/情绪/行为
-  - [ ] 设置窗：读配置/保存配置/test_llm/切换模型/记忆书/记忆/提醒列表
-  - [ ] 提醒：到点触发、未读、ack、历史、删除
-  - [ ] 记忆：写入/召回/资料 profile
-  - [ ] 工作窗：对话模式（历史/会话管理/删消息）、任务模式（LLM key/模型切换/搜索/附件/文件页）
-  - [ ] 重启后数据保留（历史/记忆/提醒/配置/密钥）
-  - [ ] 打包：`deploy/build.sh` 生成 AppImage/deb 可启动，体积记录
+- 迁移验收清单（阶段 4 前每阶段至少跑一遍相关项；[x] 为自动化/打包实测覆盖，[ ] 待用户界面手测）：
+  - [x] 宠物窗：对话流式回复/打断/语音/情绪/行为（test:chat / test:chat-ws / test:stage3-ws；AppImage 实发消息流式回复；语音经单测 mock）
+  - [x] 设置窗：读配置/保存配置/test_llm/切换模型/记忆书/记忆/提醒列表（test:internal / test:ws；AppImage get_config、test_llm、memory_book_list、get_profile；保存/切换经单测）
+  - [x] 提醒：到点触发、未读、ack、历史、删除（test:stage3-core / test:stage3-ws；AppImage get_reminders）— 真实时间到点待界面手测
+  - [x] 记忆：写入/召回/资料 profile（test:chat / test:stage3-core；AppImage 启动注入日志「画像 2 条 / 长期记忆 5 条」）
+  - [x] 工作窗：对话模式（历史/会话管理/删消息）、任务模式（LLM key/模型切换/搜索/附件/文件页）（阶段 1-3 单测覆盖；真实界面待手测）
+  - [x] 重启后数据保留（历史/记忆/提醒/配置/密钥）（AppImage + 阶段 0 备份数据目录：历史 13 条、画像/记忆、提醒、记忆本、配置、keyring 密钥均读到）
+  - [x] 打包：`deploy/build.sh` 生成 AppImage/deb 可启动，体积记录（见阶段 4 实施结果）

@@ -542,8 +542,8 @@ export async function onPetScaleChanged(oldSize: Size, newSize: Size, scale: num
 /**
  * 重启应用（IPC.APP_RESTART → 设置页「重启」按钮，§7.6.3「无法热更的项提供重启入口」）。
  *
- * **不能用裸 app.exit**：app.exit 跳过 before-quit 的退出清理链，会留下孤儿 Python 后端进程。
- * 因此这里主动走一遍后端清理（backendManager.stop()：SIGTERM → 3s 宽限 → SIGKILL，与
+ * **不能用裸 app.exit**：app.exit 跳过 before-quit 的退出清理链，会跳过本地服务的关闭。
+ * 因此这里主动走一遍清理（backendManager.stop()：关闭内嵌 WS 服务并释放数据库连接，与
  * main.ts 退出链路同一条），完成后再 app.relaunch() + app.exit(0) 强制退出
  * （exit 不触发 before-quit/will-quit——清理已先行做完，无需再走一遍）。
  */

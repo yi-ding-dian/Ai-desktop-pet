@@ -3,8 +3,6 @@
 
 # 打包产物与中间物（deploy/build.sh 生成，不入库）
 deploy/release/
-desktop/resources/backend/
-deploy/.pyinstaller-build/
 
 # 杂项
 *.log

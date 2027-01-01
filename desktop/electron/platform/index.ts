@@ -25,7 +25,6 @@
  */
 import type {
   AppIdentityHost,
-  BackendLaunchNames,
   DefaultWorkspaceHost,
   LinuxOnlyWindowOptions
 } from './types'
@@ -76,14 +75,6 @@ export function linuxOnlyWindowOptions(): LinuxOnlyWindowOptions {
  */
 export const REUSE_BUBBLE_WINDOW: boolean = isWindows
 
-/**
- * 后端启动路径名（开发态解释器 / 生产态产物名）。非 Windows 一律取类 Unix 形式
- * （Linux 在跑；macOS 未实现但取 Unix 形式是正确方向，将来落地时不必再改这里）。
- */
-export const BACKEND_LAUNCH_NAMES: BackendLaunchNames = isWindows
-  ? { venvPython: ['Scripts', 'python.exe'], exeName: 'backend.exe' }
-  : { venvPython: ['bin', 'python'], exeName: 'backend' }
-
 /** 默认工作区目录名（用户文档 / 家目录下的子目录） */
 export const DEFAULT_WORKSPACE_DIR_NAME = 'ai-desktop-pet'
 
@@ -112,7 +103,6 @@ export function defaultWorkspaceBase(host: DefaultWorkspaceHost): string {
 
 export type {
   AppIdentityHost,
-  BackendLaunchNames,
   DefaultWorkspaceHost,
   LinuxOnlyWindowOptions
 } from './types'

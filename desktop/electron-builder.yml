@@ -16,24 +16,59 @@ directories:
   output: ../deploy/release
   buildResources: build
 files:
-  # 主/预加载/渲染进程全部产物；main 进程无外部 runtime 依赖（react/three 等已被 vite 打进 out/renderer），
-  # 故显式排除 node_modules（electron-builder 默认会把 production dependencies 收进 asar，纯属多余体积）。
-  # 若将来 main/preload 直接 import 外部依赖，需在此放开并补 files 规则。
+  # 主/预加载/渲染进程全部产物。渲染层依赖已被 vite 打进 out/renderer；
+  # 主进程用 externalizeDepsPlugin（外部依赖留在 node_modules，由 electron-builder 自动收集
+  # package.json 的 production dependencies 进 asar，devDependencies 不进包）。
   - out/**/*
-  - '!node_modules/**/*'
   # 单测产物不入包：npm run test:* 会把测试 bundle 编译到 out/tests/（与 out/main 等同一目录树），
   # 若不排除会被 out/**/* 一并收进 asar（跑过一次测试后打出来的包就带上了）——测试代码不进产物。
   - '!out/tests/**/*'
+  # 体积裁剪：生产依赖里的可选渲染库与中间产物不进包
+  # - @napi-rs/canvas 是 pdfjs-dist 的可选依赖（仅 PDF 渲染用，文本提取不需要）
+  # - pdfjs-dist 只用 legacy/build/pdf.mjs + pdf.worker.mjs + cmaps/standard_fonts，其余/源码映射不需要
+  # - sqlite3 保留 lib/ 与 build/Release/node_sqlite3.node（运行时由 bindings 加载），
+  #   编译中间物（obj/obj.target/*.a）与源码不需要（本机源码 rebuild 后 node 二进制在 build/Release）
+  - '!**/node_modules/@napi-rs/**'
+  - '!**/node_modules/pdfjs-dist/build/**'
+  - '!**/node_modules/pdfjs-dist/web/**'
+  - '!**/node_modules/pdfjs-dist/legacy/web/**'
+  - '!**/node_modules/pdfjs-dist/image_decoders/**'
+  - '!**/node_modules/pdfjs-dist/legacy/image_decoders/**'
+  - '!**/node_modules/pdfjs-dist/types/**'
+  - '!**/node_modules/pdfjs-dist/**/*.map'
+  - '!**/node_modules/pdfjs-dist/legacy/build/pdf.min.mjs'
+  - '!**/node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs'
+  - '!**/node_modules/pdfjs-dist/legacy/build/pdf.sandbox*'
+  - '!**/node_modules/sqlite3/deps/**'
+  - '!**/node_modules/sqlite3/src/**'
+  - '!**/node_modules/sqlite3/node_modules/**'
+  - '!**/node_modules/sqlite3/node-addon-api/**'
+  - '!**/node_modules/sqlite3/binding.gyp'
+  - '!**/node_modules/sqlite3/build/Release/obj/**'
+  - '!**/node_modules/sqlite3/build/Release/obj.target/**'
+  - '!**/node_modules/sqlite3/build/Release/*.a'
+  - '!**/node_modules/sqlite3/build/Release/*.d'
+  - '!**/node_modules/sqlite3/build/Release/*.mk'
+  - '!**/node_modules/sqlite3/build/Release/.deps/**'
+  - '!**/node_modules/sqlite3/build/Release/Makefile'
+  - '!**/node_modules/sqlite3/build/Release/node-addon-api/**'
+  - '!**/node_modules/sqlite3/build/Release/test_extension*'
+  - '!**/node_modules/sqlite3/build/binding.Makefile'
+  - '!**/node_modules/sqlite3/build/Makefile'
+  - '!**/node_modules/sqlite3/build/config.gypi'
+  - '!**/node_modules/sqlite3/build/deps/**'
+  - '!**/node_modules/sqlite3/build/node_sqlite3.target.mk'
 asar: true
+# 原生模块与动态 import() 的 ESM 包需解包到 app.asar.unpacked：
+# - sqlite3：native .node 二进制（NAPI_VERSION=6，构建前由 run.sh/build.sh 探测重建）；
+# - pdfjs-dist / dbus-next：CJS 主进程通过变量模块名动态 import() 加载，Node ESM loader 不支持 asar 内路径。
+asarUnpack:
+  - '**/node_modules/sqlite3/**'
+  - '**/node_modules/pdfjs-dist/**'
+  - '**/node_modules/dbus-next/**'
+# 原生模块已由构建脚本按 NAPI_VERSION=6 手动重建，禁止 electron-builder 再自动重编译
 npmRebuild: false
 extraResources:
-  # PyInstaller 后端（deploy/build.sh 第 1 步产出）→ resources/backend/
-  # 运行期由 electron/backend-process/locate.ts 以 process.resourcesPath/backend/backend 定位
-  - from: resources/backend
-    to: backend
-    filter:
-      - '**/*'
-      - '!**/__pycache__/**'
   # 内置 MCP 运行时（2026-12-26）：@playwright/mcp + playwright-core（scripts/prepare-mcp-runtime.mjs 生成）
   - from: resources/mcp
     to: mcp
@@ -73,7 +108,7 @@ win:
   # 产物由 electron-builder 直接落到 deploy/release/（build.bat 结束后列出 exe）
   artifactName: ai-desktop-pet-${version}-${arch}.${ext}
   # 无代码签名证书：electron-builder 会对 exe 做「资源编辑」（写图标/版本信息）而非签名，
-  # 若本机杀软把 PyInstaller 产物误报为木马，属已知问题（设计文档 §10 #6，后期代码签名解决）
+  # 若本机杀软把打包产物误报为木马，属已知问题（设计文档 §10 #6，后期代码签名解决）
   signAndEditExecutable: true
 nsis:
   # 免 UAC 的每用户安装（装到 %LOCALAPPDATA%\Programs\），不写系统目录、不需要管理员
@@ -102,7 +137,7 @@ linux:
   artifactName: ai-desktop-pet-${version}-${arch}.${ext}
   category: Utility
   maintainer: yicaibao
-  synopsis: AI 桌面宠物（Electron 前端 + Python 后端）
+  synopsis: AI 桌面宠物（Electron 桌面端 + 内嵌 Node 本地服务）
   executableName: ai-desktop-pet
   # 窗口关联：desktopName（package.json 顶层）与 WM_CLASS 一致，桌面环境才能把窗口绑定到应用菜单条目
   syncDesktopName: true

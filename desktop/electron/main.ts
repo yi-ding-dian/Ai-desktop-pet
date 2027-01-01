@@ -1,8 +1,8 @@
 /**
- * 主进程入口：生命周期、单例锁、窗口创建、系统托盘、调试快捷键、后端子进程接线。
+ * 主进程入口：生命周期、单例锁、窗口创建、系统托盘、调试快捷键、本地服务接线。
  *
  * 职责边界：本文件不直接写平台特化代码——窗口创建与能力一律经 window/registry 解析平台实现（设计文档 §5.1）；
- * Python 子进程管理一律经 backend-process 域（设计文档 §5.2）；托盘一律经 tray 域。
+ * 本地服务管理一律经 backend-process 域（内嵌 local-server，设计文档 §5.2）；托盘一律经 tray 域。
  */
 import { app, globalShortcut, ipcMain, screen, shell, type Tray } from 'electron'
 import { join } from 'node:path'
@@ -356,8 +356,8 @@ if (!app.requestSingleInstanceLock()) {
     // 程序启动（2026-10-19）：已安装应用列表 + 运行程序 IPC（唯一执行边界；
     // 确认气泡依赖 bubble 域，故放在 initBubble 之后）
     initLauncher(petWin)
-    // 后端子进程与窗口并行启动（design §3.4）；就绪后经 IPC 下发 port/token
-    // local-server 本地模块（配置/密钥读写）与 Python 后端共用同一 userData 目录
+    // 本地服务与窗口并行启动（design §3.4）；就绪后经 IPC 下发 port/token
+    // local-server 本地模块（配置/密钥读写）沿用与旧版 Python 后端相同的 userData 目录
     configureDataDir(app.getPath('userData'))
     backendManager.start()
 

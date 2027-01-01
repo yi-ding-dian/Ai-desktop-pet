@@ -1,8 +1,8 @@
 name: Release
 
 # 推 vX.Y.Z tag 后自动构建并发布 Release。
-# 后端用 PyInstaller、前端用 electron-builder，两者都不支持跨平台交叉打包，
-# 因此 Linux 与 Windows 各用一台对应系统的 runner 分别构建。
+# 后端已内嵌到 Electron 主进程（local-server），只需 electron-builder 打包；
+# electron-builder 不支持跨平台交叉打包，因此 Linux 与 Windows 各用对应系统的 runner 分别构建。
 on:
   push:
     tags:
@@ -26,19 +26,13 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: 安装前端依赖
+      - name: 安装桌面端依赖
         working-directory: desktop
         run: npm ci
 
-      - name: 安装后端依赖与 PyInstaller
-        run: pip install -e "backend[dev]" openai keyring pyinstaller
-
-      - name: 打包后端（PyInstaller）
-        run: pyinstaller --noconfirm --clean --distpath desktop/resources --workpath deploy/.pyinstaller-build deploy/backend.spec
+      - name: 重建 sqlite3 原生模块（N-API v6，兼容 Electron）
+        working-directory: desktop
+        run: npm rebuild sqlite3 --build-from-source --napi_build_version=6
 
       - name: 构建前端
         working-directory: desktop
@@ -71,19 +65,13 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: 安装前端依赖
+      - name: 安装桌面端依赖
         working-directory: desktop
         run: npm ci
 
-      - name: 安装后端依赖与 PyInstaller
-        run: pip install -e "backend[dev]" openai keyring pyinstaller
-
-      - name: 打包后端（PyInstaller）
-        run: pyinstaller --noconfirm --clean --distpath desktop/resources --workpath deploy/.pyinstaller-build deploy/backend.spec
+      - name: 重建 sqlite3 原生模块（N-API v6，兼容 Electron）
+        working-directory: desktop
+        run: npm rebuild sqlite3 --build-from-source --napi_build_version=6
 
       - name: 构建前端
         working-directory: desktop

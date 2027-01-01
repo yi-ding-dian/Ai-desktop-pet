@@ -18,7 +18,7 @@
  *    → Win/macOS：不设原生菜单，right-click → 自绘菜单。
  *  - 单击（左键 Activate）派发 click 事件（实测 triggeredByAccelerator=true），本环境完全可用。
  *
- * 图标加载（dev/生产双路径，模式同 backend-process/locate.ts）：
+ * 图标加载（dev/生产双路径）：
  *  - 开发态：desktop/build/icon.png 优先（设计素材的单一来源，素材更新即时生效），
  *    回退 desktop/resources/tray-icon.png；
  *  - 生产态：process.resourcesPath/tray-icon.png —— electron-builder 把

@@ -1,8 +1,8 @@
 /**
  * 切换当前 LLM 配置档案 / 模型（原 /internal/llm-switch 端点）。
  *
- * 校验后写回 config.toml（保留注释）；Python 对话进程经 config.toml 变更监听热重装配
- * （见 backend/application/config_watcher.py），下一轮对话 / 新任务生效。
+ * 校验后写回 config.toml（保留注释）；对话/工具/语音等模块重新加载配置后生效
+ * （旧版 Python 后端经 config_watcher.py 热重装配，已随阶段 4 移除）。
  */
 import { loadConfig, updateConfigFile, type TomlEdit } from '../../shared/config'
 import type { LlmSwitchRequest, LlmSwitchResult } from '../../shared/types'

@@ -1,10 +1,10 @@
 #!/bin/bash
-# AI 桌面宠物 Linux 打包脚本（PyInstaller 后端 + electron-builder 前端）
+# AI 桌面宠物 Linux 打包脚本（electron-vite 构建 + electron-builder 打包）
 # 产物：deploy/release/ai-desktop-pet-<版本>-<arch>.AppImage（免安装单文件；--with-deb 另出 deb）
-# 说明：内置 Electron 运行时与 Python 后端，目标机无需安装 Node/Python
+# 说明：内置 Electron 运行时与内嵌 Node 本地服务（local-server），目标机无需安装 Node/Python
 # 用法：./deploy/build.sh [--with-deb]
 set -euo pipefail
-# 脚本在 deploy/ 下，先回到项目根（pyinstaller / npm 都要求项目根为工作目录）
+# 脚本在 deploy/ 下，先回到项目根（npm / electron-builder 都要求项目根为工作目录）
 cd "$(dirname "$0")/.."
 
 # 国内网络：Electron 运行时 / electron-builder 工具包默认走 npmmirror（首次打包会下载，
@@ -20,7 +20,7 @@ for arg in "$@"; do
   esac
 done
 
-echo "== 0/4 前置检查 =="
+echo "== 0/3 前置检查 =="
 
 # 工具链预检：缺 node/npm/npx 直接报错，不再跑到一半才失败
 for cmd in node npm npx; do
@@ -57,41 +57,17 @@ if [ ! -x desktop/node_modules/.bin/electron-builder ]; then
   exit 1
 fi
 
-# —— 后端打包解释器选择 ——
-# PyInstaller 要求解释器带共享库（libpython*.so）；本机 backend/.venv 的 Python 是源码
-# 编译（无 --enable-shared），此时自动准备独立打包 venv（见 prepare-pack-venv.sh 注释）。
-PACK_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/ai-desktop-pet-build"
-PACK_VENV="$PACK_CACHE/venv"
-PYTHON=backend/.venv/bin/python
-if [ -x "$PYTHON" ] && "$PYTHON" -c 'import sysconfig,sys; sys.exit(0 if sysconfig.get_config_var("Py_ENABLE_SHARED") else 1)' 2>/dev/null; then
-  if [ ! -x backend/.venv/bin/pyinstaller ]; then
-    echo "· 首次打包：安装 PyInstaller 到 backend/.venv（清华镜像）…"
-    "$PYTHON" -m pip install pyinstaller -i https://pypi.tuna.tsinghua.edu.cn/simple
-  fi
-  PYINSTALLER=backend/.venv/bin/pyinstaller
-else
-  if [ ! -x "$PACK_VENV/bin/pyinstaller" ]; then
-    echo "· backend/.venv 的 Python 无共享库（PyInstaller 不支持），准备独立打包环境…"
-    deploy/prepare-pack-venv.sh
-  fi
-  PYINSTALLER="$PACK_VENV/bin/pyinstaller"
+# sqlite3 是 N-API 原生模块：必须以 NAPI_VERSION=6 构建，才能同时被 Node 22 与 Electron 33（Node 20）
+# 加载；预编译包不可用/ABI 不匹配时按 NAPI_VERSION=6 重建（否则 Electron 里加载会段错误）。
+if ! (cd desktop && ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/electron -e "require('sqlite3')" >/dev/null 2>&1); then
+  echo "· 重建 sqlite3 原生模块以兼容 Electron（NAPI_VERSION=6）…"
+  (cd desktop && npm rebuild sqlite3 --build-from-source --napi_build_version=6)
 fi
 
-echo "== 1/4 PyInstaller 打后端 → desktop/resources/backend/ =="
-rm -rf desktop/resources/backend
-"$PYINSTALLER" --noconfirm --clean \
-  --distpath desktop/resources \
-  --workpath deploy/.pyinstaller-build \
-  deploy/backend.spec
-if [ ! -x desktop/resources/backend/backend ]; then
-  echo "[错误] PyInstaller 未产出 desktop/resources/backend/backend（检查上方日志）" >&2
-  exit 1
-fi
-
-echo "== 2/4 electron-vite build（前端）=="
+echo "== 1/3 electron-vite build =="
 (cd desktop && npm run build)
 
-echo "== 3/4 electron-builder 打 AppImage $([ "$WITH_DEB" = 1 ] && echo "+ deb") =="
+echo "== 2/3 electron-builder 打 AppImage $([ "$WITH_DEB" = 1 ] && echo "+ deb") =="
 if [ "$WITH_DEB" = 1 ] && ! command -v fakeroot >/dev/null; then
   echo "要打 deb 需要 fakeroot（sudo apt install fakeroot），本次跳过 deb" >&2
   WITH_DEB=0
@@ -102,5 +78,5 @@ else
   (cd desktop && npx electron-builder --linux AppImage)
 fi
 
-echo "== 4/4 完成，产物在 deploy/release/ =="
+echo "== 3/3 完成，产物在 deploy/release/ =="
 ls -lh deploy/release/ | grep -Ei "appimage|\.deb" || ls -lh deploy/release/ || true
