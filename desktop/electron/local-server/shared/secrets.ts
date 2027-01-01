@@ -5,11 +5,12 @@
  *  - Linux：https://specifications.freedesktop.org/secret-service 协议（经 dbus-next 持久连接，
  *    与 Python keyring 写入的条目同名兼容：service=ai-desktop-pet，username=llm_api_key[:<profileId>]）；
  *  - macOS：security 命令（generic password 条目，与 Python keyring 同名）；
- *  - Windows：暂不支持读系统凭据，回退 llm_secret.json / 环境变量。
+ *  - Windows：Credential Manager（PowerShell 调 advapi32 CredReadW/CredWriteW/CredDeleteW，
+ *    条目名与 Python keyring WinVaultKeyring 一致：TargetName=service 或 <username>@service，blob 用 UTF-16LE）。
  *
  * 安全红线：key 明文不得出现在日志/异常信息里；需要展示时走 maskSecret。
  */
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -44,6 +45,8 @@ export interface SecretLookupDeps {
   execText?: (command: string, args: string[]) => Promise<string | null>
   /** 测试注入：替代 Linux Secret Service 读取实现（参数为 keyring username） */
   keyringReadImpl?: (username: string) => Promise<string | null>
+  /** 测试注入：替代 Windows Credential Manager 底层调用（读写删统一入口） */
+  winCredRun?: WinCredRun
   cacheTtlMs?: number
 }
 
@@ -279,6 +282,239 @@ async function readKeyringMac(
   return out ? out.replace(/\r?\n$/, '') : null
 }
 
+// ---------------------------------------------------------------- Windows Credential Manager
+
+/** 与 PowerShell 桥的请求/应答：key 明文只经 stdin 传输（不出现在命令行/进程列表） */
+export type WinCredRequest =
+  | { op: 'read'; target: string }
+  | { op: 'write'; target: string; username: string; blob: string }
+  | { op: 'delete'; target: string }
+export type WinCredRun = (request: WinCredRequest) => Promise<string | null>
+
+/**
+ * PowerShell 桥：从 stdin 读 base64(JSON 请求)，调 advapi32 泛型凭据读/写/删，stdout 返回结果：
+ *   read → 空（不存在）/ `R|<base64(username)>|<base64(blob)>`
+ *   write → `W1` / `W0`；delete → `D1` / `D0`
+ * 与 Python keyring WinVaultKeyring 的存储约定一致（blob 为 UTF-16LE，TargetName=`<username>@<service>` 备用）。
+ */
+const WIN_CRED_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+try {
+  $raw = [Console]::In.ReadToEnd()
+  $req = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($raw)) | ConvertFrom-Json
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PetCred {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct CREDENTIAL {
+    public uint Flags;
+    public uint Type;
+    [MarshalAs(UnmanagedType.LPWStr)] public string TargetName;
+    [MarshalAs(UnmanagedType.LPWStr)] public string Comment;
+    public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+    public uint CredentialBlobSize;
+    public IntPtr CredentialBlob;
+    public uint Persist;
+    public uint AttributeCount;
+    public IntPtr Attributes;
+    [MarshalAs(UnmanagedType.LPWStr)] public string TargetAlias;
+    [MarshalAs(UnmanagedType.LPWStr)] public string UserName;
+  }
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CredReadW")]
+  static extern bool CredRead(string target, uint type, uint flags, out IntPtr cred);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CredWriteW")]
+  static extern bool CredWrite(ref CREDENTIAL cred, uint flags);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CredDeleteW")]
+  static extern bool CredDelete(string target, uint type, uint flags);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern void CredFree(IntPtr buffer);
+  public static string Read(string target) {
+    IntPtr p;
+    if (!CredRead(target, 1, 0, out p)) return null;
+    try {
+      CREDENTIAL c = (CREDENTIAL)Marshal.PtrToStructure(p, typeof(CREDENTIAL));
+      byte[] blob = new byte[c.CredentialBlobSize];
+      if (c.CredentialBlobSize > 0 && c.CredentialBlob != IntPtr.Zero) {
+        Marshal.Copy(c.CredentialBlob, blob, 0, (int)c.CredentialBlobSize);
+      }
+      return Convert.ToBase64String(Encoding.UTF8.GetBytes(c.UserName ?? "")) + "|" + Convert.ToBase64String(blob);
+    } finally { CredFree(p); }
+  }
+  public static bool Write(string target, string username, byte[] blob) {
+    IntPtr blobPtr = IntPtr.Zero;
+    try {
+      if (blob.Length > 0) {
+        blobPtr = Marshal.AllocHGlobal(blob.Length);
+        Marshal.Copy(blob, 0, blobPtr, blob.Length);
+      }
+      CREDENTIAL c = new CREDENTIAL();
+      c.Flags = 0;
+      c.Type = 1;
+      c.TargetName = target;
+      c.Comment = "Stored using ai-desktop-pet";
+      c.CredentialBlobSize = (uint)blob.Length;
+      c.CredentialBlob = blobPtr;
+      c.Persist = 3;
+      c.UserName = username;
+      return CredWrite(ref c, 0);
+    } finally { if (blobPtr != IntPtr.Zero) Marshal.FreeHGlobal(blobPtr); }
+  }
+  public static bool Delete(string target) {
+    if (CredDelete(target, 1, 0)) return true;
+    return Marshal.GetLastWin32Error() == 1168;
+  }
+}
+"@
+  $out = ''
+  switch ($req.op) {
+    'read' {
+      $r = [PetCred]::Read([string]$req.target)
+      if ($null -eq $r) { $out = '' } else { $out = 'R|' + $r }
+    }
+    'write' {
+      $blob = [Convert]::FromBase64String([string]$req.blob)
+      if ([PetCred]::Write([string]$req.target, [string]$req.username, $blob)) { $out = 'W1' } else { $out = 'W0' }
+    }
+    'delete' {
+      if ([PetCred]::Delete([string]$req.target)) { $out = 'D1' } else { $out = 'D0' }
+    }
+  }
+  [Console]::Out.Write($out)
+} catch {
+  [Console]::Error.Write($_.Exception.Message)
+  exit 1
+}
+`
+
+let winCredEncodedScript: string | null = null
+
+function winCredEncoded(): string {
+  if (winCredEncodedScript === null) {
+    // PowerShell -EncodedCommand 要求 UTF-16LE + base64
+    winCredEncodedScript = Buffer.from(WIN_CRED_SCRIPT, 'utf16le').toString('base64')
+  }
+  return winCredEncodedScript
+}
+
+function defaultWinCredRun(request: WinCredRequest): Promise<string | null> {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (value: string | null): void => {
+      if (settled) return
+      settled = true
+      resolve(value)
+    }
+    try {
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', winCredEncoded()],
+        { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
+      )
+      let stdout = ''
+      const timer = setTimeout(() => {
+        try {
+          child.kill()
+        } catch {
+          /* 结束失败忽略 */
+        }
+        finish(null)
+      }, 6_000)
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf-8')
+      })
+      child.on('error', () => {
+        clearTimeout(timer)
+        finish(null)
+      })
+      child.on('close', () => {
+        clearTimeout(timer)
+        finish(stdout.trim() || null)
+      })
+      const payload = Buffer.from(JSON.stringify(request), 'utf-8').toString('base64')
+      child.stdin.end(payload)
+    } catch {
+      finish(null)
+    }
+  })
+}
+
+interface WinCredEntry {
+  username: string
+  blob: Buffer
+}
+
+async function winCredReadEntry(run: WinCredRun, target: string): Promise<WinCredEntry | null> {
+  const out = await run({ op: 'read', target })
+  if (!out || !out.startsWith('R|')) return null
+  const rest = out.slice(2)
+  const sep = rest.indexOf('|')
+  if (sep < 0) return null
+  const username = Buffer.from(rest.slice(0, sep), 'base64').toString('utf-8')
+  const blob = Buffer.from(rest.slice(sep + 1), 'base64')
+  return { username, blob }
+}
+
+function decodeWindowsCredentialBlob(blob: Buffer): string {
+  // Python keyring 写入 UTF-16（本机字节序 = LE）；奇数长度或解码异常时按 UTF-8 兜底
+  let text: string
+  if (blob.length % 2 === 1) {
+    text = blob.toString('utf-8')
+  } else {
+    text = blob.toString('utf16le')
+    if (text.includes('�')) text = blob.toString('utf-8')
+  }
+  return text.replace(/\u0000+$/g, '').trim()
+}
+
+async function readKeyringWindows(username: string, run: WinCredRun = defaultWinCredRun): Promise<string | null> {
+  // 对齐 Python WinVaultKeyring._resolve_credential：
+  // 先按 service 读，条目用户名不符再按 <username>@<service> 复合名读
+  let entry = await winCredReadEntry(run, KEYRING_SERVICE)
+  if (!entry || entry.username !== username) {
+    entry = await winCredReadEntry(run, `${username}@${KEYRING_SERVICE}`)
+  }
+  if (!entry) return null
+  const value = decodeWindowsCredentialBlob(entry.blob)
+  return value || null
+}
+
+async function writeKeyringWindows(
+  username: string,
+  key: string | null,
+  run: WinCredRun = defaultWinCredRun
+): Promise<boolean> {
+  if (key === null) {
+    // 对齐 Python delete_password：service 与复合名两处，用户名匹配才删；不存在视为成功
+    for (const target of [KEYRING_SERVICE, `${username}@${KEYRING_SERVICE}`]) {
+      const existing = await winCredReadEntry(run, target)
+      if (!existing || existing.username !== username) continue
+      const res = await run({ op: 'delete', target })
+      if (res !== 'D1') return false
+    }
+    return true
+  }
+  // 对齐 Python set_password：service 条目被别的用户名占用时，先把旧条目搬到 <oldUser>@<service>
+  const existing = await winCredReadEntry(run, KEYRING_SERVICE)
+  if (existing && existing.username !== username) {
+    const moved = await run({
+      op: 'write',
+      target: `${existing.username}@${KEYRING_SERVICE}`,
+      username: existing.username,
+      blob: existing.blob.toString('base64')
+    })
+    if (moved !== 'W1') return false
+  }
+  const res = await run({
+    op: 'write',
+    target: KEYRING_SERVICE,
+    username,
+    blob: Buffer.from(key, 'utf16le').toString('base64')
+  })
+  return res === 'W1'
+}
+
 // ---------------------------------------------------------------- keyring 读取（带短缓存）
 
 const keyringCache = new Map<string, { value: string | null; at: number }>()
@@ -286,7 +522,7 @@ const keyringCache = new Map<string, { value: string | null; at: number }>()
 async function keyringRead(username: string, deps?: SecretLookupDeps): Promise<string | null> {
   const platform = deps?.platform ?? process.platform
   const execText = deps?.execText ?? defaultExecText
-  const useCache = !deps?.keyringReadImpl && !deps?.execText
+  const useCache = !deps?.keyringReadImpl && !deps?.execText && !deps?.winCredRun
   const ttl = deps?.cacheTtlMs ?? KEYRING_CACHE_TTL_MS
   if (useCache && ttl > 0) {
     const hit = keyringCache.get(username)
@@ -300,6 +536,8 @@ async function keyringRead(username: string, deps?: SecretLookupDeps): Promise<s
         : await readKeyringLinux(username)
     } else if (platform === 'darwin') {
       value = await readKeyringMac(username, execText)
+    } else if (platform === 'win32') {
+      value = await readKeyringWindows(username, deps?.winCredRun ?? defaultWinCredRun)
     }
   } catch {
     value = null
@@ -367,6 +605,8 @@ export interface SecretWriteDeps {
   platform?: NodeJS.Platform
   /** 测试注入：写入/删除系统 keyring 实现（key=null 表示删除）；缺省真实 keyring */
   keyringWriteImpl?: (username: string, key: string | null) => Promise<boolean>
+  /** 测试注入：替代 Windows Credential Manager 底层调用 */
+  winCredRun?: WinCredRun
   execText?: (command: string, args: string[]) => Promise<string | null>
 }
 
@@ -403,6 +643,9 @@ async function keyringWrite(
         '-U'
       ])
       return out !== null
+    }
+    if (platform === 'win32') {
+      return await writeKeyringWindows(username, key, deps?.winCredRun ?? defaultWinCredRun)
     }
     return false
   } catch {

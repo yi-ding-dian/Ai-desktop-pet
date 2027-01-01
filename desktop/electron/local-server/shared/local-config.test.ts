@@ -9,9 +9,12 @@ import path from 'node:path'
 import { applyTomlEdits, DEFAULT_CONFIG_TEMPLATE, loadConfig } from './config'
 import {
   clearKeyringCache,
+  deleteLlmKeyForProfile,
   getLlmKeyForProfile,
   maskSecret,
-  writeSecretFile
+  setLlmKeyForProfile,
+  writeSecretFile,
+  type WinCredRun
 } from './secrets'
 import { readLlmKeyConfig } from '../modules/llm/key'
 import { balanceOrigin, getLlmStatusPayload } from '../modules/llm/status'
@@ -519,6 +522,59 @@ thinking_level = "high"
       keyringReadImpl: async () => null
     })
     assert.equal(none, null)
+  })
+
+  await check('secrets：Windows Credential Manager 读取/写入/删除（对齐 Python keyring 约定）', async () => {
+    const store = new Map<string, { username: string; blob: Buffer }>()
+    const winCredRun: WinCredRun = async (req) => {
+      if (req.op === 'read') {
+        const entry = store.get(req.target)
+        if (!entry) return null
+        return `R|${Buffer.from(entry.username, 'utf-8').toString('base64')}|${entry.blob.toString('base64')}`
+      }
+      if (req.op === 'write') {
+        store.set(req.target, { username: req.username, blob: Buffer.from(req.blob, 'base64') })
+        return 'W1'
+      }
+      store.delete(req.target)
+      return 'D1'
+    }
+    const utf16 = (text: string): Buffer => Buffer.from(text, 'utf16le')
+    // 默认档案：TargetName=service，blob 为 UTF-16LE
+    store.set('ai-desktop-pet', { username: 'llm_api_key', blob: utf16('sk-win-default-123') })
+    const winDefault = await getLlmKeyForProfile('default', { env: {}, platform: 'win32', winCredRun })
+    assert.equal(winDefault, 'sk-win-default-123')
+    // 其它档案：TargetName=service，UserName=llm_api_key:<id>
+    store.set('ai-desktop-pet', { username: 'llm_api_key:p2', blob: utf16('sk-win-p2-123') })
+    const winP2 = await getLlmKeyForProfile('p2', { env: {}, platform: 'win32', winCredRun })
+    assert.equal(winP2, 'sk-win-p2-123')
+    // 同名 target 被别的用户名占用时读复合名 <username>@service
+    store.set('ai-desktop-pet', { username: 'llm_api_key', blob: utf16('sk-win-default-123') })
+    store.set('llm_api_key:p2@ai-desktop-pet', { username: 'llm_api_key:p2', blob: utf16('sk-win-compound-123') })
+    const winCompound = await getLlmKeyForProfile('p2', { env: {}, platform: 'win32', winCredRun })
+    assert.equal(winCompound, 'sk-win-compound-123')
+
+    // 写入：service 被别的用户名占用时把旧条目搬到复合名，再写新条目
+    store.clear()
+    store.set('ai-desktop-pet', { username: 'llm_api_key', blob: utf16('sk-old-default') })
+    const saved = await setLlmKeyForProfile('p2', 'sk-new-p2-456', { platform: 'win32', winCredRun })
+    assert.equal(saved, 'keyring')
+    assert.deepEqual(store.get('llm_api_key@ai-desktop-pet'), {
+      username: 'llm_api_key',
+      blob: utf16('sk-old-default')
+    })
+    assert.equal(store.get('ai-desktop-pet')?.username, 'llm_api_key:p2')
+    assert.equal(store.get('ai-desktop-pet')?.blob.toString('utf16le'), 'sk-new-p2-456')
+
+    // 删除：按用户名匹配删除，复合名条目一并清理
+    await deleteLlmKeyForProfile('p2', { platform: 'win32', winCredRun })
+    assert.equal(store.has('ai-desktop-pet'), false)
+    // 写入失败回退 600 文件
+    const failingRun: WinCredRun = async (req) => (req.op === 'read' ? null : 'W0')
+    const viaFile = await setLlmKeyForProfile('p2', 'sk-fallback-789', { platform: 'win32', winCredRun: failingRun })
+    assert.equal(viaFile.startsWith('file:'), true)
+    clearKeyringCache()
+    fs.rmSync(path.join(process.env.PET_DATA_DIR!, 'llm_secret.json'), { force: true })
   })
 
   fs.rmSync(tmpRoot, { recursive: true, force: true })
